@@ -1,0 +1,133 @@
+/** Shapes the dashboard reads. They mirror the server's read models (src/core/queries.ts). */
+
+export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+
+export interface Session {
+  id: string;
+  routineId: string;
+  runner: string;
+  description: string;
+  mode: string;
+  status: string;
+  exitCode: number | null;
+  attention: string | null;
+  attentionAt: number | null;
+  attachHint: string | null;
+  startedAt: number;
+}
+
+export interface Routine {
+  id: string;
+  workflow: string;
+  key: string | null;
+  title: string;
+  status: "active" | "failed" | "done" | "cancelled";
+  state: string;
+  stateTitle: string;
+  visit: number;
+  input: Json;
+  data: Json;
+  error: string | null;
+  attempts: number;
+  createdAt: number;
+  updatedAt: number;
+  waiting: { id: string; kind: string; spec: Json; dueAt: number | null; progress: Json; since: number }[];
+  sessions: Session[];
+}
+
+export interface Attention {
+  id: string;
+  routineId: string | null;
+  kind: "approval" | "failure";
+  title: string;
+  body: string;
+  options: string[];
+  status: string;
+  createdAt: number;
+  routine: Routine | null;
+}
+
+export interface StateInfo {
+  name: string;
+  title: string;
+  description: string;
+  next: string[];
+  terminal: boolean;
+  manual: boolean;
+}
+
+export interface Workflow {
+  name: string;
+  title: string;
+  description: string;
+  initial: string;
+  input: JsonSchema;
+  states: StateInfo[];
+}
+
+export interface JsonSchema {
+  type?: string;
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  description?: string;
+  default?: Json;
+  enum?: Json[];
+}
+
+export interface Overview {
+  active: Routine[];
+  recent: Routine[];
+  attention: { items: Attention[]; sessions: (Session & { routine: Routine | null })[] };
+  modules: string[];
+}
+
+export interface RoutineDetail {
+  routine: Routine;
+  workflow: Workflow | null;
+  history: { id: number; at: number; kind: string; from: string | null; to: string | null; message: string; by: string }[];
+  sessions: Session[];
+  attention: Attention[];
+  journal: { key: string; result: Json; at: number }[];
+}
+
+export interface EventRow {
+  seq: number;
+  topic: string;
+  payload: Json;
+  source: string;
+  at: number;
+}
+
+export interface JobsView {
+  jobs: { name: string; job: string; description: string; schedule: Json; config: Json; nextAt: number | null; lastAt: number | null; lastError: string | null; runs: number }[];
+  triggers: { name: string; workflow: string; description: string; on: Json; nextAt: number | null; lastAt: number | null; lastError: string | null; runs: number }[];
+}
+
+function token(): string | null {
+  const fromHash = new URLSearchParams(location.hash.split("?")[1] ?? "").get("token");
+  try {
+    if (fromHash) sessionStorage.setItem("rudimentary-token", fromHash);
+    return fromHash ?? sessionStorage.getItem("rudimentary-token");
+  } catch {
+    return fromHash;
+  }
+}
+
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  const t = token();
+  if (t) headers["authorization"] = `Bearer ${t}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const res = await fetch(path, { method: body === undefined ? "GET" : "POST", headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const json = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? res.statusText);
+  return json;
+}
+
+/** Re-run `fn` whenever the server says something changed. */
+export function subscribe(fn: () => void): () => void {
+  const t = token();
+  const es = new EventSource(`/api/stream${t ? `?token=${encodeURIComponent(t)}` : ""}`);
+  es.addEventListener("change", fn);
+  return () => es.close();
+}
