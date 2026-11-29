@@ -29,6 +29,28 @@
 each other, the app or modules; modules and examples see only `src/sdk`; the
 UI reaches the server over HTTP only.
 
+## The platform and your workflows
+
+This repository is the platform. Your workflows, prompts and settings belong
+to an installation, and they live outside it:
+
+| what | where | why |
+|---|---|---|
+| engine, store, scheduler, HTTP API, dashboard, CLI | this repo, `src/core`, `src/adapters`, `src/app`, `ui/` | the same everywhere |
+| the public API (`rudimentary/sdk`) | this repo, `src/sdk` | the only thing your code may import |
+| generic modules: the GitHub pollers and client, the ais runner | this repo, `src/modules/*` (`rudimentary/modules/<name>`) | reusable, with nothing personal in them |
+| your workflows, their prompts, your own topics, jobs and wait providers | a repo of your own, for example `~/git/flows` | your process, not the platform's |
+| the config: which modules, which repos to poll, triggers, pool limits, paths | that same repo (`config.ts`), or `~/.rudimentary/config.ts` | one per installation |
+| state: routines, journal, events, approvals | `~/.rudimentary/rudimentary.db` | per machine, never in git |
+
+A work machine is the same platform with a different config and a different
+flows repo. Nothing in this repo needs to change for it.
+
+The boundary is enforced twice. Inside this repo, dependency-cruiser
+(`npm run deps`) fails if a module imports anything but `src/sdk`. Outside
+it, the package's `exports` map only lists `rudimentary/sdk` and
+`rudimentary/modules/*`, so Node refuses any deeper import from your repo.
+
 ## Durability model
 
 Everything that matters is a row in SQLite, and the engine holds no state
