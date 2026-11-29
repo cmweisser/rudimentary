@@ -40,6 +40,7 @@ export class FakeRunner implements AgentRunner {
   readonly name = "fake";
   readonly started: AgentSpec[] = [];
   readonly sessions = new Map<string, SessionStatus>();
+  readonly stopped: string[] = [];
 
   start(spec: AgentSpec): Promise<Json> {
     const id = `s${this.started.length + 1}`;
@@ -52,6 +53,13 @@ export class FakeRunner implements AgentRunner {
     return Promise.resolve(
       refs.map((r) => this.sessions.get((r as { id: string }).id) ?? { status: "unknown", exitCode: null, attention: null, attachHint: null }),
     );
+  }
+
+  stop(ref: Json): Promise<void> {
+    const id = (ref as { id: string }).id;
+    this.stopped.push(id);
+    this.end(id, 143);
+    return Promise.resolve();
   }
 
   end(id: string, exitCode = 0): void {

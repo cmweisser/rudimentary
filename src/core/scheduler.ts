@@ -101,6 +101,7 @@ export class Scheduler {
     try {
       const now = this.d.clock.now();
       this.resolveDue(now);
+      this.d.engine.admit(); // rate windows move on with time, overrides expire
       await this.pollProviders(now);
       await this.refreshSessions(now);
       this.runDueJobs(now);

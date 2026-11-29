@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AnyWorkflow, Config, JobInstance, ModuleDef, TopicDef, TriggerDef, WaitProvider } from "./define.ts";
+import type { AnyWorkflow, Config, JobInstance, ModuleDef, PoolDef, TopicDef, TriggerDef, WaitProvider } from "./define.ts";
 import { builtinTopics } from "./topics.ts";
 import type { AgentRunner } from "../ports/runner.ts";
 
@@ -14,6 +14,7 @@ export class Registry {
   readonly runners = new Map<string, AgentRunner>();
   readonly jobs = new Map<string, JobInstance>();
   readonly triggers = new Map<string, TriggerDef>();
+  readonly pools = new Map<string, PoolDef>();
   readonly modules: string[] = [];
   defaultRunner = "ais";
 
@@ -21,6 +22,14 @@ export class Registry {
     for (const t of builtinTopics) this.add(this.topics, t.name, t, "topic");
     for (const r of builtins.runners ?? []) this.add(this.runners, r.name, r, "runner");
     for (const p of builtins.providers ?? []) this.add(this.providers, p.kind, p, "wait provider");
+    for (const p of config.pools ?? []) {
+      if (p.name.includes("*") && !/^[^*]+\/\*$/.test(p.name)) throw new Error(`pool ${p.name}: only a trailing /* is allowed`);
+      for (const k of ["limit", "perHour", "perDay"] as const) {
+        const v = p[k];
+        if (v !== undefined && (!Number.isInteger(v) || v < 0)) throw new Error(`pool ${p.name}: ${k} must be a whole number ≥ 0`);
+      }
+      this.add(this.pools, p.name, p, "pool");
+    }
     for (const m of config.modules) this.load(m);
     if (config.defaultRunner) this.defaultRunner = config.defaultRunner;
 
@@ -39,7 +48,13 @@ export class Registry {
   private load(m: ModuleDef): void {
     this.modules.push(m.name);
     for (const t of m.topics ?? []) this.add(this.topics, t.name, t, `topic (module ${m.name})`);
-    for (const w of m.workflows ?? []) this.add(this.workflows, w.name, w as unknown as AnyWorkflow, `workflow (module ${m.name})`);
+    for (const w of m.workflows ?? []) {
+      const wf = w as unknown as AnyWorkflow;
+      for (const uses of [wf.uses, ...Object.values(wf.states).map((st) => st.uses)]) {
+        if (Array.isArray(uses)) for (const name of uses as string[]) this.pool(name);
+      }
+      this.add(this.workflows, w.name, wf, `workflow (module ${m.name})`);
+    }
     for (const p of m.waitProviders ?? []) this.add(this.providers, p.kind, p, `wait provider (module ${m.name})`);
     for (const r of m.runners ?? []) this.add(this.runners, r.name, r, `runner (module ${m.name})`);
   }
@@ -53,6 +68,16 @@ export class Registry {
     const w = this.workflows.get(name);
     if (!w) throw new NotFound(`unknown workflow: ${name}`);
     return w;
+  }
+
+  /** The pool a concrete name belongs to: declared as is, or through a `prefix/*` family. */
+  pool(name: string): PoolDef {
+    const exact = this.pools.get(name);
+    if (exact) return exact;
+    const slash = name.lastIndexOf("/");
+    const family = slash > 0 ? this.pools.get(`${name.slice(0, slash)}/*`) : undefined;
+    if (family) return family;
+    throw new Error(`unknown pool: ${name} (declare it in the config's pools)`);
   }
 
   runner(name: string | undefined): AgentRunner {

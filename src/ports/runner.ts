@@ -41,4 +41,6 @@ export interface AgentRunner {
   start(spec: AgentSpec): Promise<Json>;
   /** Status of many sessions at once, so one poll serves every routine. */
   status(refs: Json[]): Promise<SessionStatus[]>;
+  /** Stop a session. Optional: a runner that cannot leaves the session running. */
+  stop?(ref: Json): Promise<void>;
 }

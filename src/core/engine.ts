@@ -4,18 +4,24 @@ import type { Changes } from "./changes.ts";
 import type {
   AnyWorkflow,
   ApprovalResponse,
+  EventHandler,
+  ReviewResponse,
+  RoutineResult,
   SessionResult,
   StartRequest,
   StateContext,
   StateDef,
   Transition,
+  Uses,
   WaitResult,
   Waits,
 } from "./define.ts";
 import { parseDuration, type Duration } from "./duration.ts";
-import { isRecord, toJson, type Json } from "./json.ts";
+import { field, isRecord, toJson, type Json } from "./json.ts";
 import { matches } from "./match.ts";
-import type { EventRecord, RoutineRecord, SessionRecord, WaitRecord } from "./model.ts";
+import type { AttentionItem, EventRecord, RoutineRecord, SessionRecord, WaitRecord } from "./model.ts";
+import { Pools, type SlotRequest } from "./pools.ts";
+import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, type Registry } from "./registry.ts";
 import type { AgentSpec } from "../ports/runner.ts";
 import type { Store } from "../ports/store.ts";
@@ -44,6 +50,16 @@ export class Cancelled extends Error {
 
 type Resolver = { routineId: string; resolve: (v: Json) => void; reject: (e: unknown) => void };
 type Driver = { controller: AbortController; done: Promise<void> };
+type AnyHandler = EventHandler<string, unknown, unknown>;
+type ParkOptions = {
+  topic?: string;
+  dueAt?: number | null;
+  /** Events after this sequence number count (default: the latest one now). */
+  sinceSeq?: number;
+  attention?: Pick<AttentionItem, "kind" | "title" | "body" | "options" | "spec">;
+  /** Checks a signal's data or a form's values; kept in memory, registered again on every replay. */
+  validator?: z.ZodType;
+};
 
 const FINISHED = new Set(["done", "cancelled"]);
 
@@ -61,11 +77,15 @@ export function newId(): string {
 export class Engine {
   private readonly drivers = new Map<string, Driver>();
   private readonly resolvers = new Map<string, Resolver>();
+  private readonly validators = new Map<string, z.ZodType>();
   private stopped = false;
+  private admitQueued = false;
   private readonly d: EngineDeps;
+  readonly pools: Pools;
 
   constructor(deps: EngineDeps) {
     this.d = deps;
+    this.pools = new Pools(deps.store, deps.registry, deps.clock);
     const d = deps;
     d.bus.subscribe((e) => {
       this.onEvent(e);
@@ -78,7 +98,29 @@ export class Engine {
   recover(): number {
     const active = this.d.store.routines.list({ status: ["active"] });
     for (const r of active) this.drive(r.id);
+    this.scheduleAdmit();
     return active.length;
+  }
+
+  /** Hand out free pool slots to routines queued for them. The scheduler calls it every tick, too. */
+  admit(): void {
+    this.pools.admit(
+      (w) => {
+        this.resolveWait(w.id, { granted: true });
+      },
+      (w, progress) => {
+        this.updateWaitProgress(w, progress);
+      },
+    );
+  }
+
+  private scheduleAdmit(): void {
+    if (this.admitQueued) return;
+    this.admitQueued = true;
+    queueMicrotask(() => {
+      this.admitQueued = false;
+      if (!this.stopped) this.admit();
+    });
   }
 
   async shutdown(): Promise<void> {
@@ -107,7 +149,7 @@ export class Engine {
 
   /* ---------------------------------------------------------- commands */
 
-  start(workflow: string, req: StartRequest, by: string): { routine: RoutineRecord; created: boolean } {
+  start(workflow: string, req: StartRequest, by: string, opts: { parentId?: string } = {}): { routine: RoutineRecord; created: boolean } {
     const { store, clock } = this.d;
     const def = this.d.registry.workflow(workflow);
     const input = parseWith(def.input, req.input, `input for ${workflow}`);
@@ -131,10 +173,13 @@ export class Engine {
         data: toJson(data),
         attempts: 0,
         error: null,
+        priority: req.priority ?? 0,
+        parentId: opts.parentId ?? null,
         createdAt: now,
         updatedAt: now,
       };
       store.routines.insert(r);
+      store.journal.put({ routineId: r.id, visit: 1, key: "__seq", result: store.events.lastSeq(), at: now });
       store.history.append({ routineId: r.id, at: now, kind: "start", from: null, to: r.state, message: "started", by });
       return { routine: r, created: true };
     });
@@ -180,41 +225,116 @@ export class Engine {
     this.drive(id);
   }
 
+  /** Cancel a routine: its waits, its pool slots and its agent sessions (where the runner can stop them). */
   async cancel(id: string, by: string, reason = "cancelled"): Promise<void> {
     const r = this.mustGet(id);
     if (FINISHED.has(r.status)) return;
     await this.stopDriver(id);
+    this.cancelNow(this.mustGet(id), by, reason);
+  }
+
+  private cancelNow(r: RoutineRecord, by: string, reason: string): void {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
-      this.cancelWaits(id, r.visit);
-      this.dismissFailures(id);
-      this.d.store.routines.update(id, { status: "cancelled", updatedAt: now });
-      this.d.store.history.append({ routineId: id, at: now, kind: "cancel", from: r.state, to: null, message: reason, by });
+      this.cancelWaits(r.id, r.visit);
+      this.dismissFailures(r.id);
+      this.d.store.leases.release(r.id, now);
+      this.d.store.routines.update(r.id, { status: "cancelled", updatedAt: now });
+      this.d.store.history.append({ routineId: r.id, at: now, kind: "cancel", from: r.state, to: null, message: reason, by });
     });
-    this.d.bus.publish("routine.finished", { routineId: id, workflow: r.workflow, status: "cancelled" }, "engine");
+    this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "cancelled" }, "engine");
+    this.wakeRoutineWaiters(r.id);
+    this.scheduleAdmit();
+    void this.stopSessions(r.id);
+    this.changed(r.id);
+  }
+
+  private async stopSessions(routineId: string): Promise<void> {
+    for (const s of this.d.store.sessions.list({ routineId, open: true })) {
+      const runner = this.d.registry.runners.get(s.runner);
+      try {
+        await runner?.stop?.(s.ref);
+      } catch (e) {
+        this.d.logger.warn("could not stop session", { session: s.id, error: errorText(e) });
+      }
+    }
+  }
+
+  setPriority(id: string, priority: number, by: string): void {
+    const r = this.mustGet(id);
+    if (!Number.isInteger(priority)) throw new Invalid("priority must be a whole number");
+    const now = this.d.clock.now();
+    this.d.store.routines.update(id, { priority, updatedAt: now });
+    this.d.store.history.append({ routineId: id, at: now, kind: "log", from: null, to: null, message: `priority ${String(r.priority)} → ${String(priority)}`, by });
+    this.scheduleAdmit();
     this.changed(id);
   }
 
-  /** Answer an approval item from the dashboard. */
+  /** Answer an approval with a decision and a comment. */
   resolveAttention(attentionId: string, decision: string, comment: string, by: string): void {
+    this.answer(attentionId, { decision, comment }, by);
+  }
+
+  /**
+   * Answer a "Needs you" item. The body depends on its kind:
+   * approval `{ decision, comment }`, input `{ values }`, review `{ decision, comment, threads }`.
+   */
+  answer(attentionId: string, body: unknown, by: string): void {
     const a = this.d.store.attention.get(attentionId);
     if (!a) throw new NotFound(`unknown attention item: ${attentionId}`);
     if (a.status !== "open") throw new Invalid(`attention item is ${a.status}`);
-    if (a.kind !== "approval" || !a.waitId) throw new Invalid("only approvals can be answered; retry or cancel the routine instead");
-    if (!a.options.includes(decision)) throw new Invalid(`decision must be one of: ${a.options.join(", ")}`);
-    const response: ApprovalResponse = { decision, comment };
-    this.resolveWait(a.waitId, toJson(response));
-    if (a.routineId) {
-      this.d.store.history.append({
-        routineId: a.routineId,
-        at: this.d.clock.now(),
-        kind: "log",
-        from: null,
-        to: null,
-        message: `${a.title}: ${decision}${comment ? ` — ${comment}` : ""}`,
-        by,
-      });
+    if (!a.waitId) throw new Invalid("failures cannot be answered; retry or cancel the routine instead");
+    let result: Json;
+    let summary: string;
+    switch (a.kind) {
+      case "approval": {
+        const b = parseWith(z.object({ decision: z.string(), comment: z.string().default("") }), body, "answer");
+        if (!a.options.includes(b.decision)) throw new Invalid(`decision must be one of: ${a.options.join(", ")}`);
+        const response: ApprovalResponse = b;
+        result = toJson(response);
+        summary = `${b.decision}${b.comment ? ` — ${b.comment}` : ""}`;
+        break;
+      }
+      case "input": {
+        const values = isRecord(body) ? body["values"] : undefined;
+        const validator = this.validators.get(a.waitId);
+        if (!validator) throw new Invalid("the routine is not running right now; try again in a moment");
+        parseWith(validator, values, "values");
+        result = toJson(values ?? null);
+        summary = "submitted";
+        break;
+      }
+      case "review": {
+        const b = parseWith(reviewAnswerSchema, body, "review");
+        if (!a.options.includes(b.decision)) throw new Invalid(`decision must be one of: ${a.options.join(", ")}`);
+        const response: ReviewResponse = { ...b, document: field(a.spec, "document"), version: Number(isRecord(a.spec) ? a.spec["version"] : 0) };
+        result = toJson(response);
+        summary = `${b.decision}${b.threads.length ? `, ${String(b.threads.length)} comments` : ""}${b.comment ? ` — ${b.comment}` : ""}`;
+        break;
+      }
+      case "failure":
+        throw new Invalid("failures cannot be answered; retry or cancel the routine instead");
     }
+    this.resolveWait(a.waitId, result);
+    if (a.routineId) {
+      this.d.store.history.append({ routineId: a.routineId, at: this.d.clock.now(), kind: "log", from: null, to: null, message: `${a.title}: ${summary}`, by });
+    }
+  }
+
+  /**
+   * Send a signal to a routine. If it is waiting for that signal with a schema,
+   * data that does not match is refused here, so the sender (an agent) sees why.
+   */
+  signal(routineId: string, name: string, data: Json | undefined, by: string): void {
+    this.mustGet(routineId);
+    for (const w of this.d.store.waits.pending({ routineId, topic: "routine.signal" })) {
+      if (field(specWhere(w.spec), "name") !== name) continue;
+      const v = this.validators.get(w.id);
+      if (!v) continue;
+      const parsed = v.safeParse(data ?? null);
+      if (!parsed.success) throw new Invalid(`signal ${name} refused: ${z.prettifyError(parsed.error)}`);
+    }
+    this.d.bus.publish("routine.signal", data === undefined ? { routineId, name } : { routineId, name, data }, by, { external: true });
   }
 
   /* ------------------------------------------------------- wait plumbing */
@@ -250,17 +370,37 @@ export class Engine {
 
   private onEvent(e: EventRecord): void {
     for (const w of this.d.store.waits.pending({ kind: "event", topic: e.topic })) {
-      if (e.seq > w.createdSeq && matches(e.payload, specWhere(w.spec))) {
+      if (e.seq > w.createdSeq && this.accepts(w, e)) {
         this.resolveWait(w.id, toJson({ timedOut: false, value: e }));
       }
     }
   }
 
+  /** Does event `e` satisfy wait `w`? Validated signal waits also need data that matches their schema. */
+  private accepts(w: WaitRecord, e: EventRecord): boolean {
+    if (!matches(e.payload, specWhere(w.spec))) return false;
+    if (!(isRecord(w.spec) && w.spec["validated"] === true)) return true;
+    const v = this.validators.get(w.id);
+    if (!v) return false; // not re-registered yet after a restart; the catch-up on park decides
+    return v.safeParse(isRecord(e.payload) ? (e.payload["data"] ?? null) : null).success;
+  }
+
   private catchUp(w: WaitRecord): void {
+    if (w.kind === "routine") {
+      const id = field(w.spec, "routineId");
+      const child = this.d.store.routines.get(id);
+      if (!child || child.status === "done" || child.status === "cancelled") this.resolveWait(w.id, toJson({ timedOut: false, value: routineResult(id, child) }));
+      return;
+    }
     if (w.kind !== "event" || !w.topic) return;
-    const where = specWhere(w.spec);
-    const hit = this.d.store.events.after(w.createdSeq, { topic: w.topic }).find((e) => matches(e.payload, where));
+    const hit = this.d.store.events.after(w.createdSeq, { topic: w.topic }).find((e) => this.accepts(w, e));
     if (hit) this.resolveWait(w.id, toJson({ timedOut: false, value: hit }));
+  }
+
+  private wakeRoutineWaiters(routineId: string): void {
+    for (const w of this.d.store.waits.pending({ kind: "routine" })) {
+      if (field(w.spec, "routineId") === routineId) this.catchUp(w);
+    }
   }
 
   /* --------------------------------------------------------------- driving */
@@ -283,15 +423,20 @@ export class Engine {
     const drv = this.drivers.get(id);
     if (!drv) return;
     drv.controller.abort();
-    for (const [wid, r] of this.resolvers) {
-      if (r.routineId === id) {
-        this.resolvers.delete(wid);
-        r.reject(new Cancelled());
-      }
-    }
+    this.rejectResolvers(id);
     // A step that ignores the abort signal may keep running; don't hang the caller on it.
     await Promise.race([drv.done, delay(5000)]);
     this.drivers.delete(id);
+  }
+
+  private rejectResolvers(routineId: string): void {
+    for (const [wid, r] of this.resolvers) {
+      if (r.routineId === routineId) {
+        this.resolvers.delete(wid);
+        this.validators.delete(wid);
+        r.reject(new Cancelled());
+      }
+    }
   }
 
   private async loop(id: string, signal: AbortSignal): Promise<void> {
@@ -304,29 +449,115 @@ export class Engine {
         this.fail(r, `workflow ${r.workflow} or its state ${r.state} is no longer loaded`);
         return;
       }
-      const ctx = new Ctx(this, this.d, r, def, signal);
+      // One controller per visit, so an event handler can abandon the visit without stopping the driver.
+      const visit = new AbortController();
+      const abortVisit = () => {
+        visit.abort();
+      };
+      signal.addEventListener("abort", abortVisit, { once: true });
+      const ctx = new Ctx(this, this.d, r, def, visit.signal);
       try {
         if (st.terminal) {
           await ctx.phase("enter", () => st.onEnter?.(ctx));
           this.finish(r, "done");
           return;
         }
-        await ctx.phase("enter", () => st.onEnter?.(ctx));
-        const t = (await ctx.phase("run", async () => {
-          const out = st.run ? await st.run(ctx) : await ctx.waitForever();
-          return toJson(typeof out === "string" ? { to: out } : out);
-        })) as unknown as Transition<string>;
-        if (!st.next?.includes(t.to)) throw new Error(`${r.state} returned ${t.to}, which is not in next: [${st.next?.join(", ") ?? ""}]`);
-        const refusal = await this.checkGuard(def, r, t.to, ctx);
-        if (refusal) throw new Error(`guard of ${t.to} refused: ${refusal}`);
-        await ctx.phase("exit", () => st.onExit?.(ctx));
+        const handlers = this.watch(ctx, def, r);
+        let outcome: { kind: "move"; t: Transition<string> } | { kind: "handler"; h: AnyHandler };
+        if (handlers.fired) {
+          outcome = { kind: "handler", h: handlers.fired };
+        } else {
+          const body = this.runVisit(ctx, def, st, r);
+          body.catch(() => undefined); // if a handler wins, the abandoned body rejects with Cancelled
+          outcome = await Promise.race([
+            body.then((t) => ({ kind: "move" as const, t })),
+            handlers.next.then((h) => ({ kind: "handler" as const, h })),
+          ]);
+        }
         if (isAborted(signal)) return;
-        this.commit(this.mustGet(id), t.to, t.reason ?? "", "workflow");
+        if (outcome.kind === "handler") {
+          visit.abort();
+          this.rejectResolvers(id);
+          const h = outcome.h;
+          const reason = h.reason ?? `on ${h.event}`;
+          if (h.cancel) {
+            this.cancelNow(this.mustGet(id), "workflow", reason);
+            return;
+          }
+          this.commit(this.mustGet(id), h.goto ?? r.state, reason, "workflow");
+          continue;
+        }
+        this.commit(this.mustGet(id), outcome.t.to, outcome.t.reason ?? "", "workflow");
       } catch (e) {
         if (isAborted(signal) || e instanceof Cancelled) return;
         if (!(await this.afterFailure(r, def, st, e, signal))) return;
+      } finally {
+        signal.removeEventListener("abort", abortVisit);
       }
     }
+  }
+
+  /** Slots, then enter, run and exit. Returns the move the workflow chose. */
+  private async runVisit(ctx: Ctx, def: AnyWorkflow, st: StateDef<string, unknown, unknown>, r: RoutineRecord): Promise<Transition<string>> {
+    await this.acquire(ctx, def, st);
+    await ctx.phase("enter", () => st.onEnter?.(ctx));
+    const t = (await ctx.phase("run", async () => {
+      const out = st.run ? await st.run(ctx) : await ctx.waitForever();
+      return toJson(typeof out === "string" ? { to: out } : out);
+    })) as unknown as Transition<string>;
+    if (!st.next?.includes(t.to)) throw new Error(`${r.state} returned ${t.to}, which is not in next: [${st.next?.join(", ") ?? ""}]`);
+    const refusal = await this.checkGuard(def, r, t.to, ctx);
+    if (refusal) throw new Error(`guard of ${t.to} refused: ${refusal}`);
+    await ctx.phase("exit", () => st.onExit?.(ctx));
+    ctx.throwIfAborted();
+    return t;
+  }
+
+  /** Queue for the pool slots this visit needs (the workflow's and the state's) until it holds all of them. */
+  private async acquire(ctx: Ctx, def: AnyWorkflow, st: StateDef<string, unknown, unknown>): Promise<void> {
+    const view = { input: ctx.input, data: ctx.data };
+    const want: SlotRequest[] = [
+      ...poolNames(def.uses, view).map((pool) => ({ pool, scope: "routine" as const })),
+      ...poolNames(st.uses, view).map((pool) => ({ pool, scope: "visit" as const })),
+    ];
+    if (want.length === 0) return;
+    for (const w of want) this.d.registry.pool(w.pool);
+    const r = ctx.record;
+    for (let n = 0; ; n++) {
+      const held = this.d.store.leases.held({ routineId: r.id });
+      const missing = want.filter(
+        (w) => !held.some((l) => l.pool === w.pool && l.scope === w.scope && (w.scope === "routine" || l.visit === r.visit)),
+      );
+      if (missing.length === 0) return;
+      const key = `__slot/${String(n)}`;
+      const existing = this.d.store.waits.byKey(r.id, r.visit, key);
+      if (existing && existing.status !== "pending") continue;
+      await this.park(ctx, key, "slot", toJson({ pools: missing }), {});
+    }
+  }
+
+  /**
+   * The workflow's event handlers for this visit, as waits. `fired` is a
+   * handler whose wait already resolved (on a replay), so it wins without
+   * running the state again.
+   */
+  private watch(ctx: Ctx, def: AnyWorkflow, r: RoutineRecord): { fired: AnyHandler | null; next: Promise<AnyHandler> } {
+    const active = (def.on ?? []).map((h, i) => ({ h, i })).filter(({ h }) => (h.in ? h.in.includes(r.state) : !def.states[r.state]?.terminal));
+    if (active.length === 0) return { fired: null, next: new Promise<never>(() => undefined) };
+    for (const { h, i } of active) {
+      if (this.d.store.waits.byKey(r.id, r.visit, `__on/${String(i)}`)?.status === "resolved") return { fired: h, next: new Promise<never>(() => undefined) };
+    }
+    const since = this.d.store.journal.get(r.id, r.visit, "__seq")?.result;
+    const view = { input: ctx.input, data: ctx.data };
+    const next = Promise.race(
+      active.map(({ h, i }) => {
+        const where = typeof h.where === "function" ? h.where(view) : (h.where ?? null);
+        const spec = toJson({ topic: h.event, where });
+        return this.park(ctx, `__on/${String(i)}`, "event", spec, { topic: h.event, ...(typeof since === "number" ? { sinceSeq: since } : {}) }).then(() => h);
+      }),
+    );
+    next.catch(() => undefined);
+    return { fired: null, next };
   }
 
   /** Returns true when the loop should try again. */
@@ -366,16 +597,25 @@ export class Engine {
     this.d.store.tx(() => {
       this.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
+      this.d.store.leases.release(r.id, now, { scope: "visit" });
       this.d.store.routines.update(r.id, { state: to, visit: r.visit + 1, attempts: 0, error: null, updatedAt: now });
+      this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: "__seq", result: this.d.store.events.lastSeq(), at: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by });
     });
     this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by }, "engine");
+    this.scheduleAdmit();
     this.changed(r.id);
   }
 
   private finish(r: RoutineRecord, status: "done"): void {
-    this.d.store.routines.update(r.id, { status, updatedAt: this.d.clock.now() });
+    const now = this.d.clock.now();
+    this.d.store.tx(() => {
+      this.d.store.routines.update(r.id, { status, updatedAt: now });
+      this.d.store.leases.release(r.id, now);
+    });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine");
+    this.wakeRoutineWaiters(r.id);
+    this.scheduleAdmit();
     this.changed(r.id);
   }
 
@@ -383,6 +623,7 @@ export class Engine {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
       this.d.store.routines.update(r.id, { status: "failed", error: message, updatedAt: now });
+      this.d.store.leases.release(r.id, now);
       this.dismissFailures(r.id);
       this.d.store.attention.insert({
         id: newId(),
@@ -392,6 +633,7 @@ export class Engine {
         title: `${r.title}: failed in ${r.state}`,
         body: "```\n" + message + "\n```",
         options: ["retry", "cancel"],
+        spec: null,
         status: "open",
         response: null,
         createdAt: now,
@@ -399,6 +641,7 @@ export class Engine {
       });
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "failed" }, "engine");
+    this.scheduleAdmit();
     void this.d.notifier.notify(`rudimentary: ${r.title} failed in ${r.state}: ${message.slice(0, 120)}`);
     this.changed(r.id);
   }
@@ -410,6 +653,7 @@ export class Engine {
       this.d.store.waits.update(w.id, { status: "cancelled", resolvedAt: now });
       // Losers of a Promise.race stay pending forever; rejecting them could surface as unhandled.
       this.resolvers.delete(w.id);
+      this.validators.delete(w.id);
       const a = this.d.store.attention.byWait(w.id);
       if (a?.status === "open") this.d.store.attention.update(a.id, { status: "dismissed", resolvedAt: now });
     }
@@ -425,13 +669,7 @@ export class Engine {
   /* ------------------------------------------------- used by contexts */
 
   /** @internal Register (or re-attach to) a wait and park the coroutine on it. */
-  async park(
-    ctx: Ctx,
-    key: string,
-    kind: string,
-    spec: Json,
-    opts: { topic?: string; dueAt?: number | null; attention?: { title: string; body: string; options: string[] } },
-  ): Promise<Json> {
+  async park(ctx: Ctx, key: string, kind: string, spec: Json, opts: ParkOptions): Promise<Json> {
     const { store, clock } = this.d;
     const r = ctx.record;
     let w = store.waits.byKey(r.id, r.visit, key);
@@ -447,23 +685,21 @@ export class Engine {
         spec,
         status: "pending",
         result: null,
-        createdSeq: store.events.lastSeq(),
+        createdSeq: opts.sinceSeq ?? store.events.lastSeq(),
         dueAt: opts.dueAt ?? null,
         progress: null,
         createdAt: now,
         resolvedAt: null,
       };
+      const attention = opts.attention;
       store.tx(() => {
         store.waits.insert(fresh);
-        if (opts.attention) {
+        if (attention) {
           store.attention.insert({
             id: newId(),
             routineId: r.id,
             waitId: fresh.id,
-            kind: "approval",
-            title: opts.attention.title,
-            body: opts.attention.body,
-            options: opts.attention.options,
+            ...attention,
             status: "open",
             response: null,
             createdAt: now,
@@ -471,17 +707,26 @@ export class Engine {
           });
         }
       });
-      if (opts.attention) void this.d.notifier.notify(`rudimentary: ${r.title} needs you: ${opts.attention.title}`);
+      if (attention) void this.d.notifier.notify(`rudimentary: ${r.title} needs you: ${attention.title}`);
       this.changed(r.id);
       w = fresh;
     }
     if (w.status === "resolved") return w.result;
     if (w.status === "cancelled" || ctx.signal.aborted) throw new Cancelled();
     const waitId = w.id;
+    if (opts.validator) this.validators.set(waitId, opts.validator);
     const parked = new Promise<Json>((resolve, reject) => {
-      this.resolvers.set(waitId, { routineId: r.id, resolve, reject });
+      this.resolvers.set(waitId, {
+        routineId: r.id,
+        resolve: (v) => {
+          this.validators.delete(waitId);
+          resolve(v);
+        },
+        reject,
+      });
     });
     this.catchUp(w);
+    if (kind === "slot") this.scheduleAdmit();
     return parked;
   }
 
@@ -506,6 +751,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   data: unknown;
   readonly wait: Waits;
   readonly agent: StateContext<string, unknown, unknown>["agent"];
+  readonly routines: StateContext<string, unknown, unknown>["routines"];
   readonly record: RoutineRecord;
   readonly signal: AbortSignal;
   private readonly engine: Engine;
@@ -539,7 +785,28 @@ class Ctx implements StateContext<string, unknown, unknown> {
         if (res.timedOut) throw new Error("unreachable: session wait without timeout timed out");
         return res.value;
       },
+      stop: async (sessionId) => {
+        await this.step(`stop:${sessionId}`, async () => {
+          const s = this.d.store.sessions.get(sessionId);
+          if (!s) throw new Error(`unknown session: ${sessionId}`);
+          const runner = this.d.registry.runners.get(s.runner);
+          if (!runner?.stop) throw new Error(`runner ${s.runner} cannot stop sessions`);
+          await runner.stop(s.ref);
+          return null;
+        });
+      },
     };
+    this.routines = {
+      start: (workflow, req) =>
+        this.step(`start:${workflow}:${req.key ?? ""}`, () => this.engine.start(workflow, req, `routine:${record.id}`, { parentId: record.id }).routine.id),
+    };
+  }
+
+  async document(name: string, version?: number): Promise<{ version: number; body: string } | null> {
+    return this.step(`document:${name}:${version === undefined ? "latest" : String(version)}`, () => {
+      const doc = this.d.store.documents.get(this.record.id, name, version);
+      return doc ? { version: doc.version, body: doc.body } : null;
+    });
   }
 
   /** Run a whole hook once per visit. */
@@ -559,7 +826,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
     return `${this.phaseName}/${this.counter++}:${op}:${name}`;
   }
 
-  private throwIfAborted(): void {
+  throwIfAborted(): void {
     if (this.signal.aborted) throw new Cancelled();
   }
 
@@ -683,14 +950,24 @@ class Ctx implements StateContext<string, unknown, unknown> {
         const spec = { topic, where: options.where ?? null };
         return timed<EventRecord & { payload: P }>(await park("event", topic, spec, { topic, dueAt: timeoutAt(options.timeout) }));
       },
-      signal: async (name, options = {}) => {
-        const spec = { topic: "routine.signal", where: { routineId: this.record.id, name } };
+      signal: async <T>(name: string, options: { timeout?: Duration; schema?: z.ZodType<T> } = {}): Promise<WaitResult<T>> => {
+        const schema = options.schema;
+        const spec = toJson({
+          topic: "routine.signal",
+          where: { routineId: this.record.id, name },
+          ...(schema ? { validated: true, schema: jsonSchemaOf(schema) } : {}),
+        });
         const raw = timed<EventRecord>(
-          await park("event", `signal:${name}`, spec, { topic: "routine.signal", dueAt: timeoutAt(options.timeout) }),
+          await park("event", `signal:${name}`, spec, {
+            topic: "routine.signal",
+            dueAt: timeoutAt(options.timeout),
+            ...(schema ? { validator: schema } : {}),
+          }),
         );
         if (raw.timedOut) return raw;
         const payload = raw.value.payload;
-        return { timedOut: false, value: isRecord(payload) ? (payload["data"] ?? null) : null };
+        const data = isRecord(payload) ? (payload["data"] ?? null) : null;
+        return { timedOut: false, value: schema ? schema.parse(data) : (data as T) };
       },
       sleep: async (duration) => {
         await park("timer", "sleep", null, { dueAt: this.d.clock.now() + parseDuration(duration) });
@@ -705,7 +982,41 @@ class Ctx implements StateContext<string, unknown, unknown> {
       approval: async (req) => {
         const options = req.options ?? ["approve", "rework"];
         const attention = { title: req.title, body: req.body ?? "", options };
-        return (await park("approval", req.title, toJson(attention), { attention })) as unknown as ApprovalResponse;
+        return (await park("approval", req.title, toJson(attention), {
+          attention: { kind: "approval", ...attention, spec: null },
+        })) as unknown as ApprovalResponse;
+      },
+      input: async <T>(req: { title: string; body?: string; schema: z.ZodType<T>; initial?: Json }): Promise<T> => {
+        const spec = toJson({ schema: jsonSchemaOf(req.schema), initial: req.initial ?? null });
+        const raw = await park("input", req.title, spec, {
+          attention: { kind: "input", title: req.title, body: req.body ?? "", options: [], spec },
+          validator: req.schema,
+        });
+        return req.schema.parse(raw);
+      },
+      review: async (req) => {
+        const options = req.options ?? ["approve", "rework"];
+        const { version } = await this.step(`document:${req.document}`, () => {
+          const doc = this.d.store.documents.put(this.record.id, req.document, req.body, this.d.clock.now());
+          return { version: doc.version };
+        });
+        const previous = this.d.store.attention
+          .list({ routineId: this.record.id })
+          .find((a) => a.kind === "review" && a.status === "resolved" && field(a.spec, "document") === req.document);
+        const spec = toJson({
+          document: req.document,
+          version,
+          previous: previous ? { version: isRecord(previous.spec) ? previous.spec["version"] : null, review: previous.response, replies: req.replies ?? [] } : null,
+        });
+        const raw = await park("review", req.document, spec, {
+          attention: { kind: "review", title: req.title, body: req.body, options, spec },
+        });
+        return raw as unknown as ReviewResponse;
+      },
+      routine: async (routineId) => {
+        const res = timed<RoutineResult>(await park("routine", routineId, { routineId }, {}));
+        if (res.timedOut) throw new Error("unreachable: routine wait without timeout timed out");
+        return res.value;
       },
       custom: async (kind, spec, options = {}) => {
         if (!this.d.registry.providers.has(kind)) throw new Error(`no wait provider for kind ${kind}`);
@@ -716,6 +1027,24 @@ class Ctx implements StateContext<string, unknown, unknown> {
 }
 
 /* ======================================================================= */
+
+function poolNames(uses: Uses<unknown, unknown> | undefined, view: { input: unknown; data: unknown }): string[] {
+  if (!uses) return [];
+  return [...new Set(typeof uses === "function" ? uses(view) : uses)];
+}
+
+function routineResult(routineId: string, r: RoutineRecord | undefined): RoutineResult {
+  return { routineId, status: r?.status === "done" ? "done" : "cancelled", data: r?.data ?? null };
+}
+
+/** JSON schema for display (forms, `rudimentary show`); null for schemas zod cannot express. */
+function jsonSchemaOf(schema: z.ZodType): Json {
+  try {
+    return toJson(z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }));
+  } catch {
+    return null;
+  }
+}
 
 function specWhere(spec: Json): Json | undefined {
   return isRecord(spec) ? spec["where"] : undefined;

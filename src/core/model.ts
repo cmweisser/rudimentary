@@ -21,6 +21,10 @@ export interface RoutineRecord {
   data: Json;
   attempts: number;
   error: string | null;
+  /** Higher goes first when routines queue for pool slots. */
+  priority: number;
+  /** The routine that started this one with `ctx.routines.start`, if any. */
+  parentId: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -75,7 +79,7 @@ export interface EventRecord {
   at: number;
 }
 
-export type AttentionKind = "approval" | "failure";
+export type AttentionKind = "approval" | "failure" | "input" | "review";
 
 export interface AttentionItem {
   id: string;
@@ -86,6 +90,8 @@ export interface AttentionItem {
   /** Markdown, e.g. a plan to review. */
   body: string;
   options: string[];
+  /** Kind-specific detail: the form's JSON schema, the document under review. */
+  spec: Json;
   status: "open" | "resolved" | "dismissed";
   response: Json;
   createdAt: number;
@@ -119,4 +125,25 @@ export interface ScheduleRecord {
   lastError: string | null;
   lastDurationMs: number | null;
   runs: number;
+}
+
+/** A slot a routine holds in a pool. Released leases are kept for a day to count rate limits. */
+export interface LeaseRecord {
+  id: string;
+  pool: string;
+  routineId: string;
+  visit: number;
+  /** visit: released when the routine leaves the state. routine: held until it finishes. */
+  scope: "visit" | "routine";
+  acquiredAt: number;
+  releasedAt: number | null;
+}
+
+/** A versioned document attached to a routine, e.g. a plan under review. */
+export interface DocumentRecord {
+  routineId: string;
+  name: string;
+  version: number;
+  body: string;
+  createdAt: number;
 }

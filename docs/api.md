@@ -14,7 +14,10 @@ described here.
 
 Contents: [Building blocks](#building-blocks) ·
 [Workflows](#workflows) · [The state context](#the-state-context-ctx) ·
-[Waits](#waits) · [Agents](#agents) · [Durability rules](#durability-rules) ·
+[Waits](#waits) · [Forms and reviews](#forms-and-reviews) ·
+[Agents](#agents) · [Pools](#pools-concurrency-and-rate-limits) ·
+[Event handlers](#event-handlers) · [Child routines](#child-routines) ·
+[Durability rules](#durability-rules) ·
 [Topics and events](#topics-and-events) · [Triggers](#triggers) ·
 [Jobs](#jobs) · [Wait providers](#wait-providers) · [Runners](#runners) ·
 [Modules](#modules) · [Config](#config) · [Types](#type-index)
@@ -31,6 +34,7 @@ Contents: [Building blocks](#building-blocks) ·
 | wait provider | a custom kind of thing a routine can wait for | a `WaitProvider` object | a module |
 | runner | something that runs agent sessions | an `AgentRunner` object | a module (built in: `ais`) |
 | module | a bundle of the above | `defineModule` | the config |
+| pool | a limit on how many routines hold a slot at once, or start per hour/day | `pool` | the config |
 | config | what one installation loads | `defineConfig` | the file `rudimentary start` finds |
 
 The split between module and config is the split between *what can happen*
@@ -72,6 +76,8 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `states` | `{ [K in S]: StateDef }` | |
 | `titleOf` | `(input: I) => string` | |
 | `retry` | `RetryPolicy?` | `{ max, backoff? }`: attempts after the first failure, with exponential backoff from `backoff` |
+| `uses` | `Uses<I, D>?` | pool slots held for the routine's whole life; see [Pools](#pools-concurrency-and-rate-limits) |
+| `on` | `EventHandler[]?` | react to events in any state; see [Event handlers](#event-handlers) |
 
 ### `StateDef`
 
@@ -85,6 +91,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `run` | `(ctx) => S \| Transition<S>` | the state's coroutine; its return value is the next state. **No `run`** means the state waits for a human (the UI's move buttons) or the API |
 | `onExit` | `(ctx) => void` | once per visit, when the workflow itself moves on. Manual moves from the UI skip it, because the visit they abandon may be half done |
 | `retry` | `RetryPolicy?` | overrides the workflow's |
+| `uses` | `Uses<I, D>?` | pool slots held while in this state; the routine queues for them before `onEnter` |
 
 A **visit** is one stay in a state. Entering a state increments
 `ctx.routine.visit`; coming back to a state later is a new visit, so its steps
@@ -114,7 +121,9 @@ reason in the routine's history.
 | `notify(message)` | yes | a desktop notification (`ais notify`) |
 | `log(message)` | yes | a line in the routine's history in the UI |
 | `wait.*` | yes | see [Waits](#waits) |
-| `agent.start(spec)`, `agent.run(spec)` | yes | see [Agents](#agents) |
+| `agent.start(spec)`, `agent.run(spec)`, `agent.stop(id)` | yes | see [Agents](#agents) |
+| `routines.start(workflow, request)` | yes | start a child routine; see [Child routines](#child-routines) |
+| `document(name, version?)` | yes | a version of a document stored on this routine (by `wait.review`): `{ version, body }` or `null` |
 | `exec(cmd, args, {cwd, input})` | **no** | runs a process, returns `{ code, stdout, stderr }`. Wrap it in `step` |
 | `readFile(path)`, `writeFile(path, text)` | **no** | wrap in `step` when the result decides what happens next |
 | `signalCommand(name)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>` |
@@ -138,13 +147,16 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 | call | resolves when | value |
 |---|---|---|
 | `wait.event<P>(topic, { where?, timeout? })` | an event on `topic` matches `where` | `EventRecord & { payload: P }` |
-| `wait.signal(name, { timeout? })` | `rudimentary signal <routine> <name> [--data JSON]`, or `POST /api/routines/:id/signal` | the signal's `data` (`Json`) |
+| `wait.signal<T>(name, { timeout?, schema? })` | `rudimentary signal <routine> <name> [--data JSON]`, or `POST /api/routines/:id/signal` | the signal's `data`, parsed by `schema` if given. Data that does not match is refused: the sender's command fails with the reason |
 | `wait.sleep(duration)` | `duration` has passed | — |
 | `wait.until(date \| ms)` | that time | — |
 | `wait.file(path, { timeout? })` | the file exists | its contents |
 | `wait.process(pid, { timeout? })` | the process has exited | `null` |
 | `wait.session(sessionId, { timeout? })` | an agent session ended | `SessionResult` |
 | `wait.approval({ title, body?, options? })` | a human decided in "Needs you" | `ApprovalResponse` `{ decision, comment }`; never times out |
+| `wait.input({ title, body?, schema, initial? })` | a human filled in a form in "Needs you" | the values, parsed by `schema` |
+| `wait.review({ title, document, body, options?, replies? })` | a human reviewed the document, line by line | `ReviewResponse` |
+| `wait.routine(id)` | that routine is `done` or `cancelled` | `RoutineResult` `{ routineId, status, data }` |
 | `wait.custom(kind, spec, { timeout? })` | a module's wait provider says so | the provider's result |
 
 `Duration` is milliseconds or a string: `"90s"`, `"5m"`, `"1h30m"`, `"2d"`.
@@ -166,6 +178,72 @@ const done = ctx.wait.signal("implemented");
 const ended = ctx.wait.session(sessionId);
 const first = await Promise.race([done.then(() => "signal"), ended.then(() => "ended")]);
 ```
+
+## Forms and reviews
+
+Both put an item in "Needs you" and park the routine until a human answers.
+
+**Forms.** `wait.input` takes a zod schema; the dashboard renders a form from
+its JSON schema (strings, numbers, booleans, enums, arrays of strings, nested
+objects) and the server validates the answer against the zod schema before
+the routine sees it, so the value is typed and checked.
+
+```ts
+const answers = await ctx.wait.input({
+  title: "Refinement questions for #12",
+  body: "The ticket does not say which database to use.",
+  schema: z.object({
+    database: z.enum(["postgres", "sqlite"]).describe("Which database?"),
+    notes: z.string().default(""),
+  }),
+});
+```
+
+`.describe()` on a field becomes its label.
+
+**Reviews.** `wait.review` stores `body` as a new version of the named
+document on the routine and asks for a decision on it. The reviewer can
+comment on single lines or line ranges as well as on the whole document.
+
+```ts
+const review = await ctx.wait.review({
+  title: "Plan for #12",
+  document: "plan",          // versions: plan v1, v2, … on this routine
+  body: planMarkdown,
+  options: ["approve", "rework"],
+  replies,                   // the agent's answers to the previous round's threads
+});
+```
+
+`ReviewResponse` is:
+
+```ts
+{
+  decision: "rework",
+  comment: "Close. Two things.",            // on the review as a whole
+  document: "plan",
+  version: 2,
+  threads: [                                 // ReviewThread[]
+    { id: "t1", anchor: { start: 14, end: 16, quote: "the text of lines 14–16" }, body: "Use the kv table." },
+    { id: "t2", anchor: null, body: "Add a rollback section." },
+  ],
+}
+```
+
+An anchor (`ReviewAnchor`) holds the 1-based, inclusive line numbers *in that
+version* and the text of those lines, so a comment still makes sense after
+the document changed.
+
+To hand a review to an agent, `renderReview(review)` turns it into Markdown:
+the decision, the overall comment, then each comment with the lines it is
+about quoted, in document order, and a closing instruction to answer every
+thread. Write it next to the document and point the agent at it.
+
+The agent answers with `ThreadReply[]` (`{ thread, status: "addressed" |
+"declined" | "question", note }`), usually as part of a typed signal;
+`threadRepliesSchema` is the zod schema for that list. Pass the replies to the
+next `wait.review` call and the dashboard shows each earlier comment with the
+agent's answer next to it, alongside a diff from the previous version.
 
 ## Agents
 
@@ -192,9 +270,92 @@ the status of all its open sessions in one call (for ais: one `ais state`),
 stores it, and puts a session on the dashboard when the agent called
 `ais notify` and you have not looked yet, with the command to switch to it.
 
+`ctx.agent.stop(sessionId)` stops a session if its runner can (the ais runner
+closes its tmux pane). Cancelling a routine stops all its open sessions.
+
 Agents talk back with `ctx.signalCommand(name)` in their prompt. The agent
 runs that command; the routine's `wait.signal(name)` resolves with the
 `--data` it passed.
+
+## Pools: concurrency and rate limits
+
+A pool limits how many routines hold one of its slots at once (`limit`) and
+how many slots it hands out in any sliding hour or day (`perHour`, `perDay`).
+Pools are declared in the config, because they are about this machine and
+this person's attention; workflows refer to them by name:
+
+```ts
+// config
+pools: [
+  pool("agents", { limit: 4, perHour: 4, perDay: 16, description: "agent sessions at once" }),
+  pool("agents/*", { limit: 3 }),   // a family: agents/soi, agents/whatnow, … each get limit 3
+  pool("refine", { limit: 1, perHour: 6 }),
+],
+
+// workflow
+implement: {
+  next: ["done"],
+  uses: (ctx) => ["agents", `agents/${ctx.input.workspace}`],
+  async run(ctx) { /* runs only while holding both */ },
+},
+```
+
+`uses` on a state holds the slots while the routine is in that state: it
+queues for them before `onEnter` and gives them back when it moves on, so a
+routine waiting for your review in another state holds nothing. `uses` on
+the workflow holds them for the routine's whole life. Either can be a list or
+a function of `{ input, data }`.
+
+How slots are handed out:
+
+- **All or nothing.** A routine gets every slot it asks for at once, or none,
+  so two routines never each hold half of what the other needs.
+- **Order.** Higher `priority` first (set on start, `StartRequest.priority`,
+  or later from the dashboard), then oldest first. A routine stuck on a full
+  pool does not hold up routines that only need other pools.
+- **Durable.** Slots are rows in the database; a restart keeps them.
+- **Released** when the routine leaves the state (for state slots), and when
+  it finishes, fails or is cancelled. Retrying a failed routine queues again.
+- **Visible.** A queued routine shows why it waits ("agents: 4 of 4 in use",
+  "agents: 4 of 4 starts in the last hour") and its place in line.
+
+Limits can be overridden for a while without touching the config, from the
+dashboard or `rudimentary limit agents limit=2 --for 3h`. An override on a
+family (`agents/*`) applies to its members unless one has its own.
+
+A name in a static `uses` list that no pool declares fails at startup; a
+computed one fails the state with `unknown pool`.
+
+## Event handlers
+
+Some events matter whatever state a routine is in: the ticket was closed, or
+moved back to the backlog. Declare them once on the workflow instead of
+racing every wait against them:
+
+```ts
+on: [
+  { event: "github.ticket", where: (ctx) => ({ url: ctx.input.url, state: "closed" }), goto: "done", reason: "ticket closed" },
+  { event: "github.ticket", where: (ctx) => ({ url: ctx.input.url, status: "Todo" }), cancel: true, in: ["queued", "plan"] },
+],
+```
+
+An `EventHandler` names an `event` (topic), an optional `where` (a `Where`, or
+a function of `{ input, data }`), the states it is active `in` (default: all
+but terminal ones), and exactly one of `goto` or `cancel`. When it fires, the
+current state is abandoned the way a manual move abandons it: its coroutine
+is cancelled and `onExit` does not run. Events published since the visit
+began count, so nothing slips through between two states.
+
+## Child routines
+
+```ts
+const id = await ctx.routines.start("refine-ticket", { input: { url }, key: url });
+const result = await ctx.wait.routine(id); // { routineId, status: "done" | "cancelled", data }
+```
+
+The child is linked to its parent (the dashboard shows both ways). The start
+is journaled and deduplicated by key like any other start, so a replay does
+not start a second one.
 
 ## Durability rules
 
@@ -371,6 +532,7 @@ export default defineConfig({
   modules: [github, tracker, mine],
   jobs: [job("gh-backend", githubIssues, { config: { repo: "me/backend" }, schedule: { every: "2m" } })],
   triggers: [/* eventTrigger(…), scheduleTrigger(…) */],
+  pools: [pool("agents", { limit: 4 })],
   defaultRunner: "ais",
   server: { host: "127.0.0.1", port: 7317 },
 });
@@ -387,7 +549,10 @@ Types exported from `rudimentary/sdk`, for annotations:
 | type | |
 |---|---|
 | `WorkflowDef`, `StateDef`, `StateContext`, `Transition` | [Workflows](#workflows), [the state context](#the-state-context-ctx) |
-| `Waits`, `WaitResult`, `ApprovalRequest`, `ApprovalResponse`, `SessionResult` | [Waits](#waits) |
+| `Waits`, `WaitResult`, `ApprovalRequest`, `ApprovalResponse`, `SessionResult`, `RoutineResult` | [Waits](#waits) |
+| `InputRequest`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
+| `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
+| `EventHandler` | [Event handlers](#event-handlers) |
 | `AgentSpec`, `AgentRunner`, `SessionStatus` | [Agents](#agents), [Runners](#runners) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
@@ -397,5 +562,6 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `Json`, `Duration`, `ExecResult` | JSON values, `"5m"`-style durations, `{ code, stdout, stderr }` |
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
-`eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, and `z`
-(zod 4, re-exported so modules use the same instance as the engine).
+`eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`,
+`renderReview`, and `z` (zod 4, re-exported so modules use the same instance
+as the engine). Schemas: `threadRepliesSchema`.

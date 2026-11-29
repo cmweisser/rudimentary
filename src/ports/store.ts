@@ -1,9 +1,11 @@
 import type { Json } from "../core/json.ts";
 import type {
   AttentionItem,
+  DocumentRecord,
   EventRecord,
   HistoryEntry,
   JournalEntry,
+  LeaseRecord,
   RoutineRecord,
   RoutineStatus,
   ScheduleRecord,
@@ -24,7 +26,7 @@ export interface Store {
     insert(r: RoutineRecord): void;
     get(id: string): RoutineRecord | undefined;
     update(id: string, patch: Partial<Omit<RoutineRecord, "id">>): void;
-    list(filter?: { status?: RoutineStatus[]; workflow?: string; limit?: number }): RoutineRecord[];
+    list(filter?: { status?: RoutineStatus[]; workflow?: string; parentId?: string; limit?: number }): RoutineRecord[];
     findOpenByKey(workflow: string, key: string): RoutineRecord | undefined;
   };
   history: {
@@ -67,6 +69,23 @@ export interface Store {
     get(name: string): ScheduleRecord | undefined;
     upsert(s: ScheduleRecord): void;
     list(): ScheduleRecord[];
+  };
+  leases: {
+    insert(l: LeaseRecord): void;
+    /** Leases not yet released. */
+    held(filter?: { pool?: string; routineId?: string }): LeaseRecord[];
+    /** Release a routine's leases: all of them, or only those of one scope (and visit). */
+    release(routineId: string, at: number, filter?: { scope?: LeaseRecord["scope"]; beforeVisit?: number }): number;
+    /** Leases of a pool acquired at or after `since`, released or not. */
+    acquiredSince(pool: string, since: number): number;
+    /** Forget released leases older than `before`. */
+    prune(before: number): void;
+  };
+  documents: {
+    /** Store a new version; returns it. Storing the same body as the latest version returns that version. */
+    put(routineId: string, name: string, body: string, at: number): DocumentRecord;
+    get(routineId: string, name: string, version?: number): DocumentRecord | undefined;
+    list(routineId: string): DocumentRecord[];
   };
   /** Small named JSON documents: job state, trigger cursors. */
   kv: {

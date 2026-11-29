@@ -40,6 +40,63 @@ export interface ApprovalResponse {
   comment: string;
 }
 
+/** A form in "Needs you": the human fills in `schema`, the routine gets the parsed value. */
+export interface InputRequest<T> {
+  title: string;
+  /** Markdown shown above the form, e.g. the questions' context. */
+  body?: string;
+  schema: z.ZodType<T>;
+  /** Values the form starts with. */
+  initial?: Json;
+}
+
+/** Lines of the document version a comment is about (1-based, inclusive), and their text then. */
+export interface ReviewAnchor {
+  start: number;
+  end: number;
+  quote: string;
+}
+
+export interface ReviewThread {
+  id: string;
+  /** null: a comment on the document as a whole. */
+  anchor: ReviewAnchor | null;
+  body: string;
+}
+
+/** How the author (usually an agent) answered a thread from the previous round. */
+export interface ThreadReply {
+  thread: string;
+  status: "addressed" | "declined" | "question";
+  note: string;
+}
+
+export interface ReviewRequest {
+  title: string;
+  /** Name of the document; each call stores a new version of it on the routine. */
+  document: string;
+  /** Markdown. */
+  body: string;
+  /** Decisions offered. Default: approve, rework. */
+  options?: string[];
+  /** Answers to the previous round's threads, shown next to them. */
+  replies?: ThreadReply[];
+}
+
+export interface ReviewResponse {
+  decision: string;
+  comment: string;
+  document: string;
+  version: number;
+  threads: ReviewThread[];
+}
+
+export interface RoutineResult {
+  routineId: string;
+  status: "done" | "cancelled";
+  data: Json;
+}
+
 export type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 
 export interface SessionResult {
@@ -51,8 +108,12 @@ export interface SessionResult {
 export interface Waits {
   /** Wait for an event on the internal bus. Events published after the wait was first registered count. */
   event<P = Json>(topic: string, options?: { where?: Where; timeout?: Duration }): Promise<WaitResult<EventRecord & { payload: P }>>;
-  /** Wait for `rudimentary signal <routine> <name>` (or an API call) addressed to this routine. */
-  signal(name: string, options?: { timeout?: Duration }): Promise<WaitResult<Json>>;
+  /**
+   * Wait for `rudimentary signal <routine> <name>` (or an API call) addressed to this routine.
+   * With a schema, signals whose data does not match are refused (the CLI call fails) and the
+   * value is the parsed data.
+   */
+  signal<T = Json>(name: string, options?: { timeout?: Duration; schema?: z.ZodType<T> }): Promise<WaitResult<T>>;
   sleep(duration: Duration): Promise<void>;
   until(at: Date | number): Promise<void>;
   file(path: string, options?: { timeout?: Duration }): Promise<WaitResult<string>>;
@@ -61,6 +122,12 @@ export interface Waits {
   session(sessionId: string, options?: { timeout?: Duration }): Promise<WaitResult<SessionResult>>;
   /** Put an item on the human's dashboard and wait for a decision. */
   approval(request: ApprovalRequest): Promise<ApprovalResponse>;
+  /** Put a form on the dashboard and wait for it to be filled in. */
+  input<T>(request: InputRequest<T>): Promise<T>;
+  /** Put a document up for review, with comments on lines, and wait for a decision. */
+  review(request: ReviewRequest): Promise<ReviewResponse>;
+  /** Wait for a routine (one this routine started, usually) to finish. */
+  routine(routineId: string): Promise<RoutineResult>;
   /** Wait for a custom wait kind contributed by a module. */
   custom(kind: string, spec: Json, options?: { timeout?: Duration }): Promise<WaitResult<Json>>;
 }
@@ -78,7 +145,15 @@ export interface StateContext<S extends string, I, D> {
     start(spec: AgentSpec & { runner?: string }): Promise<string>;
     /** Start a session and wait for it to end. */
     run(spec: AgentSpec & { runner?: string }): Promise<SessionResult>;
+    /** Stop a session (kill its process), if the runner can. */
+    stop(sessionId: string): Promise<void>;
   };
+  readonly routines: {
+    /** Start another routine, linked to this one as its parent. Journaled; deduplicated by key like any start. */
+    start(workflow: string, request: StartRequest): Promise<string>;
+  };
+  /** Read a version of a document stored on this routine (the latest by default). */
+  document(name: string, version?: number): Promise<{ version: number; body: string } | null>;
   /** Run `fn` once per visit; after a restart the recorded result is returned instead. */
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
   step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T>;
@@ -116,6 +191,25 @@ export interface StateDef<S extends string, I, D> {
   /** Entry criterion checked before moving into this state; return a string to refuse with a reason. */
   guard?: (ctx: StateContext<S, I, D>) => Promise<true | string> | true | string;
   retry?: RetryPolicy;
+  /** Pool slots held while the routine is in this state; it queues until they are free. */
+  uses?: Uses<I, D>;
+}
+
+/** Pool names, fixed or computed from the routine (e.g. `agents/${ctx.input.workspace}`). */
+export type Uses<I, D> = readonly string[] | ((ctx: { input: I; data: D }) => readonly string[]);
+
+/**
+ * React to an event in whatever state the routine is: move it, or cancel it.
+ * The running state is abandoned the way a manual move abandons it (no onExit).
+ */
+export interface EventHandler<S extends string, I, D> {
+  event: string;
+  where?: Where | ((ctx: { input: I; data: D }) => Where);
+  /** States in which the handler is active. Default: every state but terminal ones. */
+  in?: readonly S[];
+  goto?: S;
+  cancel?: boolean;
+  reason?: string;
 }
 
 export interface WorkflowDef<S extends string, I, D> {
@@ -129,6 +223,9 @@ export interface WorkflowDef<S extends string, I, D> {
   /** Human-readable title for a routine, e.g. from its input. */
   titleOf?: (input: I) => string;
   retry?: RetryPolicy;
+  /** Pool slots held for the routine's whole life. */
+  uses?: Uses<I, D>;
+  on?: readonly EventHandler<NoInfer<S>, I, D>[];
 }
 
 /** Erased workflow, as the engine sees it. */
@@ -146,6 +243,12 @@ export function defineWorkflow<const S extends string, I, D = Record<string, nev
     }
   }
   if (!(def.initial in def.states)) throw new Error(`workflow ${def.name}: unknown initial state ${def.initial}`);
+  for (const h of def.on ?? []) {
+    if ((h.goto === undefined) === (h.cancel !== true)) throw new Error(`workflow ${def.name}: handler for ${h.event} needs exactly one of goto or cancel`);
+    for (const st of [...(h.in ?? []), ...(h.goto === undefined ? [] : [h.goto])]) {
+      if (!(st in def.states)) throw new Error(`workflow ${def.name}: handler for ${h.event} names unknown state ${st}`);
+    }
+  }
   return def;
 }
 
@@ -202,6 +305,8 @@ export interface StartRequest {
   input: unknown;
   key?: string;
   title?: string;
+  /** Higher goes first when routines queue for pool slots. Default 0. */
+  priority?: number;
 }
 
 interface TriggerBase {
@@ -248,6 +353,26 @@ export interface WaitProvider {
   check(spec: Json): Promise<PollOutcome>;
 }
 
+/* ------------------------------------------------------------------- pools */
+
+/**
+ * A limit on how many routines may hold a slot at once (`limit`) and how many
+ * slots may be handed out in a sliding hour or day (`perHour`, `perDay`).
+ * A name ending in `/*` declares a family: `agents/*` gives every
+ * `agents/<x>` its own pool with these limits.
+ */
+export interface PoolDef {
+  name: string;
+  description?: string;
+  limit?: number;
+  perHour?: number;
+  perDay?: number;
+}
+
+export function pool(name: string, limits: Omit<PoolDef, "name">): PoolDef {
+  return { name, ...limits };
+}
+
 /* ----------------------------------------------------------------- modules */
 
 /** The unit a config loads: a bundle of definitions from a library or a local file. */
@@ -278,6 +403,8 @@ export interface Config {
   modules: ModuleDef[];
   jobs?: JobInstance[];
   triggers?: TriggerDef[];
+  /** Concurrency and rate limits that workflows refer to by name in `uses`. */
+  pools?: PoolDef[];
   /** Runner used when a workflow does not name one. Default "ais". */
   defaultRunner?: string;
   server?: { host?: string; port?: number };

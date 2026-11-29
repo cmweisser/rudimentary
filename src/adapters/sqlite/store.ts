@@ -2,9 +2,11 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { Json } from "../../core/json.ts";
 import type {
   AttentionItem,
+  DocumentRecord,
   EventRecord,
   HistoryEntry,
   JournalEntry,
+  LeaseRecord,
   RoutineRecord,
   ScheduleRecord,
   SessionRecord,
@@ -46,7 +48,22 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS schedules (
   name TEXT PRIMARY KEY, next_at INTEGER, last_at INTEGER, last_error TEXT, last_duration_ms INTEGER, runs INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS leases (
+  id TEXT PRIMARY KEY, pool TEXT NOT NULL, routine_id TEXT NOT NULL, visit INTEGER NOT NULL, scope TEXT NOT NULL,
+  acquired_at INTEGER NOT NULL, released_at INTEGER);
+CREATE INDEX IF NOT EXISTS leases_pool ON leases(pool, released_at);
+CREATE INDEX IF NOT EXISTS leases_routine ON leases(routine_id, released_at);
+CREATE TABLE IF NOT EXISTS documents (
+  routine_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (routine_id, name, version));
 `;
+
+/** Columns added after the first release, for databases created before them. */
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ["routines", "priority", "INTEGER NOT NULL DEFAULT 0"],
+  ["routines", "parent_id", "TEXT"],
+  ["attention", "spec", "TEXT NOT NULL DEFAULT 'null'"],
+];
 
 type Row = Record<string, SQLInputValue>;
 
@@ -68,6 +85,10 @@ export class SqliteStore implements Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
     this.db.exec(SCHEMA);
+    for (const [table, column, definition] of ADDED_COLUMNS) {
+      const cols = this.all(`PRAGMA table_info(${table})`).map((c) => str(c["name"]));
+      if (!cols.includes(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   close(): void {
@@ -125,6 +146,8 @@ export class SqliteStore implements Store {
     data: pj(r["data"]),
     attempts: num(r["attempts"]),
     error: strOrNull(r["error"]),
+    priority: num(r["priority"] ?? 0),
+    parentId: strOrNull(r["parent_id"]),
     createdAt: num(r["created_at"]),
     updatedAt: num(r["updated_at"]),
   });
@@ -162,6 +185,7 @@ export class SqliteStore implements Store {
     title: str(r["title"]),
     body: str(r["body"]),
     options: JSON.parse(str(r["options"])) as string[],
+    spec: pj(r["spec"] ?? "null"),
     status: str(r["status"]) as AttentionItem["status"],
     response: pj(r["response"]),
     createdAt: num(r["created_at"]),
@@ -199,8 +223,9 @@ export class SqliteStore implements Store {
   routines: Store["routines"] = {
     insert: (r) => {
       this.run(
-        `INSERT INTO routines VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        r.id, r.workflow, r.key, r.title, r.status, r.state, r.visit, j(r.input), j(r.data), r.attempts, r.error, r.createdAt, r.updatedAt,
+        `INSERT INTO routines (id, workflow, key, title, status, state, visit, input, data, attempts, error, priority, parent_id, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        r.id, r.workflow, r.key, r.title, r.status, r.state, r.visit, j(r.input), j(r.data), r.attempts, r.error, r.priority, r.parentId, r.createdAt, r.updatedAt,
       );
     },
     get: (id) => {
@@ -220,6 +245,10 @@ export class SqliteStore implements Store {
       if (f.workflow) {
         where.push("workflow = ?");
         params.push(f.workflow);
+      }
+      if (f.parentId) {
+        where.push("parent_id = ?");
+        params.push(f.parentId);
       }
       const sql = `SELECT * FROM routines ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC LIMIT ?`;
       return this.all(sql, ...params, f.limit ?? 500).map(this.routine);
@@ -320,8 +349,9 @@ export class SqliteStore implements Store {
 
   attention: Store["attention"] = {
     insert: (a) => {
-      this.run(`INSERT INTO attention VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        a.id, a.routineId, a.waitId, a.kind, a.title, a.body, j(a.options), a.status, j(a.response), a.createdAt, a.resolvedAt);
+      this.run(`INSERT INTO attention (id, routine_id, wait_id, kind, title, body, options, spec, status, response, created_at, resolved_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        a.id, a.routineId, a.waitId, a.kind, a.title, a.body, j(a.options), j(a.spec), a.status, j(a.response), a.createdAt, a.resolvedAt);
     },
     get: (id) => {
       const r = this.one(`SELECT * FROM attention WHERE id = ?`, id);
@@ -384,6 +414,79 @@ export class SqliteStore implements Store {
       this.run(`INSERT OR REPLACE INTO schedules VALUES (?,?,?,?,?,?)`, s.name, s.nextAt, s.lastAt, s.lastError, s.lastDurationMs, s.runs);
     },
     list: () => this.all(`SELECT * FROM schedules ORDER BY name`).map(this.schedule),
+  };
+
+  private lease = (r: Row): LeaseRecord => ({
+    id: str(r["id"]),
+    pool: str(r["pool"]),
+    routineId: str(r["routine_id"]),
+    visit: num(r["visit"]),
+    scope: str(r["scope"]) as LeaseRecord["scope"],
+    acquiredAt: num(r["acquired_at"]),
+    releasedAt: numOrNull(r["released_at"]),
+  });
+
+  leases: Store["leases"] = {
+    insert: (l) => {
+      this.run(`INSERT INTO leases VALUES (?,?,?,?,?,?,?)`, l.id, l.pool, l.routineId, l.visit, l.scope, l.acquiredAt, l.releasedAt);
+    },
+    held: (f = {}) => {
+      const where = ["released_at IS NULL"];
+      const params: SQLInputValue[] = [];
+      if (f.pool) {
+        where.push("pool = ?");
+        params.push(f.pool);
+      }
+      if (f.routineId) {
+        where.push("routine_id = ?");
+        params.push(f.routineId);
+      }
+      return this.all(`SELECT * FROM leases WHERE ${where.join(" AND ")} ORDER BY acquired_at`, ...params).map(this.lease);
+    },
+    release: (routineId, at, f = {}) => {
+      const where = ["routine_id = ?", "released_at IS NULL"];
+      const params: SQLInputValue[] = [routineId];
+      if (f.scope) {
+        where.push("scope = ?");
+        params.push(f.scope);
+      }
+      if (f.beforeVisit !== undefined) {
+        where.push("visit < ?");
+        params.push(f.beforeVisit);
+      }
+      const r = this.db.prepare(`UPDATE leases SET released_at = ? WHERE ${where.join(" AND ")}`).run(at, ...params);
+      return Number(r.changes);
+    },
+    acquiredSince: (pool, since) => num(this.one(`SELECT COUNT(*) AS n FROM leases WHERE pool = ? AND acquired_at >= ?`, pool, since)?.["n"] ?? 0),
+    prune: (before) => {
+      this.run(`DELETE FROM leases WHERE released_at IS NOT NULL AND released_at < ?`, before);
+    },
+  };
+
+  private document = (r: Row): DocumentRecord => ({
+    routineId: str(r["routine_id"]),
+    name: str(r["name"]),
+    version: num(r["version"]),
+    body: str(r["body"]),
+    createdAt: num(r["created_at"]),
+  });
+
+  documents: Store["documents"] = {
+    put: (routineId, name, body, at) => {
+      const latest = this.documents.get(routineId, name);
+      if (latest?.body === body) return latest;
+      const doc: DocumentRecord = { routineId, name, version: (latest?.version ?? 0) + 1, body, createdAt: at };
+      this.run(`INSERT INTO documents VALUES (?,?,?,?,?)`, routineId, name, doc.version, body, at);
+      return doc;
+    },
+    get: (routineId, name, version) => {
+      const r =
+        version === undefined
+          ? this.one(`SELECT * FROM documents WHERE routine_id = ? AND name = ? ORDER BY version DESC LIMIT 1`, routineId, name)
+          : this.one(`SELECT * FROM documents WHERE routine_id = ? AND name = ? AND version = ?`, routineId, name, version);
+      return r && this.document(r);
+    },
+    list: (routineId) => this.all(`SELECT * FROM documents WHERE routine_id = ? ORDER BY name, version`, routineId).map(this.document),
   };
 
   kv: Store["kv"] = {
