@@ -168,7 +168,17 @@ it can be stored with the wait.
 
 An event published *after the wait was first registered* counts, even if the
 routine was not parked yet or the process was down: the wait records the bus
-sequence number when it is created and catches up from there.
+sequence number when it is created and catches up from there. Events before
+that do not count, so **register a wait before you cause what it waits
+for**. Calling `ctx.wait.signal(…)` registers it right away; you can await
+the promise later:
+
+```ts
+const session = await ctx.agent.start({ /* … prompt tells the agent to signal "plan" */ });
+const sent = ctx.wait.signal("plan", { schema });   // registered now
+const ended = ctx.wait.session(session);
+const first = await Promise.race([sent, ended.then(() => null)]);
+```
 
 To wait for whichever comes first, start several waits and `Promise.race`
 them. The losers are cancelled when the routine leaves the state:

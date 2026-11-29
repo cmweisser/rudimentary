@@ -209,7 +209,8 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   });
 
   if (d.uiDir && existsSync(d.uiDir)) {
-    void app.register(fastifyStatic, { root: d.uiDir, wildcard: false });
+    // wildcard: files are looked up per request, so a rebuilt dashboard is served without a restart.
+    void app.register(fastifyStatic, { root: d.uiDir, wildcard: true });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith("/api/")) return reply.code(404).send({ error: "not found" });
       return reply.sendFile("index.html");

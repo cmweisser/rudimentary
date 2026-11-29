@@ -29,6 +29,8 @@ export interface Routine {
   data: Json;
   error: string | null;
   attempts: number;
+  priority: number;
+  parentId: string | null;
   createdAt: number;
   updatedAt: number;
   waiting: { id: string; kind: string; spec: Json; dueAt: number | null; progress: Json; since: number }[];
@@ -38,13 +40,61 @@ export interface Routine {
 export interface Attention {
   id: string;
   routineId: string | null;
-  kind: "approval" | "failure";
+  kind: "approval" | "failure" | "input" | "review";
   title: string;
   body: string;
   options: string[];
+  spec: Json;
   status: string;
+  response: Json;
   createdAt: number;
-  routine: Routine | null;
+  routine?: Routine | null;
+}
+
+export interface ReviewThread {
+  id: string;
+  anchor: { start: number; end: number; quote: string } | null;
+  body: string;
+}
+
+export interface ThreadReply {
+  thread: string;
+  status: "addressed" | "declined" | "question";
+  note: string;
+}
+
+/** `spec` of a review item. */
+export interface ReviewSpec {
+  document: string;
+  version: number;
+  previous: { version: number | null; review: { decision: string; comment: string; threads: ReviewThread[] } | null; replies: ThreadReply[] } | null;
+}
+
+export interface DocumentVersion {
+  routineId: string;
+  name: string;
+  version: number;
+  body: string;
+  createdAt: number;
+}
+
+export interface Limits {
+  limit: number | null;
+  perHour: number | null;
+  perDay: number | null;
+}
+
+export interface Pool {
+  name: string;
+  family: string;
+  description: string;
+  configured: Limits;
+  effective: Limits;
+  override: (Partial<Limits> & { until: number; by: string }) | null;
+  held: { routineId: string; since: number }[];
+  lastHour: number;
+  lastDay: number;
+  queued: string[];
 }
 
 export interface StateInfo {
@@ -72,6 +122,8 @@ export interface JsonSchema {
   description?: string;
   default?: Json;
   enum?: Json[];
+  items?: JsonSchema;
+  maxLength?: number;
 }
 
 export interface Overview {
@@ -88,6 +140,10 @@ export interface RoutineDetail {
   sessions: Session[];
   attention: Attention[];
   journal: { key: string; result: Json; at: number }[];
+  documents: DocumentVersion[];
+  leases: { pool: string; scope: string; acquiredAt: number }[];
+  parent: Routine | null;
+  children: Routine[];
 }
 
 export interface EventRow {

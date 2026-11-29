@@ -10,11 +10,16 @@ import {
   type Json,
   type JsonSchema,
   type Overview,
+  type Pool,
+  type ReviewSpec,
   type Routine,
   type RoutineDetail,
   type Session,
   type Workflow,
 } from "./api.ts";
+import { JsonForm } from "./forms.tsx";
+import { PoolsTable } from "./pools.tsx";
+import { ReviewPage } from "./review.tsx";
 import "./style.css";
 
 /* ------------------------------------------------------------ plumbing */
@@ -117,6 +122,17 @@ function waitLabel(w: Routine["waiting"][number]): string {
   switch (w.kind) {
     case "approval":
       return "your decision";
+    case "input":
+      return "your answers";
+    case "review":
+      return "your review";
+    case "routine":
+      return `routine ${field(spec, "routineId")}`;
+    case "slot": {
+      const reason = field(w.progress ?? undefined, "reason");
+      const pos = w.progress && typeof w.progress === "object" && !Array.isArray(w.progress) ? w.progress["position"] : undefined;
+      return `a slot${typeof pos === "number" ? ` (#${String(pos)} in line)` : ""}${reason ? `: ${reason}` : ""}`;
+    }
     case "manual":
       return "a manual move";
     case "timer":
@@ -163,6 +179,97 @@ function ApprovalItem({ item }: { item: Attention }) {
       </div>
     </article>
   );
+}
+
+function Head({ item, kind, label }: { item: Attention; kind: string; label: string }) {
+  return (
+    <div className="attention-head">
+      <span className={`kind kind-${kind}`}>{label}</span>
+      <strong>{item.title}</strong>
+      {item.routine && (
+        <a className="muted" href={`#/routines/${item.routine.id}`}>
+          {item.routine.title} · {ago(item.createdAt)}
+        </a>
+      )}
+    </div>
+  );
+}
+
+function InputItem({ item }: { item: Attention }) {
+  const [run, error, busy] = useAction();
+  const spec = (item.spec ?? {}) as { schema?: JsonSchema; initial?: Json };
+  return (
+    <article className="attention">
+      <Head item={item} kind="approval" label="questions" />
+      {item.body && (
+        <div className="markdown">
+          <Markdown>{item.body}</Markdown>
+        </div>
+      )}
+      <JsonForm
+        schema={spec.schema ?? {}}
+        {...(spec.initial === undefined || spec.initial === null ? {} : { initial: spec.initial })}
+        submit="send answers"
+        busy={busy}
+        onSubmit={(values) => run(() => api(`/api/attention/${item.id}/resolve`, { values }))}
+      />
+      {error && <p className="error">{error}</p>}
+    </article>
+  );
+}
+
+function ReviewItem({ item }: { item: Attention }) {
+  const spec = item.spec as unknown as ReviewSpec;
+  const prev = spec.previous;
+  const answered = prev?.replies.length ?? 0;
+  const asked = prev?.review?.threads.length ?? 0;
+  return (
+    <article className="attention">
+      <Head item={item} kind="approval" label="review" />
+      <div className="row">
+        <span>
+          {spec.document} <strong>v{spec.version}</strong>, {item.body.split("\n").length} lines
+          {prev && (
+            <span className="muted">
+              {" "}
+              · round {spec.version} · {answered} of {asked} earlier comments answered
+            </span>
+          )}
+        </span>
+        <span className="spacer" />
+        <a className="button primary" href={`#/review/${item.id}`}>
+          open review
+        </a>
+      </div>
+    </article>
+  );
+}
+
+function AttentionView({ item }: { item: Attention }) {
+  switch (item.kind) {
+    case "approval":
+      return <ApprovalItem item={item} />;
+    case "input":
+      return <InputItem item={item} />;
+    case "review":
+      return <ReviewItem item={item} />;
+    case "failure":
+      return <FailureItem item={item} />;
+  }
+}
+
+function ReviewRoute({ id }: { id: string }) {
+  const { data, error } = useLive<Overview["attention"]>("/api/attention");
+  const [item, setItem] = useState<Attention | null>(null);
+  const found = data?.items.find((i) => i.id === id);
+  // Keep the page stable while the reviewer works: take the item once, not on every refresh.
+  useEffect(() => {
+    if (found && !item) setItem(found);
+  }, [found, item]);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  if (!item) return <p className="pad">This review has been answered or withdrawn. <a href="#/">Back to the dashboard</a></p>;
+  return <ReviewPage item={item} />;
 }
 
 function FailureItem({ item }: { item: Attention }) {
@@ -257,18 +364,30 @@ function RoutineTable({ routines }: { routines: Routine[] }) {
 
 function Dashboard() {
   const { data, error } = useLive<Overview>("/api/overview");
+  const pools = useLive<Pool[]>("/api/pools");
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const { items, sessions } = data.attention;
   const count = items.length + sessions.length;
+  const order = ["review", "input", "approval"];
   return (
     <>
       <Card title={<>Needs you {count > 0 && <span className="count">{count}</span>}</>}>
         {count === 0 && <p className="muted pad">Nothing is waiting for you.</p>}
-        {items.filter((i) => i.kind === "approval").map((i) => <ApprovalItem key={i.id} item={i} />)}
+        {items
+          .filter((i) => i.kind !== "failure")
+          .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.createdAt - b.createdAt)
+          .map((i) => (
+            <AttentionView key={i.id} item={i} />
+          ))}
         {sessions.map((s) => <SessionItem key={s.id} s={s} />)}
         {items.filter((i) => i.kind === "failure").map((i) => <FailureItem key={i.id} item={i} />)}
       </Card>
+      {pools.data && pools.data.length > 0 && (
+        <Card title="Capacity">
+          <PoolsTable pools={pools.data} reload={pools.reload} />
+        </Card>
+      )}
       <Card title="Active routines">
         <RoutineTable routines={data.active} />
       </Card>
@@ -300,6 +419,7 @@ function RoutinePage({ id }: { id: string }) {
   const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
   const [run, actionError, busy] = useAction();
   const [force, setForce] = useState("");
+  const [doc, setDoc] = useState<{ name: string; version: number } | null>(null);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const r = data.routine;
@@ -319,6 +439,12 @@ function RoutinePage({ id }: { id: string }) {
             {r.workflow} · in <strong>{r.stateTitle}</strong> (visit {r.visit})
           </span>
           <span className="muted mono small">{r.id}</span>
+          {r.key && <span className="muted mono small">key {r.key}</span>}
+          {data.parent && (
+            <span className="small">
+              started by <a href={`#/routines/${data.parent.id}`}>{data.parent.title}</a>
+            </span>
+          )}
         </div>
         {r.error && <pre className="error">{r.error}</pre>}
       </div>
@@ -365,9 +491,64 @@ function RoutinePage({ id }: { id: string }) {
             Waiting on: <strong>{r.waiting.map(waitLabel).join(", ")}</strong>
           </p>
         )}
+        <div className="row">
+          <span className="small">
+            priority <strong>{r.priority}</strong>
+          </span>
+          {open && (
+            <>
+              <button className="ghost" disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/priority`, { priority: r.priority + 1 }))}>
+                raise
+              </button>
+              <button className="ghost" disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/priority`, { priority: r.priority - 1 }))}>
+                lower
+              </button>
+            </>
+          )}
+          {data.leases.length > 0 && <span className="small">holds {data.leases.map((l) => l.pool).join(", ")}</span>}
+        </div>
       </Card>
 
-      {data.attention.filter((a) => a.status === "open").map((a) => (a.kind === "approval" ? <ApprovalItem key={a.id} item={a} /> : <FailureItem key={a.id} item={a} />))}
+      {data.attention
+        .filter((a) => a.status === "open")
+        .map((a) => (
+          <Card key={a.id} title="Needs you">
+            <AttentionView item={{ ...a, routine: r }} />
+          </Card>
+        ))}
+
+      {data.children.length > 0 && (
+        <Card title="Started by this routine">
+          <RoutineTable routines={data.children} />
+        </Card>
+      )}
+
+      {data.documents.length > 0 && (
+        <Card title="Documents">
+          <div className="row">
+            {data.documents.map((d) => (
+              <button key={`${d.name}@${String(d.version)}`} className={doc?.name === d.name && doc.version === d.version ? "primary" : ""} onClick={() => setDoc({ name: d.name, version: d.version })}>
+                {d.name} v{d.version}
+              </button>
+            ))}
+          </div>
+          {doc && (
+            <div className="markdown">
+              <Markdown>{data.documents.find((d) => d.name === doc.name && d.version === doc.version)?.body ?? ""}</Markdown>
+            </div>
+          )}
+          {data.attention
+            .filter((a) => a.kind === "review" && a.status === "resolved")
+            .map((a) => {
+              const resp = (a.response ?? {}) as { decision?: string; version?: number; threads?: unknown[] };
+              return (
+                <p key={a.id} className="small">
+                  v{resp.version ?? "?"}: <strong>{resp.decision}</strong>, {resp.threads?.length ?? 0} comments
+                </p>
+              );
+            })}
+        </Card>
+      )}
 
       {data.sessions.length > 0 && (
         <Card title="Agent sessions">
@@ -439,60 +620,23 @@ function RoutinePage({ id }: { id: string }) {
   );
 }
 
-function SchemaForm({ schema, onSubmit, busy }: { schema: JsonSchema; onSubmit: (input: Record<string, Json>, key: string) => void; busy: boolean }) {
-  const props = Object.entries(schema.properties ?? {});
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(props.map(([k, p]) => [k, p.default === undefined ? "" : typeof p.default === "string" ? p.default : JSON.stringify(p.default)])),
-  );
+function StartForm({ schema, onSubmit, busy }: { schema: JsonSchema; onSubmit: (input: Record<string, Json>, key: string) => void; busy: boolean }) {
   const [key, setKey] = useState("");
-  const convert = (p: JsonSchema, v: string): Json | undefined => {
-    if (v === "") return undefined;
-    if (p.type === "number" || p.type === "integer") return Number(v);
-    if (p.type === "boolean") return v === "true";
-    if (p.type === "string" || p.enum) return v;
-    return JSON.parse(v) as Json;
-  };
   return (
-    <form
-      className="form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const input: Record<string, Json> = {};
-        for (const [k, p] of props) {
-          const v = convert(p, values[k] ?? "");
-          if (v !== undefined) input[k] = v;
-        }
-        onSubmit(input, key);
-      }}
-    >
-      {props.map(([k, p]) => (
-        <label key={k}>
+    <JsonForm
+      schema={schema}
+      submit="start routine"
+      busy={busy}
+      onSubmit={(values) => onSubmit(values, key)}
+      extra={
+        <label>
           <span>
-            {k}
-            {schema.required?.includes(k) && p.default === undefined ? " *" : ""}
-            <span className="muted small"> {p.type ?? "json"}</span>
+            key <span className="muted small">optional; one open routine per key</span>
           </span>
-          {p.type === "boolean" ? (
-            <select value={values[k]} onChange={(e) => setValues({ ...values, [k]: e.target.value })}>
-              <option value="">—</option>
-              <option value="true">true</option>
-              <option value="false">false</option>
-            </select>
-          ) : (
-            <input value={values[k] ?? ""} placeholder={p.description ?? ""} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />
-          )}
+          <input value={key} onChange={(e) => setKey(e.target.value)} />
         </label>
-      ))}
-      <label>
-        <span>
-          key <span className="muted small">optional; one open routine per key</span>
-        </span>
-        <input value={key} onChange={(e) => setKey(e.target.value)} />
-      </label>
-      <button className="primary" disabled={busy}>
-        start routine
-      </button>
-    </form>
+      }
+    />
   );
 }
 
@@ -518,7 +662,7 @@ function WorkflowsPage() {
           <StateMap wf={w} current={w.initial} status="initial" />
           {open === w.name && (
             <>
-              <SchemaForm
+              <StartForm
                 schema={w.input}
                 busy={busy}
                 onSubmit={(input, key) =>
@@ -562,11 +706,13 @@ function EventsPage() {
 
 function JobsPage() {
   const { data, error } = useLive<JobsView>("/api/jobs");
+  const pools = useLive<Pool[]>("/api/pools");
   const [run, actionError, busy] = useAction();
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   return (
     <>
+      <Card title="Pools">{pools.data ? <PoolsTable pools={pools.data} reload={pools.reload} /> : <p className="muted pad">Loading…</p>}</Card>
       <Card title="Jobs">
         {data.jobs.length === 0 && <p className="muted pad">No jobs configured.</p>}
         <table>
@@ -619,7 +765,7 @@ function App() {
   const nav = [
     ["", "Dashboard"],
     ["workflows", "Workflows"],
-    ["jobs", "Jobs & triggers"],
+    ["jobs", "Jobs, pools & triggers"],
     ["events", "Events"],
   ] as const;
   return (
@@ -635,6 +781,8 @@ function App() {
       <main>
         {page === "routines" && arg ? (
           <RoutinePage id={arg} />
+        ) : page === "review" && arg ? (
+          <ReviewRoute id={arg} />
         ) : page === "workflows" ? (
           <WorkflowsPage />
         ) : page === "events" ? (

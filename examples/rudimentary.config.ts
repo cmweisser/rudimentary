@@ -1,6 +1,6 @@
 import github from "../src/modules/github/index.ts";
 import { githubIssues, type IssueEvent } from "../src/modules/github/index.ts";
-import { defineConfig, eventTrigger, job } from "../src/sdk/index.ts";
+import { defineConfig, eventTrigger, job, pool } from "../src/sdk/index.ts";
 import examples from "./workflows.ts";
 
 /**
@@ -26,6 +26,10 @@ export default defineConfig({
         input: { repo: `${process.env["HOME"] ?? ""}/git/${e.payload.repo.split("/")[1] ?? ""}`, task: e.payload.url },
       }),
     }),
+  ],
+  pools: [
+    pool("agents", { limit: 2, perHour: 6, description: "agent sessions running at once" }),
+    pool("demo", { limit: 1, description: "one demo draft at a time" }),
   ],
   server: { host: "127.0.0.1", port: 7317 },
 });
