@@ -1,0 +1,398 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { Json } from "../../core/json.ts";
+import type {
+  AttentionItem,
+  EventRecord,
+  HistoryEntry,
+  JournalEntry,
+  RoutineRecord,
+  ScheduleRecord,
+  SessionRecord,
+  WaitRecord,
+} from "../../core/model.ts";
+import type { Store } from "../../ports/store.ts";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS routines (
+  id TEXT PRIMARY KEY, workflow TEXT NOT NULL, key TEXT, title TEXT NOT NULL, status TEXT NOT NULL,
+  state TEXT NOT NULL, visit INTEGER NOT NULL, input TEXT NOT NULL, data TEXT NOT NULL,
+  attempts INTEGER NOT NULL, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS routines_status ON routines(status);
+CREATE INDEX IF NOT EXISTS routines_key ON routines(workflow, key);
+CREATE TABLE IF NOT EXISTS history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, routine_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL,
+  from_state TEXT, to_state TEXT, message TEXT NOT NULL, by TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS history_routine ON history(routine_id, id);
+CREATE TABLE IF NOT EXISTS journal (
+  routine_id TEXT NOT NULL, visit INTEGER NOT NULL, key TEXT NOT NULL, result TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (routine_id, visit, key));
+CREATE TABLE IF NOT EXISTS waits (
+  id TEXT PRIMARY KEY, routine_id TEXT NOT NULL, visit INTEGER NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL,
+  topic TEXT, spec TEXT NOT NULL, status TEXT NOT NULL, result TEXT NOT NULL, created_seq INTEGER NOT NULL,
+  due_at INTEGER, progress TEXT NOT NULL, created_at INTEGER NOT NULL, resolved_at INTEGER,
+  UNIQUE (routine_id, visit, key));
+CREATE INDEX IF NOT EXISTS waits_pending ON waits(status, kind, topic);
+CREATE TABLE IF NOT EXISTS events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, payload TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS events_topic ON events(topic, seq);
+CREATE TABLE IF NOT EXISTS attention (
+  id TEXT PRIMARY KEY, routine_id TEXT, wait_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+  options TEXT NOT NULL, status TEXT NOT NULL, response TEXT NOT NULL, created_at INTEGER NOT NULL, resolved_at INTEGER);
+CREATE INDEX IF NOT EXISTS attention_status ON attention(status);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY, routine_id TEXT NOT NULL, visit INTEGER NOT NULL, runner TEXT NOT NULL, ref TEXT NOT NULL,
+  description TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, exit_code INTEGER, attention TEXT,
+  attention_at INTEGER, attach_hint TEXT, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS schedules (
+  name TEXT PRIMARY KEY, next_at INTEGER, last_at INTEGER, last_error TEXT, last_duration_ms INTEGER, runs INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+type Row = Record<string, SQLInputValue>;
+
+const j = (v: Json | string[]): string => JSON.stringify(v);
+const pj = (v: unknown): Json => JSON.parse(str(v)) as Json;
+const num = (v: unknown): number => Number(v);
+const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "bigint" ? v.toString() : "");
+const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : str(v));
+
+/** Column names for camelCase record fields. */
+const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+
+export class SqliteStore implements Store {
+  private readonly db: DatabaseSync;
+  private depth = 0;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
+    this.db.exec(SCHEMA);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  tx<T>(fn: () => T): T {
+    if (this.depth > 0) return fn();
+    this.depth++;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    } finally {
+      this.depth--;
+    }
+  }
+
+  private all(sql: string, ...params: SQLInputValue[]): Row[] {
+    return this.db.prepare(sql).all(...params);
+  }
+
+  private one(sql: string, ...params: SQLInputValue[]): Row | undefined {
+    return this.db.prepare(sql).get(...params);
+  }
+
+  private run(sql: string, ...params: SQLInputValue[]): void {
+    this.db.prepare(sql).run(...params);
+  }
+
+  /** UPDATE table SET <patch> WHERE <idCol> = id, encoding JSON fields. */
+  private patch(table: string, idCol: string, id: string, patch: object, jsonFields: string[]): void {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+    if (entries.length === 0) return;
+    const cols = entries.map(([k]) => `${snake(k)} = ?`).join(", ");
+    const vals = entries.map(([k, v]) => (jsonFields.includes(k) ? JSON.stringify(v) : (v as SQLInputValue)));
+    this.run(`UPDATE ${table} SET ${cols} WHERE ${idCol} = ?`, ...vals, id);
+  }
+
+  /* ------------------------------------------------------------- mappers */
+
+  private routine = (r: Row): RoutineRecord => ({
+    id: str(r["id"]),
+    workflow: str(r["workflow"]),
+    key: strOrNull(r["key"]),
+    title: str(r["title"]),
+    status: str(r["status"]) as RoutineRecord["status"],
+    state: str(r["state"]),
+    visit: num(r["visit"]),
+    input: pj(r["input"]),
+    data: pj(r["data"]),
+    attempts: num(r["attempts"]),
+    error: strOrNull(r["error"]),
+    createdAt: num(r["created_at"]),
+    updatedAt: num(r["updated_at"]),
+  });
+
+  private wait = (r: Row): WaitRecord => ({
+    id: str(r["id"]),
+    routineId: str(r["routine_id"]),
+    visit: num(r["visit"]),
+    key: str(r["key"]),
+    kind: str(r["kind"]),
+    topic: strOrNull(r["topic"]),
+    spec: pj(r["spec"]),
+    status: str(r["status"]) as WaitRecord["status"],
+    result: pj(r["result"]),
+    createdSeq: num(r["created_seq"]),
+    dueAt: numOrNull(r["due_at"]),
+    progress: pj(r["progress"]),
+    createdAt: num(r["created_at"]),
+    resolvedAt: numOrNull(r["resolved_at"]),
+  });
+
+  private event = (r: Row): EventRecord => ({
+    seq: num(r["seq"]),
+    topic: str(r["topic"]),
+    payload: pj(r["payload"]),
+    source: str(r["source"]),
+    at: num(r["at"]),
+  });
+
+  private attentionItem = (r: Row): AttentionItem => ({
+    id: str(r["id"]),
+    routineId: strOrNull(r["routine_id"]),
+    waitId: strOrNull(r["wait_id"]),
+    kind: str(r["kind"]) as AttentionItem["kind"],
+    title: str(r["title"]),
+    body: str(r["body"]),
+    options: JSON.parse(str(r["options"])) as string[],
+    status: str(r["status"]) as AttentionItem["status"],
+    response: pj(r["response"]),
+    createdAt: num(r["created_at"]),
+    resolvedAt: numOrNull(r["resolved_at"]),
+  });
+
+  private session = (r: Row): SessionRecord => ({
+    id: str(r["id"]),
+    routineId: str(r["routine_id"]),
+    visit: num(r["visit"]),
+    runner: str(r["runner"]),
+    ref: pj(r["ref"]),
+    description: str(r["description"]),
+    mode: str(r["mode"]) as SessionRecord["mode"],
+    status: str(r["status"]) as SessionRecord["status"],
+    exitCode: numOrNull(r["exit_code"]),
+    attention: strOrNull(r["attention"]),
+    attentionAt: numOrNull(r["attention_at"]),
+    attachHint: strOrNull(r["attach_hint"]),
+    startedAt: num(r["started_at"]),
+    updatedAt: num(r["updated_at"]),
+  });
+
+  private schedule = (r: Row): ScheduleRecord => ({
+    name: str(r["name"]),
+    nextAt: numOrNull(r["next_at"]),
+    lastAt: numOrNull(r["last_at"]),
+    lastError: strOrNull(r["last_error"]),
+    lastDurationMs: numOrNull(r["last_duration_ms"]),
+    runs: num(r["runs"]),
+  });
+
+  /* -------------------------------------------------------------- tables */
+
+  routines: Store["routines"] = {
+    insert: (r) => {
+      this.run(
+        `INSERT INTO routines VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        r.id, r.workflow, r.key, r.title, r.status, r.state, r.visit, j(r.input), j(r.data), r.attempts, r.error, r.createdAt, r.updatedAt,
+      );
+    },
+    get: (id) => {
+      const r = this.one(`SELECT * FROM routines WHERE id = ?`, id);
+      return r && this.routine(r);
+    },
+    update: (id, p) => {
+      this.patch("routines", "id", id, p, ["input", "data"]);
+    },
+    list: (f = {}) => {
+      const where: string[] = [];
+      const params: SQLInputValue[] = [];
+      if (f.status?.length) {
+        where.push(`status IN (${f.status.map(() => "?").join(",")})`);
+        params.push(...f.status);
+      }
+      if (f.workflow) {
+        where.push("workflow = ?");
+        params.push(f.workflow);
+      }
+      const sql = `SELECT * FROM routines ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC LIMIT ?`;
+      return this.all(sql, ...params, f.limit ?? 500).map(this.routine);
+    },
+    findOpenByKey: (workflow, key) => {
+      const r = this.one(`SELECT * FROM routines WHERE workflow = ? AND key = ? AND status IN ('active','failed') LIMIT 1`, workflow, key);
+      return r && this.routine(r);
+    },
+  };
+
+  history: Store["history"] = {
+    append: (e) => {
+      this.run(`INSERT INTO history (routine_id, at, kind, from_state, to_state, message, by) VALUES (?,?,?,?,?,?,?)`,
+        e.routineId, e.at, e.kind, e.from, e.to, e.message, e.by);
+    },
+    list: (routineId, limit = 500) =>
+      this.all(`SELECT * FROM history WHERE routine_id = ? ORDER BY id DESC LIMIT ?`, routineId, limit).map(
+        (r): HistoryEntry => ({
+          id: num(r["id"]),
+          routineId: str(r["routine_id"]),
+          at: num(r["at"]),
+          kind: str(r["kind"]) as HistoryEntry["kind"],
+          from: strOrNull(r["from_state"]),
+          to: strOrNull(r["to_state"]),
+          message: str(r["message"]),
+          by: str(r["by"]),
+        }),
+      ),
+  };
+
+  journal: Store["journal"] = {
+    get: (routineId, visit, key) => {
+      const r = this.one(`SELECT * FROM journal WHERE routine_id = ? AND visit = ? AND key = ?`, routineId, visit, key);
+      return r && { routineId, visit, key, result: pj(r["result"]), at: num(r["at"]) };
+    },
+    put: (e) => {
+      this.run(`INSERT OR REPLACE INTO journal VALUES (?,?,?,?,?)`, e.routineId, e.visit, e.key, j(e.result), e.at);
+    },
+    list: (routineId, visit) =>
+      this.all(`SELECT * FROM journal WHERE routine_id = ? AND visit = ? ORDER BY at`, routineId, visit).map(
+        (r): JournalEntry => ({ routineId, visit, key: str(r["key"]), result: pj(r["result"]), at: num(r["at"]) }),
+      ),
+  };
+
+  waits: Store["waits"] = {
+    insert: (w) => {
+      this.run(`INSERT INTO waits VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        w.id, w.routineId, w.visit, w.key, w.kind, w.topic, j(w.spec), w.status, j(w.result), w.createdSeq, w.dueAt, j(w.progress), w.createdAt, w.resolvedAt);
+    },
+    get: (id) => {
+      const r = this.one(`SELECT * FROM waits WHERE id = ?`, id);
+      return r && this.wait(r);
+    },
+    byKey: (routineId, visit, key) => {
+      const r = this.one(`SELECT * FROM waits WHERE routine_id = ? AND visit = ? AND key = ?`, routineId, visit, key);
+      return r && this.wait(r);
+    },
+    update: (id, p) => {
+      this.patch("waits", "id", id, p, ["result", "progress"]);
+    },
+    pending: (f = {}) => {
+      const where = ["status = 'pending'"];
+      const params: SQLInputValue[] = [];
+      if (f.kind) {
+        where.push("kind = ?");
+        params.push(f.kind);
+      }
+      if (f.topic) {
+        where.push("topic = ?");
+        params.push(f.topic);
+      }
+      if (f.routineId) {
+        where.push("routine_id = ?");
+        params.push(f.routineId);
+      }
+      return this.all(`SELECT * FROM waits WHERE ${where.join(" AND ")} ORDER BY created_at`, ...params).map(this.wait);
+    },
+    dueBefore: (at) => this.all(`SELECT * FROM waits WHERE status = 'pending' AND due_at IS NOT NULL AND due_at <= ?`, at).map(this.wait),
+  };
+
+  events: Store["events"] = {
+    append: (e) => {
+      const r = this.db.prepare(`INSERT INTO events (topic, payload, source, at) VALUES (?,?,?,?)`).run(e.topic, j(e.payload), e.source, e.at);
+      return { ...e, seq: Number(r.lastInsertRowid) };
+    },
+    lastSeq: () => num(this.one(`SELECT COALESCE(MAX(seq), 0) AS s FROM events`)?.["s"] ?? 0),
+    after: (seq, f = {}) =>
+      (f.topic
+        ? this.all(`SELECT * FROM events WHERE seq > ? AND topic = ? ORDER BY seq LIMIT ?`, seq, f.topic, f.limit ?? 1000)
+        : this.all(`SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT ?`, seq, f.limit ?? 1000)
+      ).map(this.event),
+    recent: (f = {}) =>
+      (f.topic
+        ? this.all(`SELECT * FROM events WHERE topic = ? ORDER BY seq DESC LIMIT ?`, f.topic, f.limit ?? 100)
+        : this.all(`SELECT * FROM events ORDER BY seq DESC LIMIT ?`, f.limit ?? 100)
+      ).map(this.event),
+  };
+
+  attention: Store["attention"] = {
+    insert: (a) => {
+      this.run(`INSERT INTO attention VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        a.id, a.routineId, a.waitId, a.kind, a.title, a.body, j(a.options), a.status, j(a.response), a.createdAt, a.resolvedAt);
+    },
+    get: (id) => {
+      const r = this.one(`SELECT * FROM attention WHERE id = ?`, id);
+      return r && this.attentionItem(r);
+    },
+    byWait: (waitId) => {
+      const r = this.one(`SELECT * FROM attention WHERE wait_id = ?`, waitId);
+      return r && this.attentionItem(r);
+    },
+    update: (id, p) => {
+      this.patch("attention", "id", id, p, ["response"]);
+    },
+    list: (f = {}) => {
+      const where: string[] = [];
+      const params: SQLInputValue[] = [];
+      if (f.status) {
+        where.push("status = ?");
+        params.push(f.status);
+      }
+      if (f.routineId) {
+        where.push("routine_id = ?");
+        params.push(f.routineId);
+      }
+      const sql = `SELECT * FROM attention ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC LIMIT 500`;
+      return this.all(sql, ...params).map(this.attentionItem);
+    },
+  };
+
+  sessions: Store["sessions"] = {
+    insert: (s) => {
+      this.run(`INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        s.id, s.routineId, s.visit, s.runner, j(s.ref), s.description, s.mode, s.status, s.exitCode, s.attention, s.attentionAt, s.attachHint, s.startedAt, s.updatedAt);
+    },
+    get: (id) => {
+      const r = this.one(`SELECT * FROM sessions WHERE id = ?`, id);
+      return r && this.session(r);
+    },
+    update: (id, p) => {
+      this.patch("sessions", "id", id, p, ["ref"]);
+    },
+    list: (f = {}) => {
+      const where: string[] = [];
+      const params: SQLInputValue[] = [];
+      if (f.routineId) {
+        where.push("routine_id = ?");
+        params.push(f.routineId);
+      }
+      if (f.open) where.push("status != 'ended'");
+      const sql = `SELECT * FROM sessions ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY started_at DESC LIMIT 500`;
+      return this.all(sql, ...params).map(this.session);
+    },
+  };
+
+  schedules: Store["schedules"] = {
+    get: (name) => {
+      const r = this.one(`SELECT * FROM schedules WHERE name = ?`, name);
+      return r && this.schedule(r);
+    },
+    upsert: (s) => {
+      this.run(`INSERT OR REPLACE INTO schedules VALUES (?,?,?,?,?,?)`, s.name, s.nextAt, s.lastAt, s.lastError, s.lastDurationMs, s.runs);
+    },
+    list: () => this.all(`SELECT * FROM schedules ORDER BY name`).map(this.schedule),
+  };
+
+  kv: Store["kv"] = {
+    get: (key) => {
+      const r = this.one(`SELECT value FROM kv WHERE key = ?`, key);
+      return r ? pj(r["value"]) : undefined;
+    },
+    set: (key, value) => {
+      this.run(`INSERT OR REPLACE INTO kv VALUES (?,?)`, key, j(value));
+    },
+  };
+}

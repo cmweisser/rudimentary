@@ -1,0 +1,94 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { AisRunner, aisNotifier } from "../adapters/ais/runner.ts";
+import { SqliteStore } from "../adapters/sqlite/store.ts";
+import {
+  consoleLogger,
+  fileWaitProvider,
+  nodeExec,
+  nodeFs,
+  processProbe,
+  processWaitProvider,
+  silentNotifier,
+  systemClock,
+} from "../adapters/system/index.ts";
+import { Bus } from "../core/bus.ts";
+import { Changes } from "../core/changes.ts";
+import type { Config } from "../core/define.ts";
+import { Engine } from "../core/engine.ts";
+import { Queries } from "../core/queries.ts";
+import { Registry } from "../core/registry.ts";
+import { Scheduler } from "../core/scheduler.ts";
+import type { AgentRunner } from "../ports/runner.ts";
+import type { Store } from "../ports/store.ts";
+import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
+
+export interface RuntimeOptions {
+  config: Config;
+  /** Directory for the database and prompt files. ":memory:" keeps everything in memory (tests). */
+  dataDir: string;
+  /** Overrides for the driven adapters; defaults are the real system ones. */
+  adapters?: Partial<{ store: Store; clock: Clock; exec: Exec; fs: FileSystem; notifier: Notifier; logger: Logger; runners: AgentRunner[] }>;
+  tickMs?: number;
+  sessionPollMs?: number;
+  /** Command agents run to signal a routine. */
+  signalCommand?: (routineId: string, name: string) => string;
+}
+
+export type Runtime = ReturnType<typeof createRuntime>;
+
+/** The composition root: the only place that picks concrete adapters. */
+export function createRuntime(o: RuntimeOptions) {
+  const a = o.adapters ?? {};
+  const memory = o.dataDir === ":memory:";
+  if (!memory) mkdirSync(o.dataDir, { recursive: true });
+  const clock = a.clock ?? systemClock;
+  const exec = a.exec ?? nodeExec;
+  const fs = a.fs ?? nodeFs;
+  const logger = a.logger ?? consoleLogger;
+  const notifier = a.notifier ?? (process.env["RUDIMENTARY_NOTIFY"] === "0" ? silentNotifier : aisNotifier(exec));
+  const store = a.store ?? new SqliteStore(memory ? ":memory:" : join(o.dataDir, "rudimentary.db"));
+  const runners = a.runners ?? [new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts") })];
+  const registry = new Registry(o.config, {
+    runners,
+    providers: [fileWaitProvider(fs), processWaitProvider(processProbe)],
+  });
+  const changes = new Changes();
+  const bus = new Bus(store, registry, clock, changes);
+  const signalCommand = o.signalCommand ?? ((id: string, name: string) => `rudimentary signal ${id} ${name}`);
+  const engine = new Engine({ store, registry, bus, changes, clock, exec, fs, notifier, logger, signalCommand });
+  const scheduler = new Scheduler({
+    store,
+    registry,
+    bus,
+    engine,
+    changes,
+    clock,
+    exec,
+    logger,
+    ...(o.tickMs === undefined ? {} : { tickMs: o.tickMs }),
+    ...(o.sessionPollMs === undefined ? {} : { sessionPollMs: o.sessionPollMs }),
+  });
+  const queries = new Queries(store, registry);
+
+  return {
+    store,
+    registry,
+    bus,
+    changes,
+    engine,
+    scheduler,
+    queries,
+    logger,
+    start() {
+      const recovered = engine.recover();
+      scheduler.start();
+      return { recovered };
+    },
+    async stop() {
+      scheduler.stop();
+      await engine.shutdown();
+      store.close();
+    },
+  };
+}
