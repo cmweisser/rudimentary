@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import { AisRunner } from "../src/adapters/ais/runner.ts";
+import { createHttpServer } from "../src/adapters/http/server.ts";
+import { diff, githubIssues } from "../src/modules/github/index.ts";
+import github from "../src/modules/github/index.ts";
+import { defineConfig, defineModule, defineWorkflow, job, z } from "../src/sdk/index.ts";
+import type { Exec, FileSystem } from "../src/ports/system.ts";
+import { runtime, until } from "./helpers.ts";
+
+describe("github issues module", () => {
+  const seen = (labels: string[], state: "open" | "closed" = "open", updatedAt = "t1") => ({ title: "T", url: "u", state, labels, updatedAt });
+
+  it("turns observations into change events", () => {
+    expect(diff("o/r", 1, undefined, seen(["bug"])).map((e) => e.change)).toEqual(["appeared"]);
+    expect(diff("o/r", 1, seen(["bug"]), seen(["bug", "ready"], "open", "t2"))).toMatchObject([{ change: "labeled", added: ["ready"] }]);
+    expect(diff("o/r", 1, seen(["ready"]), seen([], "closed", "t2")).map((e) => e.change)).toEqual(["closed", "unlabeled"]);
+    expect(diff("o/r", 1, seen([]), seen([], "open", "t2")).map((e) => e.change)).toEqual(["updated"]);
+    expect(diff("o/r", 1, seen([]), seen([]))).toEqual([]);
+  });
+
+  it("polls gh as a scheduled job, keeps state, publishes only changes", async () => {
+    let labels = [{ name: "bug" }];
+    const calls: string[][] = [];
+    const exec: Exec = {
+      run: (cmd, args) => {
+        calls.push([cmd, ...args]);
+        const issue = { number: 5, title: "Fix it", url: "https://x/5", state: "OPEN", updatedAt: "2026-01-01", labels };
+        return Promise.resolve({ code: 0, stdout: JSON.stringify([issue]), stderr: "" });
+      },
+    };
+    const cfg = defineConfig({
+      modules: [github],
+      defaultRunner: "fake",
+      jobs: [job("gh", githubIssues, { config: { repo: "o/r", search: "label:x" }, schedule: { every: "1h" } })],
+    });
+    const rt = runtime(cfg, { adapters: { exec } });
+    rt.start();
+    await until(() => rt.store.events.recent({ topic: "github.issue" }).length === 1, "first poll");
+    await rt.scheduler.runJob("gh");
+    expect(rt.store.events.recent({ topic: "github.issue" })).toHaveLength(1); // unchanged: nothing new
+    labels = [{ name: "bug" }, { name: "ready" }];
+    await rt.scheduler.runJob("gh");
+    const latest = rt.store.events.recent({ topic: "github.issue" })[0];
+    expect(latest?.payload).toMatchObject({ change: "labeled", added: ["ready"], number: 5 });
+    expect(calls[0]).toContain("--search");
+    await rt.stop();
+  });
+});
+
+describe("ais runner", () => {
+  const files = new Map<string, string>();
+  const fs: FileSystem = {
+    exists: (p) => Promise.resolve(files.has(p)),
+    readText: (p) => Promise.resolve(files.get(p) ?? ""),
+    writeText: (p, t) => {
+      files.set(p, t);
+      return Promise.resolve();
+    },
+  };
+
+  it("starts through ais run --tmux-session and tracks the session by pane", async () => {
+    const now = Date.parse("2026-11-29T12:00:00Z");
+    const calls: string[][] = [];
+    let state = { sessions: [] as unknown[] };
+    const exec: Exec = {
+      run: (_cmd, args) => {
+        calls.push(args);
+        if (args[0] === "run") return Promise.resolve({ code: 0, stdout: "%42\n", stderr: "" });
+        return Promise.resolve({ code: 0, stdout: JSON.stringify(state), stderr: "" });
+      },
+    };
+    let t = now;
+    const runner = new AisRunner({ exec, fs, clock: { now: () => t }, promptDir: "/p" });
+    const ref = await runner.start({ profile: "claude", mode: "batch", description: "plan it", prompt: "hello", cwd: "/repo", worktree: false });
+    expect(calls[0]).toEqual(expect.arrayContaining(["run", "claude", "--tmux-session", "rudimentary", "--batch", "--no-worktree", "--cwd", "/repo"]));
+    const promptFile = calls[0]?.[calls[0].indexOf("--prompt-file") + 1] ?? "";
+    expect(files.get(promptFile)).toBe("hello");
+
+    expect((await runner.status([ref]))[0]?.status).toBe("starting");
+
+    state = {
+      sessions: [
+        { id: "old", status: "dead", exit_code: 0, started_at: "2026-11-01T00:00:00Z", tmux: { pane_id: "%42" } },
+        {
+          id: "abc",
+          status: "active",
+          exit_code: null,
+          started_at: "2026-11-29T12:00:01Z",
+          tmux: { pane_id: "%42" },
+          notifications: [{ message: "pick one", at: "2026-11-29T12:01:00Z", seen: false }],
+          extra: "ignored",
+        },
+      ],
+    };
+    t += 5000;
+    const [active] = await runner.status([ref]);
+    expect(active).toMatchObject({ status: "active", attention: { message: "pick one" }, attachHint: "ais select abc", ref: { id: "abc" } });
+
+    state.sessions[1] = { id: "abc", status: "dead", exit_code: 2, started_at: "2026-11-29T12:00:01Z", tmux: { pane_id: "%42" } };
+    t += 5000;
+    expect((await runner.status([active?.ref ?? ref]))[0]).toMatchObject({ status: "ended", exitCode: 2 });
+  });
+
+  it("gives up on a session that never appears", async () => {
+    let t = 0;
+    const exec: Exec = { run: () => Promise.resolve({ code: 0, stdout: '{"sessions":[]}', stderr: "" }) };
+    const runner = new AisRunner({ exec, fs, clock: { now: () => t }, promptDir: "/p", startGraceMs: 1000 });
+    const ref = { pane: "%1", startedAt: 0, id: null };
+    expect((await runner.status([ref]))[0]?.status).toBe("starting");
+    t = 5000;
+    expect((await runner.status([ref]))[0]?.status).toBe("ended");
+  });
+});
+
+describe("http api", () => {
+  const wf = defineWorkflow({
+    name: "hello",
+    input: z.object({ name: z.string() }),
+    initial: "ask",
+    states: {
+      ask: {
+        next: ["done"],
+        async run(ctx) {
+          await ctx.wait.approval({ title: `hi ${ctx.input.name}?`, options: ["yes"] });
+          return "done";
+        },
+      },
+      done: { terminal: true },
+    },
+  });
+
+  it("starts routines, answers approvals and guards topics", async () => {
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [wf] })], defaultRunner: "fake" }));
+    rt.start();
+    const app = createHttpServer({ ...rt, token: "s3cret" });
+    const auth = { authorization: "Bearer s3cret" };
+
+    expect((await app.inject({ method: "GET", url: "/api/overview" })).statusCode).toBe(401);
+    const bad = await app.inject({ method: "POST", url: "/api/routines", headers: auth, payload: { workflow: "hello", input: {} } });
+    expect(bad.statusCode).toBe(400);
+    const started = await app.inject({ method: "POST", url: "/api/routines", headers: auth, payload: { workflow: "hello", input: { name: "x" }, key: "k" } });
+    expect(started.statusCode).toBe(201);
+    const again = await app.inject({ method: "POST", url: "/api/routines", headers: auth, payload: { workflow: "hello", input: { name: "x" }, key: "k" } });
+    expect(again.statusCode).toBe(200);
+    const id = started.json<{ routine: { id: string } }>().routine.id;
+
+    await until(() => rt.store.attention.list({ status: "open" }).length === 1, "approval");
+    const att = (await app.inject({ method: "GET", url: "/api/attention", headers: auth })).json<{ items: { id: string }[] }>();
+    const item = att.items[0]?.id ?? "";
+    expect((await app.inject({ method: "POST", url: `/api/attention/${item}/resolve`, headers: auth, payload: { decision: "no" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: `/api/attention/${item}/resolve`, headers: auth, payload: { decision: "yes" } })).statusCode).toBe(200);
+    await until(() => rt.store.routines.get(id)?.status === "done", "done");
+
+    const internal = await app.inject({ method: "POST", url: "/api/events", headers: auth, payload: { topic: "routine.finished", payload: {} } });
+    expect(internal.statusCode).toBe(400);
+    const detail = (await app.inject({ method: "GET", url: `/api/routines/${id}`, headers: auth })).json<{ workflow: { states: unknown[] } }>();
+    expect(detail.workflow.states).toHaveLength(2);
+    expect((await app.inject({ method: "GET", url: "/api/routines/nope", headers: auth })).statusCode).toBe(404);
+    await app.close();
+    await rt.stop();
+  });
+});
