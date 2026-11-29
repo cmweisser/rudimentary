@@ -1,0 +1,127 @@
+# Architecture
+
+## Shape
+
+```
+              driving adapters                     driven adapters (ports)
+        ┌────────────────────────┐          ┌──────────────────────────────┐
+ UI ───►│ http (Fastify, SSE)    │          │ Store      ← sqlite          │
+ CLI ──►│                        │          │ AgentRunner← ais (tmux)      │
+        └──────────┬─────────────┘          │ Exec, FileSystem, Clock,     │
+                   ▼                        │ Notifier   ← system, ais     │
+        ┌──────────────────────────────┐    └──────────────▲───────────────┘
+        │ core                          │                  │
+        │  Engine     routines, journal,├──────────────────┘
+        │             waits, transitions│
+        │  Bus        durable pub/sub   │◄──── modules (via sdk):
+        │  Scheduler  timers, polls,    │        workflows, jobs, topics,
+        │             jobs, triggers    │        triggers, wait providers,
+        │  Registry   what is loaded    │        runners
+        │  Queries    read models       │
+        └──────────────────────────────┘
+                   ▲
+        app: config loading + composition root (the only place that
+             picks concrete adapters)
+```
+
+`.dependency-cruiser.cjs` enforces it: `core` does no I/O and imports only
+`zod` and `croner` at runtime; `ports` are interfaces; adapters do not know
+each other, the app or modules; modules and examples see only `src/sdk`; the
+UI reaches the server over HTTP only.
+
+## Durability model
+
+Everything that matters is a row in SQLite, and the engine holds no state
+that cannot be rebuilt from those rows.
+
+- **Routine**: workflow, current state, `visit` (incremented on every state
+  entry), input, data, status (`active | failed | done | cancelled`),
+  attempts, last error.
+- **Journal** `(routine, visit, key) → result`: the outcome of every effect
+  in a visit. Keys are `<phase>/<n>:<op>:<name>`; `phase` is `enter`, `run`
+  or `exit`, and a whole finished phase is journaled too, so a completed
+  `run` is not re-entered after a crash between it and the transition.
+- **Wait**: a pending condition with a kind (`event`, `timer`, `approval`,
+  `file`, `session`, …), a spec, an optional deadline, and the bus sequence
+  number when it was created.
+- **Event**: append-only log; `seq` orders everything.
+
+A state's `run` is an ordinary coroutine. On the live path a wait parks it
+on an in-memory promise, which the engine resolves when the condition is met.
+After a restart nothing is in memory, so the engine runs each active
+routine's current state again from the top. Journaled calls return their
+recorded results immediately, waits find their existing row (resolved or
+still pending), and the coroutine arrives back where it was. This is the
+Temporal/Restate model, cut down to what one process and one SQLite file
+need.
+
+Convergence: a failing state is retried per its `retry` policy (attempts are
+persisted, so restarts do not reset them); when retries run out the routine
+becomes `failed` and a failure item appears under "Needs you". Retry keeps
+the journal, so finished steps are not redone. An agent session that never
+shows up in `ais state` counts as ended after a grace period, so a routine
+waiting on it moves on instead of hanging.
+
+## Events and triggers
+
+`Bus.publish` validates the payload against the topic's zod schema, appends
+it, then fans out. Event waits are matched on publish, and also caught up at
+registration by scanning events after the wait's `createdSeq`, so an event
+published between registration and parking is not lost. Event triggers read
+from a durable cursor (`kv.trigger-cursor`), so events published while the
+process was down still start routines. A trigger's `key` deduplicates: while
+one routine for `(workflow, key)` is open, another start returns it.
+
+Pollers are jobs, not routines: one `github-issues` job per repository polls
+`gh`, diffs against its state on disk and publishes `github.issue` events.
+Fifty routines interested in issues subscribe to the bus; GitHub sees one
+poll.
+
+## Agent sessions
+
+`ctx.agent.start(spec)` calls the runner port and records a session row. The
+scheduler refreshes all open sessions with one `runner.status(refs)` call per
+runner (one `ais state` for every session), and stores status, exit code and
+the latest unseen ais notification. That last one is what puts an
+interactive session on the dashboard: the agent called `ais notify` and you
+have not looked yet. Switching to it is `ais select <id>`, shown with a
+copy button.
+
+Agents tell a routine something with `rudimentary signal <routine> <name>`,
+which publishes on the `routine.signal` topic. `ctx.signalCommand(name)`
+gives the exact command to put in a prompt.
+
+## Security
+
+- Code enters only through the config module and the modules it imports,
+  from disk. There is no API to add or change workflows, jobs or triggers.
+  Lint bans `eval` and `new Function`.
+- The API takes data: workflow inputs (validated by the workflow's schema),
+  approval decisions (validated against the offered options), signals, and
+  events on topics explicitly marked `external`.
+- It binds to 127.0.0.1 by default; `RUDIMENTARY_TOKEN` enables bearer-token
+  auth (the dashboard takes it as `#/?token=…` once and keeps it in session
+  storage).
+
+## Decisions worth knowing
+
+| decision | why | cost |
+|---|---|---|
+| Node ≥ 24 running `.ts` directly | no build step for the server; one process, one command | `erasableSyntaxOnly` (no enums or parameter properties); types are not stripped under `node_modules`, so installing as a dependency needs a link for now |
+| `node:sqlite`, synchronous `Store` port | atomic read-modify-write without locks; zero native deps | a networked store would need an async port |
+| Replay-based durable coroutines | workflows are plain async code, not a DSL | determinism rules for `run` (documented in the README) |
+| ais as the first runner | reuses profiles, worktrees, notifications and `ais select` | session identity comes from matching the pane id in `ais state` |
+| Manual moves skip `onExit` | an abandoned visit may be mid-wait; running its exit hook could act on half-done work | exit hooks only run on workflow-chosen moves |
+
+## Not in v1
+
+- Webhook triggers (the topic and trigger model already fits: a webhook
+  adapter publishes on an external topic).
+- Editing trigger and job configuration from the UI (they are code in the
+  config today). Adding them as data, validated by the job's schema, is the
+  natural next step.
+- Diagram layout for state machines (the UI shows states and their `next`).
+- Container, systemd or macOS runners: implement `AgentRunner` in a module
+  and register it under `runners`.
+- Durable job runs (a job interrupted by a restart simply runs again at its
+  next slot).
