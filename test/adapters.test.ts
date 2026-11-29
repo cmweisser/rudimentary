@@ -3,7 +3,7 @@ import { AisRunner } from "../src/adapters/ais/runner.ts";
 import { createHttpServer } from "../src/adapters/http/server.ts";
 import { diff, githubIssues } from "../src/modules/github/index.ts";
 import github from "../src/modules/github/index.ts";
-import { defineConfig, defineModule, defineWorkflow, job, z } from "../src/sdk/index.ts";
+import { defineConfig, defineModule, defineWorkflow, job, pool, z } from "../src/sdk/index.ts";
 import type { Exec, FileSystem } from "../src/ports/system.ts";
 import { runtime, until } from "./helpers.ts";
 
@@ -156,6 +156,38 @@ describe("http api", () => {
     const detail = (await app.inject({ method: "GET", url: `/api/routines/${id}`, headers: auth })).json<{ workflow: { states: unknown[] } }>();
     expect(detail.workflow.states).toHaveLength(2);
     expect((await app.inject({ method: "GET", url: "/api/routines/nope", headers: auth })).statusCode).toBe(404);
+    await app.close();
+    await rt.stop();
+  });
+
+  it("refuses mismatching signals with 400, and shows and overrides pools", async () => {
+    const typed = defineWorkflow({
+      name: "typed",
+      input: z.object({}),
+      initial: "wait",
+      states: {
+        wait: { next: ["done"], uses: ["agents"], run: async (ctx) => (await ctx.wait.signal("done", { schema: z.object({ pr: z.url() }) }), "done" as const) },
+        done: { terminal: true },
+      },
+    });
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [typed] })], defaultRunner: "fake", pools: [pool("agents", { limit: 1 })] }));
+    rt.start();
+    const app = createHttpServer({ ...rt });
+    const id = rt.engine.start("typed", { input: {} }, "test").routine.id;
+    await until(() => rt.store.waits.pending({ routineId: id, topic: "routine.signal" }).length === 1, "signal wait");
+
+    const bad = await app.inject({ method: "POST", url: `/api/routines/${id}/signal`, payload: { name: "done", data: { pr: "nope" } } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json<{ error: string }>().error).toMatch(/signal done refused/);
+
+    const pools = (await app.inject({ method: "GET", url: "/api/pools" })).json<{ name: string; held: unknown[] }[]>();
+    expect(pools.find((p) => p.name === "agents")?.held).toHaveLength(1);
+    const o = await app.inject({ method: "POST", url: "/api/pools/override", payload: { pool: "agents", limit: 3, for: "1h" } });
+    expect(o.json<{ effective: { limit: number } }>().effective.limit).toBe(3);
+    expect((await app.inject({ method: "POST", url: "/api/pools/override", payload: { pool: "gpus", limit: 1, for: "1h" } })).statusCode).toBe(400);
+
+    expect((await app.inject({ method: "POST", url: `/api/routines/${id}/signal`, payload: { name: "done", data: { pr: "https://x.y/1" } } })).statusCode).toBe(200);
+    await until(() => rt.store.routines.get(id)?.status === "done", "done");
     await app.close();
     await rt.stop();
   });

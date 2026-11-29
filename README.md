@@ -34,7 +34,8 @@ open http://127.0.0.1:7317
 | pub/sub | every event is validated against its topic's schema and stored; triggers consume it from a durable cursor |
 | triggers | events (`eventTrigger`), schedules (`scheduleTrigger`, cron or interval), API/UI and CLI; deduplicated by key |
 | jobs | scheduled background work with state kept on disk, e.g. the GitHub issues poller that turns issue changes into `github.issue` events |
-| "Needs you" | one queue for plans to review (Markdown, approve / comment / rework), failed routines (retry / cancel) and agent sessions that sent an unseen notification |
+| "Needs you" | one queue for documents to review (comments on lines, approve / rework), forms to fill in, failed routines (retry / cancel) and agent sessions that sent an unseen notification |
+| pools | concurrency and rate limits (`limit`, `perHour`, `perDay`, per-workspace families) that states hold while they run; queued routines show why they wait |
 | security | code is loaded only from disk (config and modules); the API accepts data (inputs, decisions, events on topics marked `external`), binds to localhost, and takes `RUDIMENTARY_TOKEN` for a bearer token |
 
 ## Writing a workflow
@@ -136,7 +137,11 @@ anywhere on disk. Modules import only `src/sdk` (enforced).
 rudimentary start [--config FILE] [--data DIR] [--host H] [--port N]
 rudimentary status                         # what needs you, what is running
 rudimentary run WORKFLOW --input JSON [--key KEY]
-rudimentary signal ROUTINE NAME [--data JSON]   # agents call this
+rudimentary show ROUTINE                   # state, what it waits for, documents, sessions
+rudimentary signal ROUTINE NAME [--data JSON | --data-file F|-]   # agents call this
+rudimentary doc ROUTINE NAME [--version N] # e.g. the plan under review
+rudimentary limit [POOL limit=N perHour=N --for 3h | POOL --clear]
+rudimentary priority ROUTINE N
 rudimentary emit TOPIC JSON                # external topics only
 ```
 

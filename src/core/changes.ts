@@ -1,5 +1,5 @@
 export interface Change {
-  kind: "routine" | "attention" | "event" | "job" | "session";
+  kind: "routine" | "attention" | "event" | "job" | "session" | "pool";
   id: string;
 }
 

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { PoolDef } from "./define.ts";
 import { isRecord, toJson, type Json } from "./json.ts";
 import type { LeaseRecord, RoutineRecord, WaitRecord } from "./model.ts";
-import type { Registry } from "./registry.ts";
+import { Invalid, type Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock } from "../ports/system.ts";
 
@@ -167,7 +167,13 @@ export class Pools {
   }
 
   setOverride(pool: string, o: Override | null): void {
-    this.registry.pool(pool); // throws for unknown pools
+    if (!this.registry.pools.has(pool)) {
+      try {
+        this.registry.pool(pool);
+      } catch (e) {
+        throw new Invalid(e instanceof Error ? e.message : String(e));
+      }
+    }
     this.store.kv.set(`pool-override:${pool}`, o === null ? null : toJson(o));
   }
 

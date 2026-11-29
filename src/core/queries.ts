@@ -44,8 +44,16 @@ export class Queries {
       history: this.store.history.list(id),
       sessions: this.store.sessions.list({ routineId: id }),
       attention: this.store.attention.list({ routineId: id }),
-      journal: this.store.journal.list(id, r.visit).filter((j) => j.key !== "__data"),
+      journal: this.store.journal.list(id, r.visit).filter((j) => !j.key.startsWith("__")),
+      documents: this.store.documents.list(id),
+      leases: this.store.leases.held({ routineId: id }),
+      parent: r.parentId ? (this.store.routines.get(r.parentId) ?? null) : null,
+      children: this.store.routines.list({ parentId: id }).map((c) => this.routineSummary(c)),
     };
+  }
+
+  document(routineId: string, name: string, version?: number) {
+    return this.store.documents.get(routineId, name, version);
   }
 
   /** Everything that needs the human: open approvals and failures, and agent sessions asking for input. */

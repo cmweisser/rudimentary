@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from "zod";
 import type { Bus } from "../../core/bus.ts";
 import type { Changes } from "../../core/changes.ts";
+import { parseDuration } from "../../core/duration.ts";
 import type { Engine } from "../../core/engine.ts";
 import type { Queries } from "../../core/queries.ts";
 import { Invalid, NotFound } from "../../core/registry.ts";
@@ -21,9 +22,25 @@ export interface HttpDeps {
   token?: string;
 }
 
-const startBody = z.object({ workflow: z.string(), input: z.unknown(), key: z.string().optional(), title: z.string().optional() });
+const startBody = z.object({
+  workflow: z.string(),
+  input: z.unknown(),
+  key: z.string().optional(),
+  title: z.string().optional(),
+  priority: z.number().int().optional(),
+});
 const transitionBody = z.object({ to: z.string(), force: z.boolean().optional(), reason: z.string().optional() });
-const resolveBody = z.object({ decision: z.string(), comment: z.string().default("") });
+const priorityBody = z.object({ priority: z.number().int() });
+const overrideBody = z.object({
+  pool: z.string(),
+  limit: z.number().int().min(0).nullable().optional(),
+  perHour: z.number().int().min(0).nullable().optional(),
+  perDay: z.number().int().min(0).nullable().optional(),
+  /** How long the override holds, e.g. "3h"; or `until` (epoch ms). `clear: true` removes it. */
+  for: z.string().optional(),
+  until: z.number().optional(),
+  clear: z.boolean().optional(),
+});
 const eventBody = z.object({ topic: z.string(), payload: z.unknown() });
 const signalBody = z.object({ name: z.string(), data: z.json().optional() });
 const routineQuery = z.object({ status: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
@@ -79,7 +96,11 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
 
   app.post("/api/routines", async (req, reply) => {
     const b = startBody.parse(req.body);
-    const res = d.engine.start(b.workflow, { input: b.input, ...(b.key ? { key: b.key } : {}), ...(b.title ? { title: b.title } : {}) }, by(req));
+    const res = d.engine.start(
+      b.workflow,
+      { input: b.input, ...(b.key ? { key: b.key } : {}), ...(b.title ? { title: b.title } : {}), ...(b.priority === undefined ? {} : { priority: b.priority }) },
+      by(req),
+    );
     return reply.code(res.created ? 201 : 200).send(res);
   });
 
@@ -105,16 +126,48 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
 
   app.post<{ Params: { id: string } }>("/api/routines/:id/signal", (req) => {
     const b = signalBody.parse(req.body);
-    const e = d.bus.publish("routine.signal", { routineId: req.params.id, name: b.name, ...(b.data === undefined ? {} : { data: b.data }) }, by(req), {
-      external: true,
-    });
-    return { seq: e.seq };
+    d.engine.signal(req.params.id, b.name, b.data, by(req));
+    return { ok: true };
   });
 
-  app.post<{ Params: { id: string } }>("/api/attention/:id/resolve", (req) => {
-    const b = resolveBody.parse(req.body);
-    d.engine.resolveAttention(req.params.id, b.decision, b.comment, by(req));
+  app.post<{ Params: { id: string } }>("/api/routines/:id/priority", (req) => {
+    d.engine.setPriority(req.params.id, priorityBody.parse(req.body).priority, by(req));
     return { ok: true };
+  });
+
+  app.get<{ Params: { id: string; name: string }; Querystring: { version?: string } }>("/api/routines/:id/documents/:name", (req) => {
+    const v = req.query.version === undefined ? undefined : Number(req.query.version);
+    const doc = d.queries.document(req.params.id, req.params.name, v);
+    if (!doc) throw new NotFound(`no document ${req.params.name}${v === undefined ? "" : ` v${String(v)}`} on routine ${req.params.id}`);
+    return doc;
+  });
+
+  /** Body by kind: approval { decision, comment }, input { values }, review { decision, comment, threads }. */
+  app.post<{ Params: { id: string } }>("/api/attention/:id/resolve", (req) => {
+    d.engine.answer(req.params.id, req.body, by(req));
+    return { ok: true };
+  });
+
+  app.get("/api/pools", () => d.engine.pools.usage());
+
+  app.post("/api/pools/override", (req) => {
+    const b = overrideBody.parse(req.body);
+    if (b.clear) {
+      d.engine.pools.setOverride(b.pool, null);
+    } else {
+      const until = b.until ?? (b.for ? Date.now() + parseDuration(b.for) : undefined);
+      if (until === undefined) throw new Invalid("give `for` (e.g. \"3h\") or `until`");
+      d.engine.pools.setOverride(b.pool, {
+        until,
+        by: by(req),
+        ...(b.limit === undefined ? {} : { limit: b.limit }),
+        ...(b.perHour === undefined ? {} : { perHour: b.perHour }),
+        ...(b.perDay === undefined ? {} : { perDay: b.perDay }),
+      });
+    }
+    d.engine.admit();
+    d.changes.emit({ kind: "pool", id: b.pool });
+    return d.engine.pools.usage().find((p) => p.name === b.pool) ?? null;
   });
 
   app.get("/api/events", (req) => d.queries.events(stripUndefined(eventQuery.parse(req.query))));

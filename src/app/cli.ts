@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createHttpServer } from "../adapters/http/server.ts";
@@ -13,8 +14,18 @@ usage:
       routines that are active or failed, and what needs you
   rudimentary run WORKFLOW [--input JSON] [--key KEY]
       start a routine
-  rudimentary signal ROUTINE NAME [--data JSON]
-      send a signal to a waiting routine (agents use this)
+  rudimentary show ROUTINE [--json]
+      a routine's state, what it waits for (with the data a signal must carry),
+      its documents and its sessions
+  rudimentary signal ROUTINE NAME [--data JSON | --data-file FILE|-]
+      send a signal to a waiting routine (agents use this); fails if the data
+      does not match what the routine expects
+  rudimentary doc ROUTINE NAME [--version N]
+      print a document stored on a routine, e.g. the plan under review
+  rudimentary limit [POOL [limit=N] [perHour=N] [perDay=N] (--for 3h | --until EPOCH_MS) | POOL --clear]
+      show pools, or override a pool's limits for a while
+  rudimentary priority ROUTINE N
+      change a routine's place in pool queues (higher goes first)
   rudimentary emit TOPIC JSON
       publish an event on an external topic
 
@@ -32,6 +43,14 @@ async function main(argv: string[]): Promise<number> {
       return run(rest);
     case "signal":
       return signal(rest);
+    case "show":
+      return show(rest);
+    case "doc":
+      return doc(rest);
+    case "limit":
+      return limit(rest);
+    case "priority":
+      return priority(rest);
     case "emit":
       return emit(rest);
     case undefined:
@@ -144,11 +163,132 @@ async function run(args: string[]): Promise<number> {
 }
 
 async function signal(args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { data: { type: "string" } } });
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { data: { type: "string" }, "data-file": { type: "string" } },
+  });
   const [routine, name] = positionals;
-  if (!routine || !name) throw new Error("usage: rudimentary signal ROUTINE NAME [--data JSON]");
-  const data = json(values.data, "--data");
+  if (!routine || !name) throw new Error("usage: rudimentary signal ROUTINE NAME [--data JSON | --data-file FILE|-]");
+  const file = values["data-file"];
+  const text = file === undefined ? values.data : file === "-" ? readFileSync(0, "utf8") : readFileSync(file, "utf8");
+  const data = json(text, file === undefined ? "--data" : `--data-file ${file}`);
   await api("POST", `/api/routines/${encodeURIComponent(routine)}/signal`, { name, ...(data === undefined ? {} : { data }) });
+  return 0;
+}
+
+interface Detail {
+  routine: {
+    id: string;
+    title: string;
+    workflow: string;
+    state: string;
+    status: string;
+    priority: number;
+    error: string | null;
+    waiting: { kind: string; spec: Record<string, unknown> | null; progress: unknown; dueAt: number | null }[];
+  };
+  documents: { name: string; version: number }[];
+  sessions: { description: string; status: string; attachHint: string | null }[];
+  leases: { pool: string }[];
+}
+
+async function show(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { json: { type: "boolean" } } });
+  const [id] = positionals;
+  if (!id) throw new Error("usage: rudimentary show ROUTINE [--json]");
+  const d = await api<Detail>("GET", `/api/routines/${encodeURIComponent(id)}`);
+  if (values.json) {
+    console.log(JSON.stringify(d, null, 2));
+    return 0;
+  }
+  const r = d.routine;
+  console.log(`${r.id}  ${r.title}`);
+  console.log(`  ${r.workflow} / ${r.state}  (${r.status}, priority ${String(r.priority)})${r.error ? `\n  error: ${r.error}` : ""}`);
+  if (d.leases.length) console.log(`  holds: ${d.leases.map((l) => l.pool).join(", ")}`);
+  for (const w of r.waiting) {
+    const rawWhere = w.spec?.["where"];
+    const where = typeof rawWhere === "object" && rawWhere !== null ? (rawWhere as { name?: string }) : null;
+    if (w.kind === "event" && w.spec?.["topic"] === "routine.signal" && where?.name) {
+      console.log(`  waits for signal "${where.name}":  rudimentary signal ${r.id} ${where.name}${w.spec["schema"] ? " --data-file FILE" : ""}`);
+      if (w.spec["schema"]) console.log(`    data must match: ${JSON.stringify(w.spec["schema"])}`);
+    } else {
+      const extra = w.progress ? `  ${JSON.stringify(w.progress)}` : "";
+      console.log(`  waits for ${w.kind}${extra}`);
+    }
+  }
+  for (const doc of latestVersions(d.documents)) console.log(`  document ${doc.name} v${String(doc.version)}:  rudimentary doc ${r.id} ${doc.name}`);
+  for (const s of d.sessions) console.log(`  session ${s.description}: ${s.status}${s.attachHint ? `  (${s.attachHint})` : ""}`);
+  return 0;
+}
+
+function latestVersions(docs: { name: string; version: number }[]): { name: string; version: number }[] {
+  const latest = new Map<string, number>();
+  for (const d of docs) latest.set(d.name, Math.max(latest.get(d.name) ?? 0, d.version));
+  return [...latest].map(([name, version]) => ({ name, version }));
+}
+
+async function doc(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { version: { type: "string" } } });
+  const [id, name] = positionals;
+  if (!id || !name) throw new Error("usage: rudimentary doc ROUTINE NAME [--version N]");
+  const q = values.version ? `?version=${encodeURIComponent(values.version)}` : "";
+  const d = await api<{ body: string }>("GET", `/api/routines/${encodeURIComponent(id)}/documents/${encodeURIComponent(name)}${q}`);
+  process.stdout.write(d.body.endsWith("\n") ? d.body : `${d.body}\n`);
+  return 0;
+}
+
+interface PoolRow {
+  name: string;
+  effective: { limit: number | null; perHour: number | null; perDay: number | null };
+  override: { until: number } | null;
+  held: unknown[];
+  lastHour: number;
+  lastDay: number;
+  queued: string[];
+}
+
+async function limit(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { for: { type: "string" }, until: { type: "string" }, clear: { type: "boolean" } },
+  });
+  const [poolName, ...settings] = positionals;
+  if (poolName) {
+    const body: Record<string, unknown> = { pool: poolName };
+    for (const s of settings) {
+      const m = /^(limit|perHour|perDay)=(none|\d+)$/.exec(s);
+      if (!m?.[1] || !m[2]) throw new Error(`expected limit=N, perHour=N or perDay=N (N or none), got ${s}`);
+      body[m[1]] = m[2] === "none" ? null : Number(m[2]);
+    }
+    if (values.clear) body["clear"] = true;
+    else if (values.for) body["for"] = values.for;
+    else if (values.until) body["until"] = Number(values.until);
+    else throw new Error("give --for 3h, --until EPOCH_MS or --clear");
+    await api("POST", "/api/pools/override", body);
+  }
+  const pools = await api<PoolRow[]>("GET", "/api/pools");
+  const lim = (n: number | null) => (n === null ? "-" : String(n));
+  console.log("POOL".padEnd(24) + "IN USE   LAST HOUR  LAST DAY   QUEUED  OVERRIDE");
+  for (const p of pools) {
+    const e = p.effective;
+    console.log(
+      p.name.padEnd(24) +
+        `${String(p.held.length)}/${lim(e.limit)}`.padEnd(9) +
+        `${String(p.lastHour)}/${lim(e.perHour)}`.padEnd(11) +
+        `${String(p.lastDay)}/${lim(e.perDay)}`.padEnd(11) +
+        String(p.queued.length).padEnd(8) +
+        (p.override ? `until ${new Date(p.override.until).toLocaleString()}` : ""),
+    );
+  }
+  return 0;
+}
+
+async function priority(args: string[]): Promise<number> {
+  const [id, n] = args;
+  if (!id || n === undefined || !/^-?\d+$/.test(n)) throw new Error("usage: rudimentary priority ROUTINE N");
+  await api("POST", `/api/routines/${encodeURIComponent(id)}/priority`, { priority: Number(n) });
   return 0;
 }
 
