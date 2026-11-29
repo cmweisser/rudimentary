@@ -572,6 +572,27 @@ export default defineConfig({
 `./rudimentary.config.ts` or `~/.rudimentary/config.ts`, imports it, and
 registers everything. It is the only place code enters the system.
 
+## Testing workflows
+
+`rudimentary/testing` runs workflows in memory with fakes, so a workflow's
+whole path can be driven from a test without agents or GitHub:
+
+```ts
+import { FakeExec, FakeRunner, testRuntime, until } from "rudimentary/testing";
+
+const runner = new FakeRunner();                       // sessions run until you end() them
+const exec = new FakeExec((cmd, args) => (args[0] === "issue" ? { stdout: "{…}" } : undefined));
+const rt = testRuntime(config, { adapters: { runners: [runner], exec } });
+rt.start();
+rt.bus.publish("github.ticket", { /* … */ }, "test");
+const r = await until(() => rt.store.routines.list()[0], "routine started");
+rt.engine.signal(r.id, "plan", { plan: "…", repos: ["backend"] }, "test"); // what the agent would send
+rt.engine.answer(itemId, { decision: "approve" }, "test");                // what you would click
+```
+
+`testRuntime` uses an in-memory database, a 20 ms tick, no notifications, and
+the `FakeRunner` as default runner. `FakeExec.calls` records every command.
+
 ## Type index
 
 Types exported from `rudimentary/sdk`, for annotations:

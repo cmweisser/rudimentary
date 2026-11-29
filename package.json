@@ -12,7 +12,9 @@
     "rudimentary": "./bin/rudimentary.js"
   },
   "exports": {
-    "./sdk": "./src/sdk/index.ts"
+    "./sdk": "./src/sdk/index.ts",
+    "./modules/*": "./src/modules/*/index.ts",
+    "./testing": "./src/app/testing.ts"
   },
   "scripts": {
     "start": "node src/app/cli.ts start",
