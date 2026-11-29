@@ -111,7 +111,19 @@ copy button.
 
 Agents tell a routine something with `rudimentary signal <routine> <name>`,
 which publishes on the `routine.signal` topic. `ctx.signalCommand(name)`
-gives the exact command to put in a prompt.
+gives the exact command to put in a prompt: it names node and the CLI by
+absolute path, so agents need nothing on their PATH. A signal waited for
+with a schema is checked when it is sent; the agent's command fails with the
+reason and it can fix its output and send it again.
+
+## Pools
+
+Admission control is a `slot` wait. Before a state's `onEnter`, the engine
+works out the pools the workflow and the state use and parks the routine on a
+slot wait. `Pools.admit` (on every release and every scheduler tick) walks the
+queue by priority and age and grants a routine all its slots in one
+transaction, or none. Leases are rows, released when the state is left or the
+routine ends; rate limits count leases acquired in the last hour or day.
 
 ## Security
 
@@ -134,6 +146,9 @@ gives the exact command to put in a prompt.
 | Replay-based durable coroutines | workflows are plain async code, not a DSL | determinism rules for `run` (documented in the README) |
 | ais as the first runner | reuses profiles, worktrees, notifications and `ais select` | session identity comes from matching the pane id in `ais state` |
 | Manual moves skip `onExit` | an abandoned visit may be mid-wait; running its exit hook could act on half-done work | exit hooks only run on workflow-chosen moves |
+| Pool slots belong to states, not to sessions | a routine waiting for a human holds nothing, so review time does not block other work | an implementation starts a fresh agent session instead of continuing the planning one; the plan and review travel as files |
+| Plans are documents on the routine, reviewed in the dashboard | comments on lines, versions and diffs without draft PRs and plan commits to clean up | the record lives in rudimentary; workflows post what matters (assessment, hand-off) to the ticket |
+| Waits see events from when they are registered | a second wait for the same signal does not fire on the first one's event | register a wait before causing what it waits for (documented in the API) |
 
 ## Not in v1
 

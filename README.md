@@ -122,10 +122,12 @@ export default defineConfig({
 });
 ```
 
-The `rudimentary/...` specifiers resolve through the package `exports` when
-rudimentary is linked (`npm link`, or a workspace symlink): Node strips types
-only outside `node_modules`, so a plain copied install does not work yet;
-importing by path (`../rudimentary/src/sdk/index.ts`) always does.
+Keep your workflows and config in a repo of your own and depend on
+rudimentary with `"rudimentary": "file:../rudimentary"`. npm links the
+directory, so Node sees the sources outside `node_modules` and strips their
+types; a copied install does not work yet. The package exports
+`rudimentary/sdk`, `rudimentary/modules/*` and `rudimentary/testing`, and
+nothing else.
 
 A **module** (`defineModule`) bundles topics, workflows, jobs, wait providers
 and runners. Built-in modules live in `src/modules/`; your own can live
