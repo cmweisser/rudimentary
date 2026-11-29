@@ -97,9 +97,15 @@ describe("ais runner", () => {
     const [active] = await runner.status([ref]);
     expect(active).toMatchObject({ status: "active", attention: { message: "pick one" }, attachHint: "ais select abc", ref: { id: "abc" } });
 
+    await runner.stop(active?.ref ?? ref);
+    expect(calls.at(-1)).toEqual(["kill-pane", "-t", "%42"]);
+
     state.sessions[1] = { id: "abc", status: "dead", exit_code: 2, started_at: "2026-11-29T12:00:01Z", tmux: { pane_id: "%42" } };
     t += 5000;
     expect((await runner.status([active?.ref ?? ref]))[0]).toMatchObject({ status: "ended", exitCode: 2 });
+    const before = calls.length;
+    await runner.stop(active?.ref ?? ref); // ended: nothing to stop, and never someone else's pane
+    expect(calls.slice(before).some((a) => a[0] === "kill-pane")).toBe(false);
   });
 
   it("gives up on a session that never appears", async () => {

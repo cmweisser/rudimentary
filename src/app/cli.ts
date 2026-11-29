@@ -73,10 +73,10 @@ async function start(args: string[]): Promise<number> {
   const dataDir = values.data ?? defaultDataDir();
   const configPath = findConfig(values.config, dataDir);
   const config = await loadConfig(configPath);
-  const rt = createRuntime({ config, dataDir });
   const token = process.env["RUDIMENTARY_TOKEN"];
   const host = values.host ?? config.server?.host ?? "127.0.0.1";
   const port = Number(values.port ?? config.server?.port ?? 7317);
+  const rt = createRuntime({ config, dataDir, signalCommand: agentCommand(host, port) });
   const http = createHttpServer({
     engine: rt.engine,
     scheduler: rt.scheduler,
@@ -107,6 +107,19 @@ async function start(args: string[]): Promise<number> {
   await http.close();
   await rt.stop();
   return 0;
+}
+
+/**
+ * The command agents run to signal a routine. It names node and this CLI by
+ * absolute path, so it works without `rudimentary` on the agent's PATH, and
+ * carries the server's URL when it is not the default.
+ */
+function agentCommand(host: string, port: number): (routineId: string, name: string) => string {
+  const q = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+  const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
+  const url = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${String(port)}`;
+  const env = url === "http://127.0.0.1:7317" ? "" : `RUDIMENTARY_URL=${url} `;
+  return (id, name) => `${env}${q(process.execPath)} ${q(cli)} signal ${q(id)} ${q(name)}`;
 }
 
 /* ------------------------------------------------------------ client side */

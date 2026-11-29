@@ -100,6 +100,20 @@ export class AisRunner implements AgentRunner {
     });
   }
 
+  /** Close the session's tmux pane, which ends the harness. Only while ais still reports that session as active in that pane. */
+  async stop(raw: Json): Promise<void> {
+    const ref = refSchema.parse(raw);
+    this.cache = undefined;
+    const sessions = await this.state();
+    const s = ref.id ? sessions.find((x) => x.id === ref.id) : this.byPane(sessions, ref);
+    if (s?.status !== "active") return;
+    const pane = s.tmux?.pane_id;
+    if (!pane) return;
+    const res = await this.o.exec.run("tmux", ["kill-pane", "-t", pane], { timeoutMs: 10_000 });
+    if (res.code !== 0) throw new Error(`tmux kill-pane ${pane} failed: ${res.stderr.trim()}`);
+    this.cache = undefined;
+  }
+
   private byPane(sessions: AisSession[], ref: Ref): AisSession | undefined {
     // Pane ids are reused after a tmux restart, so only sessions started around our launch count.
     return sessions
