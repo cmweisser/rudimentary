@@ -480,6 +480,26 @@ slot. `runOnStart` (default `true`) runs it once right after startup.
 
 The built-in `github-issues` job (`rudimentary/modules/github`) is an example.
 
+### GitHub Projects boards
+
+`rudimentary/modules/github` also has a `github-project` job for Projects
+(v2) boards. One paginated GraphQL query per poll reads every ticket's
+status, open/closed state, open blockers, sub-issue progress and parent, and
+each change becomes a `github.ticket` event (`TicketEvent`): `appeared`,
+`status` (with `previousStatus`), `edited`, `closed`, `reopened` or `gone`.
+
+```ts
+import github, { board, githubProject, type TicketEvent } from "rudimentary/modules/github";
+
+const whatnow = board({ owner: "cmweisser", number: 1 });          // ownerType "user" by default
+jobs: [job("whatnow-board", githubProject, { config: whatnow.config, schedule: { every: "2m" } })],
+
+// in a state: writes, each one `gh` call, wrapped in steps
+await ctx.step("in progress", () => whatnow.setStatus(ctx, ctx.input.itemId, "In Progress"));
+await ctx.step("hand-off", () => whatnow.comment(ctx, ctx.input.url, summary));
+const ticket = await ctx.step("read", () => whatnow.read(ctx, ctx.input.url)); // title, body, state, comments
+```
+
 ## Wait providers
 
 A wait kind resolved by polling. Modules contribute them; routines use them

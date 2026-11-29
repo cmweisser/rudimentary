@@ -1,4 +1,7 @@
 import { defineJob, defineModule, defineTopic, z, type JobContext } from "../../sdk/index.ts";
+import { githubProject, ticketTopic } from "./project.ts";
+
+export * from "./project.ts";
 
 /**
  * GitHub issues as events. One job per repository and filter polls `gh` and
@@ -103,4 +106,4 @@ export function diff(repo: string, number: number, before: Seen | undefined, now
   return out;
 }
 
-export default defineModule({ name: "github", topics: [issueTopic], jobs: [githubIssues] });
+export default defineModule({ name: "github", topics: [issueTopic, ticketTopic], jobs: [githubIssues, githubProject] });

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { AisRunner } from "../src/adapters/ais/runner.ts";
 import { createHttpServer } from "../src/adapters/http/server.ts";
-import { diff, githubIssues } from "../src/modules/github/index.ts";
+import { board, diff, githubIssues, githubProject } from "../src/modules/github/index.ts";
 import github from "../src/modules/github/index.ts";
 import { defineConfig, defineModule, defineWorkflow, job, pool, z } from "../src/sdk/index.ts";
 import type { Exec, FileSystem } from "../src/ports/system.ts";
+import { field } from "../src/core/json.ts";
 import { runtime, until } from "./helpers.ts";
 
 describe("github issues module", () => {
@@ -189,6 +190,65 @@ describe("http api", () => {
     expect((await app.inject({ method: "POST", url: `/api/routines/${id}/signal`, payload: { name: "done", data: { pr: "https://x.y/1" } } })).statusCode).toBe(200);
     await until(() => rt.store.routines.get(id)?.status === "done", "done");
     await app.close();
+    await rt.stop();
+  });
+});
+
+describe("github projects", () => {
+  const node = (n: number, status: string, over: Record<string, unknown> = {}) => ({
+    id: `item${String(n)}`,
+    fieldValueByName: { name: status },
+    content: {
+      __typename: "Issue",
+      number: n,
+      title: `ticket ${String(n)}`,
+      url: `https://github.com/o/r/issues/${String(n)}`,
+      state: "OPEN",
+      updatedAt: "2026-11-01T00:00:00Z",
+      repository: { nameWithOwner: "o/r" },
+      labels: { nodes: [] },
+      parent: null,
+      subIssuesSummary: { total: 0, completed: 0 },
+      issueDependenciesSummary: { blockedBy: 0 },
+      ...over,
+    },
+  });
+  const page = (nodes: unknown[]) => JSON.stringify({ data: { owner: { projectV2: { items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } });
+
+  it("publishes appeared, status, closed and gone, and moves tickets", async () => {
+    let board1 = page([node(1, "ready"), node(2, "Todo"), node(3, "Done", { state: "CLOSED" })]);
+    const calls: string[][] = [];
+    const exec: Exec = {
+      run: (_cmd, args) => {
+        calls.push(args);
+        if (args[0] === "api" && args.some((a) => a.includes("items(first"))) return Promise.resolve({ code: 0, stdout: board1, stderr: "" });
+        if (args[0] === "api") {
+          const field = { id: "F1", options: [{ id: "o-ready", name: "ready" }, { id: "o-prog", name: "In Progress" }] };
+          return Promise.resolve({ code: 0, stdout: JSON.stringify({ data: { owner: { projectV2: { id: "P1", field } } } }), stderr: "" });
+        }
+        return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+      },
+    };
+    const rt = runtime(
+      defineConfig({
+        modules: [github],
+        jobs: [job("board", githubProject, { config: { owner: "o", number: 7 }, schedule: { every: "1h" }, runOnStart: false })],
+      }),
+      { adapters: { exec } },
+    );
+    await rt.scheduler.runJob("board");
+    const first = rt.store.events.recent({ topic: "github.ticket" }).map((e) => `${field(e.payload, "url").slice(-1)}:${field(e.payload, "change")}`);
+    expect(first.sort()).toEqual(["1:appeared", "2:appeared"]); // closed tickets are recorded, not announced
+
+    board1 = page([node(1, "In Progress"), node(2, "Todo", { state: "CLOSED" })]);
+    await rt.scheduler.runJob("board");
+    const second = rt.store.events.recent({ topic: "github.ticket", limit: 3 }).map((e) => `${field(e.payload, "url").slice(-1)}:${field(e.payload, "change")}:${field(e.payload, "previousStatus")}`);
+    expect(second.sort()).toEqual(["1:status:ready", "2:closed:Todo", "3:gone:Done"]);
+
+    const b = board({ owner: "o", number: 7 });
+    await b.setStatus({ exec: (c, a, o) => exec.run(c, a, o) }, "item1", "In Progress");
+    expect(calls.at(-1)).toEqual(["project", "item-edit", "--id", "item1", "--project-id", "P1", "--field-id", "F1", "--single-select-option-id", "o-prog"]);
+    await expect(b.setStatus({ exec: (c, a, o) => exec.run(c, a, o) }, "item1", "Nope")).rejects.toThrow(/not an option/);
     await rt.stop();
   });
 });
