@@ -147,7 +147,7 @@ rudimentary priority ROUTINE N
 rudimentary emit TOPIC JSON                # external topics only
 ```
 
-`RUDIMENTARY_URL`, `RUDIMENTARY_TOKEN`, `RUDIMENTARY_HOME` (data dir),
+`RUDIMENTARY_URL`, `RUDIMENTARY_TOKEN` (or `RUDIMENTARY_TOKEN_FILE`), `RUDIMENTARY_HOME` (data dir),
 `RUDIMENTARY_NOTIFY=0` (no `ais notify` banners).
 
 ## Development

@@ -135,7 +135,9 @@ routine ends; rate limits count leases acquired in the last hour or day.
   events on topics explicitly marked `external`.
 - It binds to 127.0.0.1 by default; `RUDIMENTARY_TOKEN` enables bearer-token
   auth (the dashboard takes it as `#/?token=…` once and keeps it in session
-  storage).
+  storage). Agent sessions do not inherit the server's environment, so the
+  server writes the token to `<data dir>/token` (mode 0600) and the agents'
+  signal command names that file in `RUDIMENTARY_TOKEN_FILE`.
 
 ## Decisions worth knowing
 

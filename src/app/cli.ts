@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createHttpServer } from "../adapters/http/server.ts";
@@ -30,7 +31,7 @@ usage:
       publish an event on an external topic
 
 Client commands talk to $RUDIMENTARY_URL (default http://127.0.0.1:7317)
-and send $RUDIMENTARY_TOKEN when set.`;
+and send $RUDIMENTARY_TOKEN when set (or the contents of $RUDIMENTARY_TOKEN_FILE).`;
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -76,7 +77,14 @@ async function start(args: string[]): Promise<number> {
   const token = process.env["RUDIMENTARY_TOKEN"];
   const host = values.host ?? config.server?.host ?? "127.0.0.1";
   const port = Number(values.port ?? config.server?.port ?? 7317);
-  const rt = createRuntime({ config, dataDir, signalCommand: agentCommand(host, port) });
+  // Agents' sessions do not inherit this process's environment, so their signal
+  // command reads the token from a file only this user can read.
+  const tokenFile = token ? join(dataDir, "token") : undefined;
+  if (tokenFile) {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(tokenFile, token ?? "", { mode: 0o600 });
+  }
+  const rt = createRuntime({ config, dataDir, signalCommand: agentCommand(host, port, tokenFile) });
   const http = createHttpServer({
     engine: rt.engine,
     scheduler: rt.scheduler,
@@ -114,11 +122,11 @@ async function start(args: string[]): Promise<number> {
  * absolute path, so it works without `rudimentary` on the agent's PATH, and
  * carries the server's URL when it is not the default.
  */
-function agentCommand(host: string, port: number): (routineId: string, name: string) => string {
+function agentCommand(host: string, port: number, tokenFile?: string): (routineId: string, name: string) => string {
   const q = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
   const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
   const url = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${String(port)}`;
-  const env = url === "http://127.0.0.1:7317" ? "" : `RUDIMENTARY_URL=${url} `;
+  const env = (url === "http://127.0.0.1:7317" ? "" : `RUDIMENTARY_URL=${url} `) + (tokenFile ? `RUDIMENTARY_TOKEN_FILE=${q(tokenFile)} ` : "");
   return (id, name) => `${env}${q(process.execPath)} ${q(cli)} signal ${q(id)} ${q(name)}`;
 }
 
@@ -126,7 +134,8 @@ function agentCommand(host: string, port: number): (routineId: string, name: str
 
 async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const base = process.env["RUDIMENTARY_URL"] ?? "http://127.0.0.1:7317";
-  const token = process.env["RUDIMENTARY_TOKEN"];
+  const tokenFile = process.env["RUDIMENTARY_TOKEN_FILE"];
+  const token = process.env["RUDIMENTARY_TOKEN"] ?? (tokenFile ? readFileSync(tokenFile, "utf8").trim() : undefined);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (token) headers["authorization"] = `Bearer ${token}`;
