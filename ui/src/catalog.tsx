@@ -3,27 +3,10 @@ import { api, type EventRow, type Handler, type JobInfo, type JobsView, type Jso
 import { EventList } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
+import { StateMap } from "./statemap.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
 
 /* --------------------------------------------------------------- shared */
-
-export function StateMap({ wf, current, status, detailed = false }: { wf: Workflow; current: string; status: string; detailed?: boolean }) {
-  return (
-    <div className="states">
-      {wf.states.map((s) => (
-        <div key={s.name} className={`state ${s.name === current ? `current current-${status}` : ""} ${s.terminal ? "terminal" : ""}`} title={s.description || undefined}>
-          <div className="state-name">{s.title}</div>
-          <div className="muted small mono">
-            {s.name}
-            {s.manual ? " · manual" : ""}
-          </div>
-          {s.next.length > 0 && <div className="small muted">→ {s.next.join(", ")}</div>}
-          {detailed && s.description && <div className="small state-desc">{s.description}</div>}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function fieldCount(s: JsonSchema | null): number {
   return Object.keys(s?.properties ?? {}).length;

@@ -2,12 +2,13 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
 import { api, type Attention, type JobsView, type Json, type JsonSchema, type Overview, type Pool, type ReviewSpec, type Routine, type RoutineDetail, type Session } from "./api.ts";
-import { JobsPage, StateMap, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
+import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
 import { SchemaView } from "./schema.tsx";
+import { StateMap } from "./statemap.tsx";
 import { ago, Badge, Card, Copy, Disclosure, useAction, useLive } from "./ui.tsx";
 import "./style.css";
 
