@@ -78,6 +78,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `retry` | `RetryPolicy?` | `{ max, backoff? }`: attempts after the first failure, with exponential backoff from `backoff` |
 | `uses` | `Uses<I, D>?` | pool slots held for the routine's whole life; see [Pools](#pools-concurrency-and-rate-limits) |
 | `on` | `EventHandler[]?` | react to events in any state; see [Event handlers](#event-handlers) |
+| `emits` | `string[]?` | topics `ctx.publish` may use; checked at startup, shown on the workflow's page. When given, publishing anything else fails |
 
 ### `StateDef`
 
@@ -459,6 +460,7 @@ one poll serves every routine interested in the result.
 export const pollTracker = defineJob({
   name: "tracker-poll",
   config: z.object({ project: z.string(), limit: z.number().default(100) }),
+  emits: ["tracker.ticket"],
   async run(ctx: JobContext<{ seen: Record<string, string> }>, config) {
     const res = await ctx.exec("tracker", ["list", config.project, "--json"]);
     const before = ctx.state?.seen ?? {};
@@ -471,6 +473,12 @@ export const pollTracker = defineJob({
 // in the config: one instance per project
 job("tracker-main", pollTracker, { config: { project: "main" }, schedule: { every: "2m" } });
 ```
+
+Declare what a job publishes with `emits: ["tracker.ticket"]`. The names
+are checked against the loaded topics at startup, the dashboard shows each
+job's topics with their schemas, and publishing a topic that is not listed
+fails the run. Leave it out and the job may publish anything, but the
+dashboard cannot say what to expect from it.
 
 `JobContext<St>`: `name`, `signal`, `state` (what `setState` saved last run;
 `undefined` the first time), `setState`, `publish`, `exec`, `log`, `now`.
@@ -492,7 +500,7 @@ each change becomes a `github.ticket` event (`TicketEvent`): `appeared`,
 import github, { board, githubProject, type TicketEvent } from "rudimentary/modules/github";
 
 const whatnow = board({ owner: "cmweisser", number: 1 });          // ownerType "user" by default
-jobs: [job("whatnow-board", githubProject, { config: whatnow.config, schedule: { every: "2m" } })],
+jobs: [job("whatnow-board", githubProject, { config: whatnow.config, schedule: { every: "10m" } })], // each poll is a GraphQL query per 100 items
 
 // in a state: writes, each one `gh` call, wrapped in steps
 await ctx.step("in progress", () => whatnow.setStatus(ctx, ctx.input.itemId, "In Progress"));

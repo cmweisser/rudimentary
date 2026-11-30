@@ -31,11 +31,13 @@ export class Registry {
       this.add(this.pools, p.name, p, "pool");
     }
     for (const m of config.modules) this.load(m);
+    for (const w of this.workflows.values()) this.checkEmits(`workflow ${w.name}`, w.emits);
     if (config.defaultRunner) this.defaultRunner = config.defaultRunner;
 
     for (const j of config.jobs ?? []) {
       const parsed = j.job.config.safeParse(j.config);
       if (!parsed.success) throw new Error(`job ${j.name}: invalid config: ${z.prettifyError(parsed.error)}`);
+      this.checkEmits(`job ${j.name} (${j.job.name})`, j.job.emits);
       this.add(this.jobs, j.name, { ...j, config: parsed.data }, "job");
     }
     for (const t of config.triggers ?? []) {
@@ -57,6 +59,10 @@ export class Registry {
     }
     for (const p of m.waitProviders ?? []) this.add(this.providers, p.kind, p, `wait provider (module ${m.name})`);
     for (const r of m.runners ?? []) this.add(this.runners, r.name, r, `runner (module ${m.name})`);
+  }
+
+  private checkEmits(what: string, emits: readonly string[] | undefined): void {
+    for (const t of emits ?? []) if (!this.topics.has(t)) throw new Error(`${what}: emits unknown topic ${t}`);
   }
 
   private add<T>(map: Map<string, T>, name: string, value: T, what: string): void {

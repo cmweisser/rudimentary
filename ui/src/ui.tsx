@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { api, subscribe, type Json, type Party } from "./api.ts";
+
+/* ------------------------------------------------------------ plumbing */
+
+/** Fetch `path`, and fetch it again whenever the server reports a change. */
+export function useLive<T>(path: string): { data: T | undefined; error: string | null; reload: () => void } {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(() => {
+    api<T>(path).then(
+      (d) => {
+        setData(d);
+        setError(null);
+      },
+      (e: unknown) => setError(String(e instanceof Error ? e.message : e)),
+    );
+  }, [path]);
+  useEffect(() => {
+    reload();
+    return subscribe(reload);
+  }, [reload]);
+  return { data, error, reload };
+}
+
+export function useAction(): [(fn: () => Promise<unknown>) => void, string | null, boolean] {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    fn()
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setBusy(false));
+  };
+  return [run, error, busy];
+}
+
+export function ago(t: number | null): string {
+  if (t === null) return "—";
+  const s = Math.round((Date.now() - t) / 1000);
+  const abs = Math.abs(s);
+  const txt = abs < 60 ? `${abs}s` : abs < 3600 ? `${Math.round(abs / 60)}m` : abs < 86400 ? `${Math.round(abs / 3600)}h` : `${Math.round(abs / 86400)}d`;
+  return s >= 0 ? `${txt} ago` : `in ${txt}`;
+}
+
+/** `{ every: "10m" }` → "every 10m"; `{ cron: "0 7 * * *" }` → "cron 0 7 * * *". */
+export function scheduleLabel(s: Json): string {
+  if (s && typeof s === "object" && !Array.isArray(s)) {
+    if (typeof s["every"] === "string") return `every ${s["every"]}`;
+    if (typeof s["cron"] === "string") return `cron ${s["cron"]}`;
+    if (s["schedule"] !== undefined) return scheduleLabel(s["schedule"]);
+  }
+  return JSON.stringify(s);
+}
+
+/* ---------------------------------------------------------- components */
+
+export function Badge({ status }: { status: string }) {
+  return <span className={`badge badge-${status}`}>{status}</span>;
+}
+
+export function Card({ title, children, right, id }: { title: ReactNode; children: ReactNode; right?: ReactNode; id?: string }) {
+  return (
+    <section className="card" {...(id ? { id } : {})}>
+      <header>
+        <h2>{title}</h2>
+        {right}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+export function Copy({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      className="ghost mono"
+      title="Copy to clipboard"
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), 1200);
+        });
+      }}
+    >
+      {done ? "copied" : text}
+    </button>
+  );
+}
+
+/** A topic name that links to its page (schema, publishers, recent events). */
+export function TopicLink({ name }: { name: string }) {
+  return (
+    <a className="chip mono" href={`#/topics/${encodeURIComponent(name)}`} onClick={(e) => e.stopPropagation()}>
+      {name}
+    </a>
+  );
+}
+
+/** Who publishes or consumes a topic, linked where there is a page for it. */
+export function PartyLink({ p }: { p: Party }) {
+  const href = p.kind === "workflow" ? `#/workflows/${encodeURIComponent(p.name)}` : p.kind === "job" || p.kind === "trigger" ? `#/jobs` : null;
+  const label = (
+    <>
+      <span className="muted small">{p.kind}</span> {p.name}
+    </>
+  );
+  return href ? (
+    <a className="chip" href={href}>
+      {label}
+    </a>
+  ) : (
+    <span className="chip">{label}</span>
+  );
+}
+
+/** A row that opens to show more below it. */
+export function Disclosure({ summary, children, open: initial = false }: { summary: ReactNode; children: ReactNode; open?: boolean }) {
+  const [open, setOpen] = useState(initial);
+  return (
+    <div className={`disclosure ${open ? "open" : ""}`}>
+      <button className="disclosure-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="caret">{open ? "▾" : "▸"}</span>
+        <span className="disclosure-summary">{summary}</span>
+      </button>
+      {open && <div className="disclosure-body">{children}</div>}
+    </div>
+  );
+}

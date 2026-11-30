@@ -191,11 +191,12 @@ export const githubProject = defineJob({
   name: "github-project",
   description: "Poll a GitHub Projects board with gh and publish github.ticket events for changes",
   config: boardConfig,
+  emits: [ticketTopic.name],
   async run(ctx: JobContext<BoardState>, c) {
     const tickets = await readBoard(ctx, c);
     const project = `${c.owner}/${String(c.number)}`;
     const events = diffBoard(project, ctx.state?.tickets, tickets);
-    for (const e of events) ctx.publish("github.ticket", e);
+    for (const e of events) ctx.publish(ticketTopic.name, e);
     ctx.setState({ tickets: Object.fromEntries(tickets.map((t) => [t.url, t])) });
     if (events.length) ctx.log(`${project}: ${String(events.length)} change(s)`);
   },

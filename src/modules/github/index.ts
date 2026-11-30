@@ -60,6 +60,7 @@ export const githubIssues = defineJob({
   name: "github-issues",
   description: "Poll a repository's issues with gh and publish github.issue events for changes",
   config,
+  emits: [issueTopic.name],
   async run(ctx: JobContext<State>, c) {
     const args = ["issue", "list", "-R", c.repo, "--state", c.state, "--limit", String(c.limit), "--json", "number,title,url,state,updatedAt,labels"];
     if (c.search) args.push("--search", c.search);

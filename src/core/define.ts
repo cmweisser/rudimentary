@@ -226,6 +226,12 @@ export interface WorkflowDef<S extends string, I, D> {
   /** Pool slots held for the routine's whole life. */
   uses?: Uses<I, D>;
   on?: readonly EventHandler<NoInfer<S>, I, D>[];
+  /**
+   * Topics this workflow publishes with `ctx.publish`. Checked against the
+   * loaded topics at startup and shown in the dashboard; when given,
+   * publishing any other topic is an error.
+   */
+  emits?: readonly string[];
 }
 
 /** Erased workflow, as the engine sees it. */
@@ -272,6 +278,11 @@ export interface JobDef<C, St = Json, CIn = C> {
   description?: string;
   /** Schema of the job's config; defaults apply, so configs give the input shape. */
   config: z.ZodType<C, CIn>;
+  /**
+   * Topics this job publishes. Checked against the loaded topics at startup
+   * and shown in the dashboard; when given, publishing any other topic is an error.
+   */
+  emits?: readonly string[];
   run(ctx: JobContext<St>, config: C): Promise<void>;
 }
 

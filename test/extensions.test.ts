@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { defineConfig, defineModule, defineTopic, defineWorkflow, pool, renderReview, z } from "../src/sdk/index.ts";
+import { defineConfig, defineJob, defineModule, defineTopic, defineWorkflow, eventTrigger, job, pool, renderReview, z } from "../src/sdk/index.ts";
 import type { Config, PoolDef } from "../src/sdk/index.ts";
 import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
@@ -275,5 +275,68 @@ describe("event handlers, child routines and stopping sessions", () => {
     await until(() => state(rt, routine.id)?.status === "done", "parent done");
     expect(state(rt, routine.id)?.data).toEqual({ sum: 13 });
     expect(rt.store.routines.list({ parentId: routine.id })).toHaveLength(2);
+  });
+});
+
+describe("declared emits and the topic catalog", () => {
+  const ping = defineTopic({ name: "t.ping", description: "a ping", schema: z.object({ n: z.number() }) });
+  const pong = defineTopic({ name: "t.pong", schema: z.json() });
+  const pinger = defineJob({
+    name: "pinger",
+    config: z.object({ topic: z.string().default("t.ping") }),
+    emits: [ping.name],
+    run(ctx, c) {
+      ctx.publish(c.topic, { n: 1 });
+      return Promise.resolve();
+    },
+  });
+  const listener = defineWorkflow({
+    name: "listener",
+    input: z.object({ who: z.string().describe("who to greet") }),
+    initial: "wait",
+    emits: [pong.name],
+    on: [{ event: ping.name, cancel: true, reason: "pinged" }],
+    states: { wait: {}, done: { terminal: true } },
+  });
+  const mod = defineModule({ name: "t", topics: [ping, pong], jobs: [pinger], workflows: [listener] });
+  const conf = (topic = "t.ping") =>
+    defineConfig({
+      modules: [mod],
+      defaultRunner: "fake",
+      jobs: [job("p", pinger, { config: { topic }, schedule: { every: "1h" }, runOnStart: false })],
+      triggers: [eventTrigger({ name: "on-ping", workflow: "listener", on: { event: ping.name }, start: () => ({ input: { who: "x" } }) })],
+    });
+
+  it("refuses an emits list that names an unknown topic", () => {
+    const bad = defineJob({ name: "bad", config: z.object({}), emits: ["t.nope"], run: () => Promise.resolve() });
+    expect(() => runtime(defineConfig({ modules: [defineModule({ name: "b", jobs: [bad] })], jobs: [job("b", bad, { config: {}, schedule: { every: "1h" } })] }))).toThrow(
+      /emits unknown topic t\.nope/,
+    );
+  });
+
+  it("fails a job that publishes a topic it did not declare", async () => {
+    const rt = track(runtime(conf("t.pong")));
+    await rt.scheduler.runJob("p");
+    const failed = rt.store.events.recent({ topic: "job.failed" });
+    expect(failed[0]?.payload).toMatchObject({ job: "p", error: expect.stringMatching(/not in its emits/) as unknown });
+    expect(rt.store.events.recent({ topic: "t.pong" })).toHaveLength(0);
+  });
+
+  it("lists who publishes and consumes each topic, with schemas", () => {
+    const rt = track(runtime(conf()));
+    const topics = rt.queries.topics();
+    const t = topics.find((x) => x.name === "t.ping");
+    expect(t?.emittedBy).toEqual([{ kind: "job", name: "p" }]);
+    expect(t?.consumedBy).toEqual(expect.arrayContaining([{ kind: "workflow", name: "listener" }, { kind: "trigger", name: "on-ping" }]));
+    expect(t?.schema).toMatchObject({ type: "object", properties: { n: { type: "number" } } });
+    expect(topics.find((x) => x.name === "t.pong")?.emittedBy).toEqual([{ kind: "workflow", name: "listener" }]);
+
+    const jobs = rt.queries.jobs();
+    expect(jobs.jobs[0]).toMatchObject({ emits: ["t.ping"], configSchema: { type: "object" } });
+    expect(jobs.triggers[0]).toMatchObject({ kind: "event", on: { event: "t.ping" } });
+
+    const wf = rt.queries.workflows().find((w) => w.name === "listener");
+    expect(wf).toMatchObject({ emits: ["t.pong"], startedBy: ["on-ping"], handlers: [{ event: "t.ping", cancel: true, reason: "pinged" }] });
+    expect(wf?.input).toMatchObject({ properties: { who: { description: "who to greet" } } });
   });
 });

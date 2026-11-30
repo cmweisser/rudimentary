@@ -1,48 +1,17 @@
-import { StrictMode, useCallback, useEffect, useState, type ReactNode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
-import {
-  api,
-  subscribe,
-  type Attention,
-  type EventRow,
-  type JobsView,
-  type Json,
-  type JsonSchema,
-  type Overview,
-  type Pool,
-  type ReviewSpec,
-  type Routine,
-  type RoutineDetail,
-  type Session,
-  type Workflow,
-} from "./api.ts";
+import { api, type Attention, type JobsView, type Json, type JsonSchema, type Overview, type Pool, type ReviewSpec, type Routine, type RoutineDetail, type Session } from "./api.ts";
+import { JobsPage, StateMap, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
+import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
+import { SchemaView } from "./schema.tsx";
+import { ago, Badge, Card, Copy, Disclosure, useAction, useLive } from "./ui.tsx";
 import "./style.css";
 
 /* ------------------------------------------------------------ plumbing */
-
-/** Fetch `path`, and fetch it again whenever the server reports a change. */
-function useLive<T>(path: string): { data: T | undefined; error: string | null; reload: () => void } {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(() => {
-    api<T>(path).then(
-      (d) => {
-        setData(d);
-        setError(null);
-      },
-      (e: unknown) => setError(String(e instanceof Error ? e.message : e)),
-    );
-  }, [path]);
-  useEffect(() => {
-    reload();
-    return subscribe(reload);
-  }, [reload]);
-  return { data, error, reload };
-}
 
 function useRoute(): string[] {
   const read = () => location.hash.replace(/^#\/?/, "").split("?")[0]?.split("/").filter(Boolean) ?? [];
@@ -55,62 +24,7 @@ function useRoute(): string[] {
   return route;
 }
 
-function ago(t: number | null): string {
-  if (t === null) return "—";
-  const s = Math.round((Date.now() - t) / 1000);
-  const abs = Math.abs(s);
-  const txt = abs < 60 ? `${abs}s` : abs < 3600 ? `${Math.round(abs / 60)}m` : abs < 86400 ? `${Math.round(abs / 3600)}h` : `${Math.round(abs / 86400)}d`;
-  return s >= 0 ? `${txt} ago` : `in ${txt}`;
-}
-
-function useAction(): [(fn: () => Promise<unknown>) => void, string | null, boolean] {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const run = (fn: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    fn()
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(false));
-  };
-  return [run, error, busy];
-}
-
 /* ---------------------------------------------------------- components */
-
-function Badge({ status }: { status: string }) {
-  return <span className={`badge badge-${status}`}>{status}</span>;
-}
-
-function Card({ title, children, right }: { title: ReactNode; children: ReactNode; right?: ReactNode }) {
-  return (
-    <section className="card">
-      <header>
-        <h2>{title}</h2>
-        {right}
-      </header>
-      {children}
-    </section>
-  );
-}
-
-function Copy({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className="ghost mono"
-      title="Copy to clipboard"
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        });
-      }}
-    >
-      {done ? "copied" : text}
-    </button>
-  );
-}
 
 function field(v: Json | undefined, key: string): string {
   const x = v && typeof v === "object" && !Array.isArray(v) ? v[key] : undefined;
@@ -362,16 +276,48 @@ function RoutineTable({ routines }: { routines: Routine[] }) {
 
 /* --------------------------------------------------------------- pages */
 
+/** A pool that matters right now: something waits for it, or it is used up. */
+function busy(p: Pool): boolean {
+  const full = (used: number, of: number | null) => of !== null && used >= of;
+  return p.queued.length > 0 || full(p.held.length, p.effective.limit) || full(p.lastHour, p.effective.perHour) || full(p.lastDay, p.effective.perDay);
+}
+
+/** Only what is going on now: what needs you, what runs, and what is stuck or broken. */
 function Dashboard() {
   const { data, error } = useLive<Overview>("/api/overview");
   const pools = useLive<Pool[]>("/api/pools");
+  const jobs = useLive<JobsView>("/api/jobs");
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const { items, sessions } = data.attention;
   const count = items.length + sessions.length;
   const order = ["review", "input", "approval"];
+  const tight = pools.data?.filter(busy) ?? [];
+  const broken = [
+    ...(jobs.data?.jobs.filter((j) => j.lastError).map((j) => ({ what: `job ${j.name}`, error: j.lastError ?? "", at: j.lastAt })) ?? []),
+    ...(jobs.data?.triggers.filter((t) => t.lastError).map((t) => ({ what: `trigger ${t.name}`, error: t.lastError ?? "", at: t.lastAt })) ?? []),
+  ];
+  const dayAgo = Date.now() - 86_400_000;
+  const finishedToday = data.recent.filter((r) => r.updatedAt >= dayAgo).length;
+  const nextPoll = jobs.data?.jobs.map((j) => j.nextAt).filter((n): n is number => n !== null).sort((a, b) => a - b)[0] ?? null;
   return (
     <>
+      <div className="strip small">
+        <span>
+          <strong>{data.active.filter((r) => r.status === "active").length}</strong> running
+        </span>
+        {data.active.some((r) => r.status === "failed") && (
+          <span className="error">
+            <strong>{data.active.filter((r) => r.status === "failed").length}</strong> failed
+          </span>
+        )}
+        <a href="#/routines">
+          <strong>{finishedToday}</strong> finished in 24h
+        </a>
+        {nextPoll !== null && (
+          <a href="#/jobs">next job run {ago(nextPoll)}</a>
+        )}
+      </div>
       <Card title={<>Needs you {count > 0 && <span className="count">{count}</span>}</>}>
         {count === 0 && <p className="muted pad">Nothing is waiting for you.</p>}
         {items
@@ -383,35 +329,49 @@ function Dashboard() {
         {sessions.map((s) => <SessionItem key={s.id} s={s} />)}
         {items.filter((i) => i.kind === "failure").map((i) => <FailureItem key={i.id} item={i} />)}
       </Card>
-      {pools.data && pools.data.length > 0 && (
-        <Card title="Capacity">
-          <PoolsTable pools={pools.data} reload={pools.reload} />
-        </Card>
-      )}
-      <Card title="Active routines">
+      <Card title="Running now">
         <RoutineTable routines={data.active} />
       </Card>
-      <Card title="Recently finished">
-        <RoutineTable routines={data.recent} />
-      </Card>
+      {broken.length > 0 && (
+        <Card title="Failing jobs and triggers" right={<a href="#/jobs" className="small">all jobs</a>}>
+          {broken.map((b) => (
+            <div key={b.what} className="item">
+              <div className="item-head">
+                <strong>{b.what}</strong>
+                <span className="muted small">{ago(b.at)}</span>
+              </div>
+              <div className="error small">{b.error}</div>
+            </div>
+          ))}
+        </Card>
+      )}
+      {tight.length > 0 && (
+        <Card title="Capacity: full or queued" right={<a href="#/capacity" className="small">all pools</a>}>
+          <PoolsTable pools={tight} reload={pools.reload} />
+        </Card>
+      )}
     </>
   );
 }
 
-function StateMap({ wf, current, status }: { wf: Workflow; current: string; status: string }) {
+function RoutinesPage() {
+  const active = useLive<Routine[]>("/api/routines?status=active,failed");
+  const done = useLive<Routine[]>("/api/routines?status=done,cancelled&limit=100");
   return (
-    <div className="states">
-      {wf.states.map((s) => (
-        <div key={s.name} className={`state ${s.name === current ? `current current-${status}` : ""} ${s.terminal ? "terminal" : ""}`}>
-          <div className="state-name">{s.title}</div>
-          <div className="muted small mono">
-            {s.name}
-            {s.manual ? " · manual" : ""}
-          </div>
-          {s.next.length > 0 && <div className="small muted">→ {s.next.join(", ")}</div>}
-        </div>
-      ))}
-    </div>
+    <>
+      <Card title="Active">{active.data ? <RoutineTable routines={active.data} /> : <p className="muted pad">{active.error ?? "Loading…"}</p>}</Card>
+      <Card title="Finished (last 100)">{done.data ? <RoutineTable routines={done.data} /> : <p className="muted pad">{done.error ?? "Loading…"}</p>}</Card>
+    </>
+  );
+}
+
+function CapacityPage() {
+  const pools = useLive<Pool[]>("/api/pools");
+  return (
+    <Card title="Pools">
+      {pools.error && <p className="error">{pools.error}</p>}
+      {pools.data ? pools.data.length ? <PoolsTable pools={pools.data} reload={pools.reload} /> : <p className="muted pad">No pools configured.</p> : <p className="muted pad">Loading…</p>}
+    </Card>
   );
 }
 
@@ -436,7 +396,7 @@ function RoutinePage({ id }: { id: string }) {
         <div className="row">
           <Badge status={r.status} />
           <span>
-            {r.workflow} · in <strong>{r.stateTitle}</strong> (visit {r.visit})
+            <a href={`#/workflows/${encodeURIComponent(r.workflow)}`}>{r.workflow}</a> · in <strong>{r.stateTitle}</strong> (visit {r.visit})
           </span>
           <span className="muted mono small">{r.id}</span>
           {r.key && <span className="muted mono small">key {r.key}</span>}
@@ -573,9 +533,23 @@ function RoutinePage({ id }: { id: string }) {
       <div className="grid2">
         <Card title="Input">
           <pre>{JSON.stringify(r.input, null, 2)}</pre>
+          {data.workflow && (
+            <div className="pad-y">
+              <Disclosure summary={<span className="small">input schema</span>}>
+                <SchemaView schema={data.workflow.input} />
+              </Disclosure>
+            </div>
+          )}
         </Card>
         <Card title="Data">
           <pre>{JSON.stringify(r.data, null, 2)}</pre>
+          {data.workflow?.data && (
+            <div className="pad-y">
+              <Disclosure summary={<span className="small">data schema</span>}>
+                <SchemaView schema={data.workflow.data} />
+              </Disclosure>
+            </div>
+          )}
         </Card>
       </div>
 
@@ -620,154 +594,19 @@ function RoutinePage({ id }: { id: string }) {
   );
 }
 
-function StartForm({ schema, onSubmit, busy }: { schema: JsonSchema; onSubmit: (input: Record<string, Json>, key: string) => void; busy: boolean }) {
-  const [key, setKey] = useState("");
-  return (
-    <JsonForm
-      schema={schema}
-      submit="start routine"
-      busy={busy}
-      onSubmit={(values) => onSubmit(values, key)}
-      extra={
-        <label>
-          <span>
-            key <span className="muted small">optional; one open routine per key</span>
-          </span>
-          <input value={key} onChange={(e) => setKey(e.target.value)} />
-        </label>
-      }
-    />
-  );
-}
-
-function WorkflowsPage() {
-  const { data, error } = useLive<Workflow[]>("/api/workflows");
-  const [run, actionError, busy] = useAction();
-  const [open, setOpen] = useState<string | null>(null);
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  return (
-    <>
-      {data.map((w) => (
-        <Card
-          key={w.name}
-          title={
-            <>
-              {w.title} <span className="muted mono small">{w.name}</span>
-            </>
-          }
-          right={<button onClick={() => setOpen(open === w.name ? null : w.name)}>{open === w.name ? "close" : "start…"}</button>}
-        >
-          {w.description && <p className="pad">{w.description}</p>}
-          <StateMap wf={w} current={w.initial} status="initial" />
-          {open === w.name && (
-            <>
-              <StartForm
-                schema={w.input}
-                busy={busy}
-                onSubmit={(input, key) =>
-                  run(async () => {
-                    const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: w.name, input, ...(key ? { key } : {}) });
-                    location.hash = `#/routines/${res.routine.id}`;
-                  })
-                }
-              />
-              {actionError && <p className="error pad">{actionError}</p>}
-            </>
-          )}
-        </Card>
-      ))}
-    </>
-  );
-}
-
-function EventsPage() {
-  const [topic, setTopic] = useState("");
-  const { data, error } = useLive<EventRow[]>(`/api/events?limit=200${topic ? `&topic=${encodeURIComponent(topic)}` : ""}`);
-  return (
-    <Card title="Events" right={<input placeholder="filter by topic" value={topic} onChange={(e) => setTopic(e.target.value)} />}>
-      {error && <p className="error">{error}</p>}
-      <table>
-        <tbody>
-          {data?.map((e) => (
-            <tr key={e.seq}>
-              <td className="mono small muted">{e.seq}</td>
-              <td className="mono small">{e.topic}</td>
-              <td className="small muted">{e.source}</td>
-              <td className="mono small truncate">{JSON.stringify(e.payload)}</td>
-              <td className="small muted">{ago(e.at)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Card>
-  );
-}
-
-function JobsPage() {
-  const { data, error } = useLive<JobsView>("/api/jobs");
-  const pools = useLive<Pool[]>("/api/pools");
-  const [run, actionError, busy] = useAction();
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  return (
-    <>
-      <Card title="Pools">{pools.data ? <PoolsTable pools={pools.data} reload={pools.reload} /> : <p className="muted pad">Loading…</p>}</Card>
-      <Card title="Jobs">
-        {data.jobs.length === 0 && <p className="muted pad">No jobs configured.</p>}
-        <table>
-          <tbody>
-            {data.jobs.map((j) => (
-              <tr key={j.name}>
-                <td>
-                  <strong>{j.name}</strong> <span className="muted small">{j.job}</span>
-                  <div className="muted small mono truncate">{JSON.stringify(j.config)}</div>
-                </td>
-                <td className="small mono">{JSON.stringify(j.schedule)}</td>
-                <td className="small">
-                  last {ago(j.lastAt)} · next {ago(j.nextAt)} · {j.runs} runs
-                  {j.lastError && <div className="error">{j.lastError}</div>}
-                </td>
-                <td>
-                  <button disabled={busy} onClick={() => run(() => api(`/api/jobs/${j.name}/run`, {}))}>
-                    run now
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {actionError && <p className="error">{actionError}</p>}
-      </Card>
-      <Card title="Triggers">
-        {data.triggers.length === 0 && <p className="muted pad">No triggers configured.</p>}
-        <table>
-          <tbody>
-            {data.triggers.map((t) => (
-              <tr key={t.name}>
-                <td>
-                  <strong>{t.name}</strong> → {t.workflow}
-                </td>
-                <td className="small mono">{JSON.stringify(t.on)}</td>
-                <td className="small">{t.nextAt ? `next ${ago(t.nextAt)}` : t.lastError ? <span className="error">{t.lastError}</span> : ""}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
-    </>
-  );
-}
-
 function App() {
   const route = useRoute();
   const [page, arg] = route;
   const nav = [
-    ["", "Dashboard"],
+    ["", "Now"],
+    ["routines", "Routines"],
     ["workflows", "Workflows"],
-    ["jobs", "Jobs, pools & triggers"],
+    ["jobs", "Jobs & triggers"],
+    ["topics", "Topics"],
     ["events", "Events"],
+    ["capacity", "Capacity"],
   ] as const;
+  const name = arg ? decodeURIComponent(arg) : undefined;
   return (
     <>
       <nav>
@@ -779,16 +618,26 @@ function App() {
         ))}
       </nav>
       <main>
-        {page === "routines" && arg ? (
-          <RoutinePage id={arg} />
-        ) : page === "review" && arg ? (
-          <ReviewRoute id={arg} />
+        {page === "routines" && name ? (
+          <RoutinePage id={name} />
+        ) : page === "routines" ? (
+          <RoutinesPage />
+        ) : page === "review" && name ? (
+          <ReviewRoute id={name} />
+        ) : page === "workflows" && name ? (
+          <WorkflowPage name={name} />
         ) : page === "workflows" ? (
           <WorkflowsPage />
+        ) : page === "topics" && name ? (
+          <TopicPage name={name} />
+        ) : page === "topics" ? (
+          <TopicsPage />
         ) : page === "events" ? (
           <EventsPage />
         ) : page === "jobs" ? (
           <JobsPage />
+        ) : page === "capacity" ? (
+          <CapacityPage />
         ) : (
           <Dashboard />
         )}

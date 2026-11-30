@@ -209,6 +209,7 @@ export class Scheduler {
             store.kv.set(stateKey, toJson(st));
           },
           publish: (topic, payload) => {
+            if (j.job.emits && !j.job.emits.includes(topic)) throw new Error(`job ${j.job.name} publishes ${topic}, which is not in its emits`);
             bus.publish(topic, payload, `job:${j.name}`);
           },
           exec: (cmd, args, opts) => this.d.exec.run(cmd, args, opts),

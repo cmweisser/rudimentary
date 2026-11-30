@@ -106,24 +106,66 @@ export interface StateInfo {
   manual: boolean;
 }
 
+export interface Handler {
+  event: string;
+  where: Json;
+  in: string[] | null;
+  goto: string | null;
+  cancel: boolean;
+  reason: string;
+}
+
 export interface Workflow {
   name: string;
   title: string;
   description: string;
   initial: string;
   input: JsonSchema;
+  data: JsonSchema | null;
+  /** Topics it declares it publishes; null when it does not say. */
+  emits: string[] | null;
+  handlers: Handler[];
   states: StateInfo[];
+  /** Triggers that start it. Only on /api/workflows. */
+  startedBy?: string[];
 }
 
 export interface JsonSchema {
-  type?: string;
+  type?: string | string[];
   properties?: Record<string, JsonSchema>;
+  additionalProperties?: boolean | JsonSchema;
   required?: string[];
   description?: string;
   default?: Json;
+  const?: Json;
   enum?: Json[];
   items?: JsonSchema;
+  anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
+  format?: string;
+  pattern?: string;
+  minLength?: number;
   maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  minItems?: number;
+  maxItems?: number;
+}
+
+export interface Party {
+  kind: "engine" | "job" | "workflow" | "trigger";
+  name: string;
+}
+
+export interface Topic {
+  name: string;
+  description: string;
+  external: boolean;
+  schema: JsonSchema;
+  emittedBy: Party[];
+  consumedBy: Party[];
 }
 
 export interface Overview {
@@ -154,9 +196,35 @@ export interface EventRow {
   at: number;
 }
 
+export interface JobInfo {
+  name: string;
+  job: string;
+  description: string;
+  schedule: Json;
+  config: Json;
+  configSchema: JsonSchema;
+  emits: string[] | null;
+  nextAt: number | null;
+  lastAt: number | null;
+  lastError: string | null;
+  runs: number;
+}
+
+export interface TriggerInfo {
+  name: string;
+  workflow: string;
+  description: string;
+  kind: "event" | "schedule";
+  on: Json;
+  nextAt: number | null;
+  lastAt: number | null;
+  lastError: string | null;
+  runs: number;
+}
+
 export interface JobsView {
-  jobs: { name: string; job: string; description: string; schedule: Json; config: Json; nextAt: number | null; lastAt: number | null; lastError: string | null; runs: number }[];
-  triggers: { name: string; workflow: string; description: string; on: Json; nextAt: number | null; lastAt: number | null; lastError: string | null; runs: number }[];
+  jobs: JobInfo[];
+  triggers: TriggerInfo[];
 }
 
 function token(): string | null {

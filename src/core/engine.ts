@@ -856,6 +856,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   }
 
   async publish(topic: string, payload: Json): Promise<void> {
+    if (this.def.emits && !this.def.emits.includes(topic)) throw new Error(`workflow ${this.def.name} publishes ${topic}, which is not in its emits`);
     await this.step(`publish:${topic}`, () => {
       this.d.bus.publish(topic, payload, `routine:${this.record.id}`);
       return null;
