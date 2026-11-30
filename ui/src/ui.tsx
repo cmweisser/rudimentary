@@ -72,6 +72,38 @@ export function Card({ title, children, right, id }: { title: ReactNode; childre
   );
 }
 
+/**
+ * Put `text` on the clipboard. `navigator.clipboard` exists only in a secure
+ * context (https or localhost), and the dashboard is often opened over plain
+ * http on another address (e.g. WireGuard), so fall back to a selected
+ * textarea and execCommand there.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  if (window.isSecureContext && "clipboard" in navigator) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // denied; try the old way
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- the only way to copy outside a secure context
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+
 export function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
@@ -79,7 +111,12 @@ export function Copy({ text }: { text: string }) {
       className="ghost mono"
       title="Copy to clipboard"
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
+        void copyText(text).then((ok) => {
+          if (!ok) {
+            // Last resort: show it selected, ready for Ctrl+C.
+            window.prompt("Copy this command:", text);
+            return;
+          }
           setDone(true);
           setTimeout(() => setDone(false), 1200);
         });
