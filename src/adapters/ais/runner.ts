@@ -89,8 +89,13 @@ export class AisRunner implements AgentRunner {
         return gone ? { status: "ended", exitCode: null, attention: null, attachHint: null } : { ...unknown(), status: "starting" };
       }
       const unseen = (s.notifications ?? []).filter((n) => !n.seen).at(-1);
+      // ais can mark a session dead in the moment between recording it and its
+      // harness getting a pid, and revives it on a later read. A session that
+      // ended for real has an exit code, so a dead one without an exit code
+      // right after launch is still starting.
+      const buriedAlive = s.status !== "active" && s.exit_code == null && now - ref.startedAt < (this.o.startGraceMs ?? 120_000);
       const out: SessionStatus = {
-        status: s.status === "active" ? "active" : "ended",
+        status: s.status === "active" ? "active" : buriedAlive ? "starting" : "ended",
         exitCode: s.exit_code ?? null,
         attention: unseen ? { message: unseen.message, at: Date.parse(unseen.at) } : null,
         attachHint: `ais select ${s.id}`,

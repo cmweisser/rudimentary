@@ -108,6 +108,23 @@ describe("ais runner", () => {
     expect(calls.slice(before).some((a) => a[0] === "kill-pane")).toBe(false);
   });
 
+  it("does not take a session ais reaped right after launch as ended", async () => {
+    let t = Date.parse("2026-11-29T12:00:00Z");
+    const session = { id: "abc", status: "dead", exit_code: null as number | null, started_at: "2026-11-29T12:00:01Z", tmux: { pane_id: "%42" } };
+    const exec: Exec = { run: () => Promise.resolve({ code: 0, stdout: JSON.stringify({ sessions: [session] }), stderr: "" }) };
+    const runner = new AisRunner({ exec, fs, clock: { now: () => t }, promptDir: "/p", startGraceMs: 60_000 });
+    const ref = { pane: "%42", startedAt: t, id: null };
+    t += 3000;
+    expect((await runner.status([ref]))[0]).toMatchObject({ status: "starting", ref: { id: "abc" } });
+    session.status = "active"; // ais revived it
+    t += 3000;
+    expect((await runner.status([{ ...ref, id: "abc" }]))[0]?.status).toBe("active");
+    session.status = "dead";
+    session.exit_code = 0; // a real end has an exit code, even inside the grace period
+    t += 3000;
+    expect((await runner.status([{ ...ref, id: "abc" }]))[0]).toMatchObject({ status: "ended", exitCode: 0 });
+  });
+
   it("gives up on a session that never appears", async () => {
     let t = 0;
     const exec: Exec = { run: () => Promise.resolve({ code: 0, stdout: '{"sessions":[]}', stderr: "" }) };
