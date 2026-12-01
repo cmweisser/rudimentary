@@ -1,6 +1,6 @@
 import { defineJob, defineModule, defineTopic, z, type JobContext } from "../../sdk/index.ts";
 import { githubProject, ticketTopic } from "./project.ts";
-import { githubPulls, prTopic } from "./pulls.ts";
+import { githubPulls, prActivity, prTopic } from "./pulls.ts";
 
 export * from "./project.ts";
 export * from "./pulls.ts";
@@ -109,4 +109,4 @@ export function diff(repo: string, number: number, before: Seen | undefined, now
   return out;
 }
 
-export default defineModule({ name: "github", topics: [issueTopic, ticketTopic, prTopic], jobs: [githubIssues, githubProject, githubPulls] });
+export default defineModule({ name: "github", topics: [issueTopic, ticketTopic, prTopic], jobs: [githubIssues, githubProject, githubPulls], waitProviders: [prActivity()] });
