@@ -39,7 +39,8 @@ open http://127.0.0.1:7317
 | pub/sub | every event is validated against its topic's schema and stored; triggers consume it from a durable cursor |
 | triggers | events (`eventTrigger`), schedules (`scheduleTrigger`, cron or interval), API/UI and CLI; deduplicated by key |
 | jobs | scheduled background work with state kept on disk, e.g. the GitHub issues poller that turns issue changes into `github.issue` events |
-| agent turns | `ctx.agent.start({ resume })` continues a session's conversation; batch runs are headless; transcripts in the dashboard |
+| agent turns | `ctx.agent.start({ resume })` continues a session's conversation; batch runs are headless; transcripts in the dashboard; `agentTurn` runs one turn, batch or as an interactive take-over in tmux |
+| Jira | `rudimentary/modules/jira`: a REST client (read, transition, comment, create, link) and a `jira-issues` poller |
 | "Needs you" | one queue for documents to review (comments on lines, approve / rework), forms to fill in, failed routines (retry / cancel) and agent sessions that sent an unseen notification |
 | pools | concurrency and rate limits (`limit`, `perHour`, `perDay`, per-workspace families) that states hold while they run; queued routines show why they wait |
 | spaces | several projects in one instance: each space has its own routines, events, triggers and pool limits, sees global events but never another space's, and gets its own view in the dashboard next to an overview of all of them ([docs/design-spaces.md](docs/design-spaces.md)) |
