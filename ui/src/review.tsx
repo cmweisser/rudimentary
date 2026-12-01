@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
-import { api, type Attention, type DocumentVersion, type ReviewSpec, type ReviewThread, type ThreadReply } from "./api.ts";
+import { api, type Attention, type DocumentVersion, type ReviewAnchor, type ReviewSpec, type ReviewThread, type ThreadReply } from "./api.ts";
 import { to } from "./route.ts";
+import { codeAnchor, parseUnifiedDiff, type DiffFile, type DiffLineInfo } from "./unified-diff.ts";
 
 /* ---------------------------------------------------------------- diff */
 
@@ -69,13 +70,22 @@ function saveDraft(id: string, d: Draft | null): void {
 
 const REPLY_LABEL: Record<ThreadReply["status"], string> = { addressed: "addressed", declined: "declined", question: "question" };
 
+/** "line 4", "lines 4–6", or on a diff "src/a.ts:12–14" (old side: "(before)"). */
+function anchorLabel(a: ReviewAnchor): string {
+  if (a.file !== undefined && a.line !== undefined) {
+    const end = a.endLine ?? a.line;
+    return `${a.file}:${String(a.line)}${end === a.line ? "" : `–${String(end)}`}${a.side === "old" ? " (before)" : ""}`;
+  }
+  return a.start === a.end ? `line ${String(a.start)}` : `lines ${String(a.start)}–${String(a.end)}`;
+}
+
 function ThreadView({ t, reply, onDelete }: { t: ReviewThread; reply?: ThreadReply | undefined; onDelete?: () => void }) {
   return (
     <div className="thread">
       <div className="thread-head">
         <span className="mono small muted">{t.id}</span>
         {t.anchor && (
-          <span className="small muted">{t.anchor.start === t.anchor.end ? `line ${String(t.anchor.start)}` : `lines ${String(t.anchor.start)}–${String(t.anchor.end)}`}</span>
+          <span className="small muted">{anchorLabel(t.anchor)}</span>
         )}
         <span className="spacer" />
         {onDelete && (
@@ -121,6 +131,89 @@ function CommentBox({ label, onSave, onCancel }: { label: string; onSave: (text:
   );
 }
 
+/* ----------------------------------------------------------- diff view */
+
+const fileStatus: Record<DiffFile["status"], string> = { added: "new", deleted: "deleted", renamed: "renamed", modified: "" };
+
+/**
+ * A unified diff, file by file: each file folds, hunks are separators, and a
+ * code line's number (new side; old side for removed lines) is what you click
+ * to comment. `after(n)` renders what goes under line n of the diff text.
+ */
+function DiffSource({
+  lines,
+  parsed,
+  selected,
+  covered,
+  onLine,
+  after,
+}: {
+  lines: string[];
+  parsed: { files: DiffFile[]; info: DiffLineInfo[] };
+  selected: (n: number) => boolean;
+  covered: (n: number) => boolean;
+  onLine: (n: number, shift: boolean) => void;
+  after: (n: number) => ReactNode;
+}) {
+  const [folded, setFolded] = useState<Set<number>>(() => new Set());
+  const toggle = (f: number) => {
+    const next = new Set(folded);
+    if (next.has(f)) next.delete(f);
+    else next.add(f);
+    setFolded(next);
+  };
+  if (parsed.files.length === 0) return <p className="muted">No changes.</p>;
+  return (
+    <div className="diff-files">
+      {parsed.files.map((f, fi) => (
+        <div key={fi} className="doc diff-file">
+          <button className="diff-file-head" onClick={() => toggle(fi)} aria-expanded={!folded.has(fi)}>
+            <span className="caret">{folded.has(fi) ? "▸" : "▾"}</span>
+            <span className="mono path">
+              {f.from && <span className="muted">{f.from} → </span>}
+              {f.path}
+            </span>
+            {fileStatus[f.status] && <span className="badge">{fileStatus[f.status]}</span>}
+            <span className="spacer" />
+            <span className="mono small add-count">+{f.adds}</span>
+            <span className="mono small del-count">−{f.dels}</span>
+          </button>
+          {!folded.has(fi) &&
+            (f.binary ? (
+              <p className="muted small diff-binary">Binary file, not shown.</p>
+            ) : (
+              lines.slice(f.first - 1, f.last).map((text, k) => {
+                const n = f.first + k;
+                const l = parsed.info[n - 1];
+                if (!l || l.kind === "meta") return null;
+                if (l.kind === "hunk" || l.kind === "note")
+                  return (
+                    <div key={n} className="doc-line diff-hunk">
+                      <span className="ln" />
+                      <span className="mono text">{text}</span>
+                    </div>
+                  );
+                const code = l.kind === "del" ? l.old : l.new;
+                return (
+                  <div key={n}>
+                    <div className={`doc-line pr-${l.kind} ${selected(n) ? "sel" : ""} ${covered(n) ? "has-thread" : ""}`}>
+                      <button className="ln mono" onClick={(e) => onLine(n, e.shiftKey)} title={`comment on ${f.path}:${String(code)}`}>
+                        {code}
+                      </button>
+                      <span className="mono sign">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
+                      <span className="mono text">{text.slice(1) || " "}</span>
+                    </div>
+                    {after(n)}
+                  </div>
+                );
+              })
+            ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------------- page */
 
 type Mode = "source" | "preview" | "changes";
@@ -136,17 +229,18 @@ export function ReviewPage({ item }: { item: Attention }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [whole, setWhole] = useState(false);
+  const parsed = useMemo(() => (spec.format === "diff" ? parseUnifiedDiff(lines) : null), [spec.format, lines]);
 
   useEffect(() => saveDraft(item.id, draft), [item.id, draft]);
 
   const prevVersion = spec.previous?.version ?? null;
   useEffect(() => {
-    if (prevVersion === null || !item.routineId) return;
+    if (prevVersion === null || !item.routineId || parsed) return;
     api<DocumentVersion>(`/api/routines/${item.routineId}/documents/${encodeURIComponent(spec.document)}?version=${String(prevVersion)}`).then(
       (d) => setPreviousBody(d.body),
       () => setPreviousBody(null),
     );
-  }, [item.routineId, spec.document, prevVersion]);
+  }, [item.routineId, spec.document, prevVersion, parsed]);
 
   const nextId = () => {
     const used = new Set([...draft.threads.map((t) => t.id), ...(spec.previous?.review?.threads ?? []).map((t) => t.id)]);
@@ -156,7 +250,9 @@ export function ReviewPage({ item }: { item: Attention }) {
   };
 
   const clickLine = (n: number, shift: boolean) => {
-    if (shift && anchorStart !== null) {
+    // On a diff a range stays within one file.
+    const sameFile = !parsed || parsed.info[n - 1]?.file === (anchorStart === null ? undefined : parsed.info[anchorStart - 1]?.file);
+    if (shift && anchorStart !== null && sameFile) {
       setSelection({ start: Math.min(anchorStart, n), end: Math.max(anchorStart, n) });
     } else {
       setAnchorStart(n);
@@ -185,6 +281,33 @@ export function ReviewPage({ item }: { item: Attention }) {
       },
     );
   };
+
+  const anchorFor = (sel: { start: number; end: number }): ReviewAnchor => {
+    const quote = lines.slice(sel.start - 1, sel.end).join("\n");
+    const code = parsed ? codeAnchor(parsed, sel.start, sel.end) : null;
+    return { start: sel.start, end: sel.end, quote, ...(code ?? {}) };
+  };
+
+  /** The comment box for a selection ending at line n, and the comments already on it. */
+  const after = (n: number) => (
+    <>
+      {selection && selection.end === n && (
+        <CommentBox
+          label={anchorLabel(anchorFor(selection))}
+          onCancel={() => {
+            setSelection(null);
+            setAnchorStart(null);
+          }}
+          onSave={(body) => addThread(body, anchorFor(selection))}
+        />
+      )}
+      {(byEnd.get(n) ?? []).map((t) => (
+        <div key={t.id} className="inline-thread">
+          <ThreadView t={t} onDelete={() => setDraft({ ...draft, threads: draft.threads.filter((x) => x.id !== t.id) })} />
+        </div>
+      ))}
+    </>
+  );
 
   const byEnd = new Map<number, ReviewThread[]>();
   for (const t of draft.threads) if (t.anchor) byEnd.set(t.anchor.end, [...(byEnd.get(t.anchor.end) ?? []), t]);
@@ -231,18 +354,45 @@ export function ReviewPage({ item }: { item: Attention }) {
         </section>
       )}
 
+      {spec.description && (
+        <section className="card">
+          <div className="markdown review-desc">
+            <Markdown>{spec.description}</Markdown>
+          </div>
+        </section>
+      )}
+
       <section className="card">
         <header>
-          <h2>Document</h2>
-          <div className="row">
-            {(["source", "preview", ...(diff ? (["changes"] as const) : [])] as Mode[]).map((m) => (
-              <button key={m} className={mode === m ? "primary" : ""} onClick={() => setMode(m)}>
-                {m === "changes" ? `changes since v${String(prevVersion)}` : m}
-              </button>
-            ))}
-          </div>
+          {parsed ? (
+            <>
+              <h2>Changes</h2>
+              <span className="muted small">
+                {parsed.files.length} file{parsed.files.length === 1 ? "" : "s"},{" "}
+                <span className="add-count">+{parsed.files.reduce((n, f) => n + f.adds, 0)}</span>{" "}
+                <span className="del-count">−{parsed.files.reduce((n, f) => n + f.dels, 0)}</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <h2>Document</h2>
+              <div className="row">
+                {(["source", "preview", ...(diff ? (["changes"] as const) : [])] as Mode[]).map((m) => (
+                  <button key={m} className={mode === m ? "primary" : ""} onClick={() => setMode(m)}>
+                    {m === "changes" ? `changes since v${String(prevVersion)}` : m}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </header>
-        {mode === "source" && (
+        {parsed && (
+          <>
+            <p className="muted small">Click a line number to comment on it; shift-click another in the same file to comment on the range.</p>
+            <DiffSource lines={lines} parsed={parsed} selected={selected} covered={covered} onLine={clickLine} after={after} />
+          </>
+        )}
+        {!parsed && mode === "source" && (
           <>
             <p className="muted small">Click a line number to comment on it; shift-click another to comment on the range.</p>
             <div className="doc">
@@ -256,35 +406,19 @@ export function ReviewPage({ item }: { item: Attention }) {
                       </button>
                       <span className="mono text">{text || " "}</span>
                     </div>
-                    {selection && selection.end === n && (
-                      <CommentBox
-                        label={selection.start === selection.end ? `line ${String(n)}` : `lines ${String(selection.start)}–${String(selection.end)}`}
-                        onCancel={() => {
-                          setSelection(null);
-                          setAnchorStart(null);
-                        }}
-                        onSave={(body) =>
-                          addThread(body, { start: selection.start, end: selection.end, quote: lines.slice(selection.start - 1, selection.end).join("\n") })
-                        }
-                      />
-                    )}
-                    {(byEnd.get(n) ?? []).map((t) => (
-                      <div key={t.id} className="inline-thread">
-                        <ThreadView t={t} onDelete={() => setDraft({ ...draft, threads: draft.threads.filter((x) => x.id !== t.id) })} />
-                      </div>
-                    ))}
+                    {after(n)}
                   </div>
                 );
               })}
             </div>
           </>
         )}
-        {mode === "preview" && (
+        {!parsed && mode === "preview" && (
           <div className="markdown doc-preview">
             <Markdown>{item.body}</Markdown>
           </div>
         )}
-        {mode === "changes" && diff && (
+        {!parsed && mode === "changes" && diff && (
           <div className="doc">
             {diff.map((d, i) => (
               <div key={i} className={`doc-line diff-${d.kind}`}>

@@ -50,11 +50,19 @@ export interface InputRequest<T> {
   initial?: Json;
 }
 
-/** Lines of the document version a comment is about (1-based, inclusive), and their text then. */
+/**
+ * Lines of the document version a comment is about (1-based, inclusive), and their text then.
+ * On a diff, also where they are in the code: the file, which side (`new` for added and
+ * unchanged lines, `old` for removed ones) and that side's line numbers.
+ */
 export interface ReviewAnchor {
   start: number;
   end: number;
   quote: string;
+  file?: string | undefined;
+  side?: "old" | "new" | undefined;
+  line?: number | undefined;
+  endLine?: number | undefined;
 }
 
 export interface ReviewThread {
@@ -75,8 +83,12 @@ export interface ReviewRequest {
   title: string;
   /** Name of the document; each call stores a new version of it on the routine. */
   document: string;
-  /** Markdown. */
+  /** Markdown, or with `format: "diff"` a unified diff (`git diff`, `gh pr diff`). */
   body: string;
+  /** How the dashboard shows `body`: rendered Markdown (the default) or a diff, file by file. */
+  format?: "markdown" | "diff";
+  /** Markdown shown above the document, e.g. links and what changed. */
+  description?: string;
   /** Decisions offered. Default: approve, rework. */
   options?: string[];
   /** Answers to the previous round's threads, shown next to them. */

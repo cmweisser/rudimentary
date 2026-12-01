@@ -185,6 +185,22 @@ export const pulls = {
     await gh(x, ["pr", "merge", url, `--${method}`]);
     return null;
   },
+  /**
+   * The PR's changes as one unified diff (`gh pr diff`), for `ctx.wait.review({ format: "diff" })`.
+   * `truncated` when it has more than `maxLines` lines; `diff` then stops at the last whole file that fits.
+   */
+  async diff(x: Runs, url: string, opts: { maxLines?: number } = {}): Promise<{ diff: string; files: number; truncated: boolean }> {
+    const max = opts.maxLines ?? 6000;
+    const text = (await gh(x, ["pr", "diff", url, "--color", "never"])).replace(/\n$/, "");
+    const starts = [...text.matchAll(/^diff --git /gm)].map((m) => m.index);
+    const lines = text.split("\n");
+    if (lines.length <= max) return { diff: text, files: starts.length, truncated: false };
+    // Cut at a file boundary, so no file is shown half.
+    const cutAt = lines.slice(0, max).join("\n").length;
+    const keep = starts.filter((i) => i <= cutAt);
+    const end = keep.length > 1 ? (starts[keep.length - 1] ?? 0) : cutAt;
+    return { diff: text.slice(0, end).replace(/\n$/, ""), files: Math.max(keep.length - 1, 1), truncated: true };
+  },
   async comment(x: Runs, url: string, body: string): Promise<null> {
     await gh(x, ["pr", "comment", url, "--body-file", "-"], body);
     return null;

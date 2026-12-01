@@ -157,7 +157,7 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 | `wait.session(sessionId, { timeout? })` | an agent session ended | `SessionResult` |
 | `wait.approval({ title, body?, options? })` | a human decided in "Needs you" | `ApprovalResponse` `{ decision, comment }`; never times out |
 | `wait.input({ title, body?, schema, initial? })` | a human filled in a form in "Needs you" | the values, parsed by `schema` |
-| `wait.review({ title, document, body, options?, replies? })` | a human reviewed the document, line by line | `ReviewResponse` |
+| `wait.review({ title, document, body, format?, description?, options?, replies? })` | a human reviewed the document, line by line | `ReviewResponse` |
 | `wait.routine(id)` | that routine is `done` or `cancelled` | `RoutineResult` `{ routineId, status, data }` |
 | `wait.custom(kind, spec, { timeout? })` | a module's wait provider says so | the provider's result |
 
@@ -271,6 +271,32 @@ The agent answers with `ThreadReply[]` (`{ thread, status: "addressed" |
 `threadRepliesSchema` is the zod schema for that list. Pass the replies to the
 next `wait.review` call and the dashboard shows each earlier comment with the
 agent's answer next to it, alongside a diff from the previous version.
+
+**Reviewing code.** With `format: "diff"`, `body` is a unified diff
+(`git diff`, `gh pr diff`; `pulls.diff` below fetches a PR's) and the
+dashboard shows it file by file instead of as Markdown. `description` is
+Markdown shown above it (works for documents too), e.g. the PR link and what
+the agent says it changed. A comment's anchor then also says where it is in
+the code: `file`, `side` (`"new"` for added and unchanged lines, `"old"` when
+every line is a removed one) and that side's `line` and `endLine`; `start`,
+`end` and `quote` still point at lines of the diff text. `renderReview`
+names the file and line and quotes the lines as a `diff` block.
+
+```ts
+const { diff, truncated } = await ctx.step("diff", () => pulls.diff(ctx, prUrl));
+const review = await ctx.wait.review({
+  title: `PR: ${title}`,
+  document: "pr",            // a version per round, like a plan
+  body: diff,
+  format: "diff",
+  description: `[${prUrl}](${prUrl})${truncated ? " (diff cut short: the rest is on GitHub)" : ""}`,
+  options: ["merge", "rework", "drop"],
+});
+```
+
+The review lives in rudimentary, not on GitHub: GitHub does not let you
+approve a PR opened under your own account, which is what an agent using
+your `gh` does.
 
 ## Agents
 
@@ -584,6 +610,7 @@ jobs: [job("backend-prs", githubPulls, { config: { repo: "me/backend" }, schedul
 const e = await ctx.wait.event<PrEvent>("github.pr", { where: { url: prUrl } });
 await ctx.step("merge", () => pulls.merge(ctx, prUrl, "merge")); // or "squash", "rebase"
 const pr = await ctx.step("view", () => pulls.view(ctx, prUrl));  // state, head, checks, failing, mergeable
+const d = await ctx.step("diff", () => pulls.diff(ctx, prUrl));    // { diff, files, truncated }; maxLines (6000) cuts at a whole file
 ```
 
 ## Wait providers

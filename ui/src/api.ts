@@ -53,9 +53,20 @@ export interface Attention {
   routine?: Routine | null;
 }
 
+/** Lines of the document a comment is about; on a diff also the file, side and that side's line numbers. */
+export interface ReviewAnchor {
+  start: number;
+  end: number;
+  quote: string;
+  file?: string;
+  side?: "old" | "new";
+  line?: number;
+  endLine?: number;
+}
+
 export interface ReviewThread {
   id: string;
-  anchor: { start: number; end: number; quote: string } | null;
+  anchor: ReviewAnchor | null;
   body: string;
 }
 
@@ -69,6 +80,9 @@ export interface ThreadReply {
 export interface ReviewSpec {
   document: string;
   version: number;
+  /** Missing on reviews from before formats existed: markdown. */
+  format?: "markdown" | "diff";
+  description?: string;
   previous: { version: number | null; review: { decision: string; comment: string; threads: ReviewThread[] } | null; replies: ThreadReply[] } | null;
 }
 

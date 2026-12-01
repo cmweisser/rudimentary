@@ -1054,6 +1054,8 @@ class Ctx implements StateContext<string, unknown, unknown> {
         const spec = toJson({
           document: req.document,
           version,
+          format: req.format ?? "markdown",
+          description: req.description ?? "",
           previous: previous ? { version: isRecord(previous.spec) ? previous.spec["version"] : null, review: previous.response, replies: req.replies ?? [] } : null,
         });
         const raw = await park("review", req.document, spec, {

@@ -1,10 +1,14 @@
 import { z } from "zod";
-import type { ReviewResponse } from "./define.ts";
+import type { ReviewAnchor, ReviewResponse } from "./define.ts";
 
 export const reviewAnchorSchema = z.object({
   start: z.number().int().min(1),
   end: z.number().int().min(1),
   quote: z.string(),
+  file: z.string().min(1).optional(),
+  side: z.enum(["old", "new"]).optional(),
+  line: z.number().int().min(1).optional(),
+  endLine: z.number().int().min(1).optional(),
 });
 
 export const reviewThreadSchema = z.object({
@@ -29,6 +33,14 @@ export const threadReplySchema = z.object({
 /** Schema for an agent's answers to review threads, e.g. as part of a signal's data. */
 export const threadRepliesSchema = z.array(threadReplySchema);
 
+/** "line 4" / "lines 4–6" of the document, or "`src/a.ts` line 12" (on the old side: "before the change") for a diff. */
+function where(a: ReviewAnchor): string {
+  if (a.file === undefined || a.line === undefined) return a.start === a.end ? `line ${String(a.start)}` : `lines ${String(a.start)}–${String(a.end)}`;
+  const end = a.endLine ?? a.line;
+  const lines = end === a.line ? `line ${String(a.line)}` : `lines ${String(a.line)}–${String(end)}`;
+  return `\`${a.file}\` ${lines}${a.side === "old" ? " (before the change)" : ""}`;
+}
+
 /**
  * A review as Markdown an agent can work from: the decision, the overall
  * comment, and each line comment with the lines it is about quoted, in
@@ -42,13 +54,13 @@ export function renderReview(review: ReviewResponse, opts: { replyHint?: string 
   const general = review.threads.filter((t) => t.anchor === null);
   for (const t of general) out.push(`## ${t.id}: on the whole document`, "", t.body.trim(), "");
   if (anchored.length > 0) {
-    out.push("## Comments on lines", "");
+    out.push(anchored.some((t) => t.anchor?.file !== undefined) ? "## Comments on the code" : "## Comments on lines", "");
     for (const t of anchored) {
       const a = t.anchor;
       if (!a) continue;
-      const where = a.start === a.end ? `line ${String(a.start)}` : `lines ${String(a.start)}–${String(a.end)}`;
-      out.push(`### ${t.id}: ${where}`, "");
-      for (const line of a.quote.split("\n")) out.push(`> ${line}`);
+      out.push(`### ${t.id}: ${where(a)}`, "");
+      if (a.file !== undefined) out.push("```diff", ...a.quote.split("\n"), "```");
+      else for (const line of a.quote.split("\n")) out.push(`> ${line}`);
       out.push("", t.body.trim(), "");
     }
   }

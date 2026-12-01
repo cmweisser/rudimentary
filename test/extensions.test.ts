@@ -173,6 +173,46 @@ describe("forms, reviews and typed signals", () => {
     expect(seen[0]).toContain("### t1: line 4\n\n> step two (round 1)\n\nWhy two steps?");
   });
 
+  it("reviews a diff: the format and description reach the dashboard, comments on code reach the agent with file and line", async () => {
+    const seen: string[] = [];
+    const body = ["diff --git a/src/a.ts b/src/a.ts", "--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1,2 +1,2 @@", " const x = 1;", "-const y = 2;", "+const y = 3;"].join("\n");
+    const wf = defineWorkflow({
+      name: "pr",
+      input: z.object({}),
+      initial: "review",
+      states: {
+        review: {
+          next: ["done"],
+          async run(ctx) {
+            const r = await ctx.wait.review({ title: "PR", document: "pr", body, format: "diff", description: "[PR](https://github.com/o/r/pull/1)", options: ["merge", "rework"] });
+            seen.push(renderReview(r));
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const rt = track(runtime(cfg([], wf)));
+    rt.start();
+    const { routine } = rt.engine.start("pr", { input: {} }, "test");
+    const item = await until(() => rt.store.attention.list({ status: "open" })[0], "review");
+    expect(item.spec).toMatchObject({ document: "pr", version: 1, format: "diff", description: "[PR](https://github.com/o/r/pull/1)" });
+    expect(() =>
+      rt.engine.answer(item.id, { decision: "rework", threads: [{ id: "c1", anchor: { start: 7, end: 7, quote: "+const y = 3;", side: "middle" }, body: "x" }] }, "test"),
+    ).toThrow();
+    rt.engine.answer(
+      item.id,
+      {
+        decision: "rework",
+        threads: [{ id: "c1", anchor: { start: 6, end: 7, quote: "-const y = 2;\n+const y = 3;", file: "src/a.ts", side: "new", line: 2, endLine: 2 }, body: "Why 3?" }],
+      },
+      "test",
+    );
+    await until(() => state(rt, routine.id)?.status === "done", "done");
+    expect(seen[0]).toContain("## Comments on the code");
+    expect(seen[0]).toContain("### c1: `src/a.ts` line 2\n\n```diff\n-const y = 2;\n+const y = 3;\n```\n\nWhy 3?");
+  });
+
   it("refuses signals whose data does not match the schema", async () => {
     const wf = defineWorkflow({
       name: "sig",
