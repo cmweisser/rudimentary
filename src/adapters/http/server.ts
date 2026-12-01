@@ -185,10 +185,21 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     return { ok: true };
   });
 
+  /**
+   * Open event streams. They are hijacked, so Fastify does not track them, and
+   * `close()` would wait on every open dashboard tab; end them first.
+   */
+  const streams = new Set<FastifyReply["raw"]>();
+  app.addHook("preClose", (done) => {
+    for (const res of streams) res.end();
+    done();
+  });
+
   /** Server-sent events: a coalesced "something changed" ping; the UI refetches what it shows. */
   app.get("/api/stream", (req, reply: FastifyReply) => {
     reply.hijack();
     const res = reply.raw;
+    streams.add(res);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     res.write("retry: 2000\n\n");
     let pending = new Set<string>();
@@ -204,6 +215,7 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     });
     const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
     req.raw.on("close", () => {
+      streams.delete(res);
       off();
       clearInterval(ping);
       if (timer) clearTimeout(timer);

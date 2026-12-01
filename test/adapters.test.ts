@@ -285,6 +285,23 @@ describe("http api", () => {
     await rt.stop();
   });
 
+  it("closes promptly while a dashboard holds the event stream open", async () => {
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [wf] })], defaultRunner: "fake" }));
+    rt.start();
+    const app = createHttpServer(rt);
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const { port } = app.server.address() as { port: number };
+    const res = await fetch(`http://127.0.0.1:${String(port)}/api/stream`);
+    const reader = res.body?.getReader();
+    await reader?.read(); // the stream is open
+
+    const started = Date.now();
+    await app.close();
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect((await reader?.read())?.done).toBe(true);
+    await rt.stop();
+  });
+
   it("works with an agent in turns: resume continues a session, the transcript shows the conversation", async () => {
     const turns = defineWorkflow({
       name: "turns",
