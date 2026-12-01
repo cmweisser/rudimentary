@@ -160,7 +160,8 @@ async function gh(x: Runs, args: string[], input?: string): Promise<string> {
   return res.stdout;
 }
 
-export interface PrView {
+/** A type, not an interface, so a step can return it (it is JSON). */
+export type PrView = {
   url: string;
   title: string;
   /** The head commit. */
@@ -169,7 +170,7 @@ export interface PrView {
   checks: "success" | "failure" | "pending" | "none";
   failing: string[];
   mergeable: string;
-}
+};
 
 /** Reads and writes a workflow does on a PR. Each is one `gh` call; wrap them in `ctx.step`. */
 export const pulls = {
