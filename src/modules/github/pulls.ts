@@ -163,6 +163,8 @@ async function gh(x: Runs, args: string[], input?: string): Promise<string> {
 export interface PrView {
   url: string;
   title: string;
+  /** The head commit. */
+  head: string;
   state: "open" | "closed" | "merged";
   checks: "success" | "failure" | "pending" | "none";
   failing: string[];
@@ -172,10 +174,11 @@ export interface PrView {
 /** Reads and writes a workflow does on a PR. Each is one `gh` call; wrap them in `ctx.step`. */
 export const pulls = {
   async view(x: Runs, url: string): Promise<PrView> {
-    const raw = JSON.parse(await gh(x, ["pr", "view", url, "--json", "url,title,state,statusCheckRollup,mergeable"])) as unknown;
-    const v = ghPr.pick({ url: true, title: true, state: true, statusCheckRollup: true }).extend({ mergeable: z.string().default("") }).parse(raw);
+    const raw = JSON.parse(await gh(x, ["pr", "view", url, "--json", "url,title,state,headRefOid,statusCheckRollup,mergeable"])) as unknown;
+    const v = ghPr.pick({ url: true, title: true, state: true, headRefOid: true, statusCheckRollup: true }).extend({ mergeable: z.string().default("") }).parse(raw);
     const { result, failing } = checksResult(v);
-    return { url: v.url, title: v.title, state: v.state === "MERGED" ? "merged" : v.state === "CLOSED" ? "closed" : "open", checks: result, failing, mergeable: v.mergeable };
+    const state = v.state === "MERGED" ? "merged" : v.state === "CLOSED" ? "closed" : "open";
+    return { url: v.url, title: v.title, head: v.headRefOid, state, checks: result, failing, mergeable: v.mergeable };
   },
   async merge(x: Runs, url: string, method: "merge" | "squash" | "rebase"): Promise<null> {
     await gh(x, ["pr", "merge", url, `--${method}`]);

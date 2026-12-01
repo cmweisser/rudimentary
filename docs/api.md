@@ -565,7 +565,7 @@ jobs: [job("backend-prs", githubPulls, { config: { repo: "me/backend" }, schedul
 // in a state
 const e = await ctx.wait.event<PrEvent>("github.pr", { where: { url: prUrl } });
 await ctx.step("merge", () => pulls.merge(ctx, prUrl, "merge")); // or "squash", "rebase"
-const pr = await ctx.step("view", () => pulls.view(ctx, prUrl));  // state, checks, failing, mergeable
+const pr = await ctx.step("view", () => pulls.view(ctx, prUrl));  // state, head, checks, failing, mergeable
 ```
 
 ## Wait providers
