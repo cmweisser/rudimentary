@@ -63,6 +63,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["routines", "priority", "INTEGER NOT NULL DEFAULT 0"],
   ["routines", "parent_id", "TEXT"],
   ["attention", "spec", "TEXT NOT NULL DEFAULT 'null'"],
+  ["routines", "space", "TEXT"],
+  ["events", "space", "TEXT"],
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -148,6 +150,7 @@ export class SqliteStore implements Store {
     error: strOrNull(r["error"]),
     priority: num(r["priority"] ?? 0),
     parentId: strOrNull(r["parent_id"]),
+    space: strOrNull(r["space"]),
     createdAt: num(r["created_at"]),
     updatedAt: num(r["updated_at"]),
   });
@@ -174,6 +177,7 @@ export class SqliteStore implements Store {
     topic: str(r["topic"]),
     payload: pj(r["payload"]),
     source: str(r["source"]),
+    space: strOrNull(r["space"]),
     at: num(r["at"]),
   });
 
@@ -223,9 +227,9 @@ export class SqliteStore implements Store {
   routines: Store["routines"] = {
     insert: (r) => {
       this.run(
-        `INSERT INTO routines (id, workflow, key, title, status, state, visit, input, data, attempts, error, priority, parent_id, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        r.id, r.workflow, r.key, r.title, r.status, r.state, r.visit, j(r.input), j(r.data), r.attempts, r.error, r.priority, r.parentId, r.createdAt, r.updatedAt,
+        `INSERT INTO routines (id, workflow, key, title, status, state, visit, input, data, attempts, error, priority, parent_id, space, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        r.id, r.workflow, r.key, r.title, r.status, r.state, r.visit, j(r.input), j(r.data), r.attempts, r.error, r.priority, r.parentId, r.space, r.createdAt, r.updatedAt,
       );
     },
     get: (id) => {
@@ -250,13 +254,22 @@ export class SqliteStore implements Store {
         where.push("parent_id = ?");
         params.push(f.parentId);
       }
+      if (f.space === null) where.push("space IS NULL");
+      else if (f.space !== undefined) {
+        where.push("space = ?");
+        params.push(f.space);
+      }
       const sql = `SELECT * FROM routines ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC LIMIT ?`;
       return this.all(sql, ...params, f.limit ?? 500).map(this.routine);
     },
-    findOpenByKey: (workflow, key) => {
-      const r = this.one(`SELECT * FROM routines WHERE workflow = ? AND key = ? AND status IN ('active','failed') LIMIT 1`, workflow, key);
+    findOpenByKey: (space, workflow, key) => {
+      const r = this.one(
+        `SELECT * FROM routines WHERE space IS ? AND workflow = ? AND key = ? AND status IN ('active','failed') LIMIT 1`,
+        space, workflow, key,
+      );
       return r && this.routine(r);
     },
+    adopt: (space) => Number(this.db.prepare(`UPDATE routines SET space = ? WHERE space IS NULL`).run(space).changes),
   };
 
   history: Store["history"] = {
@@ -331,7 +344,7 @@ export class SqliteStore implements Store {
 
   events: Store["events"] = {
     append: (e) => {
-      const r = this.db.prepare(`INSERT INTO events (topic, payload, source, at) VALUES (?,?,?,?)`).run(e.topic, j(e.payload), e.source, e.at);
+      const r = this.db.prepare(`INSERT INTO events (topic, payload, source, space, at) VALUES (?,?,?,?,?)`).run(e.topic, j(e.payload), e.source, e.space, e.at);
       return { ...e, seq: Number(r.lastInsertRowid) };
     },
     lastSeq: () => num(this.one(`SELECT COALESCE(MAX(seq), 0) AS s FROM events`)?.["s"] ?? 0),
@@ -340,11 +353,21 @@ export class SqliteStore implements Store {
         ? this.all(`SELECT * FROM events WHERE seq > ? AND topic = ? ORDER BY seq LIMIT ?`, seq, f.topic, f.limit ?? 1000)
         : this.all(`SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT ?`, seq, f.limit ?? 1000)
       ).map(this.event),
-    recent: (f = {}) =>
-      (f.topic
-        ? this.all(`SELECT * FROM events WHERE topic = ? ORDER BY seq DESC LIMIT ?`, f.topic, f.limit ?? 100)
-        : this.all(`SELECT * FROM events ORDER BY seq DESC LIMIT ?`, f.limit ?? 100)
-      ).map(this.event),
+    recent: (f = {}) => {
+      const where: string[] = [];
+      const params: SQLInputValue[] = [];
+      if (f.topic) {
+        where.push("topic = ?");
+        params.push(f.topic);
+      }
+      if (f.space === null) where.push("space IS NULL");
+      else if (f.space !== undefined) {
+        where.push("(space = ? OR space IS NULL)");
+        params.push(f.space);
+      }
+      const sql = `SELECT * FROM events ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY seq DESC LIMIT ?`;
+      return this.all(sql, ...params, f.limit ?? 100).map(this.event);
+    },
   };
 
   attention: Store["attention"] = {

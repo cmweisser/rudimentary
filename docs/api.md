@@ -112,13 +112,14 @@ reason in the routine's history.
 
 | member | journaled | |
 |---|---|---|
-| `routine` | — | `{ id, workflow, key, state, visit }` |
+| `routine` | — | `{ id, workflow, key, state, visit, space }` |
+| `space` | — | `{ name, settings }`: the routine's space (`name: null` when global) and the `settings` the config gave it; see [Spaces](#spaces) |
 | `input` | — | the validated input (`I`) |
 | `data` | — | data as of the start of this visit plus your own patches. Read-only; change it with `patch` |
 | `signal` | — | an `AbortSignal`, aborted when someone else moves, retries or cancels the routine. Pass it to anything long-running |
 | `step(name, fn)` | yes | runs `fn` once per visit and records its JSON result; on replay returns the record without calling `fn` |
 | `patch(partial)` | yes | merges into `data`, validates against the `data` schema, saves it |
-| `publish(topic, payload)` | yes | publishes on the bus (validated against the topic's schema) |
+| `publish(topic, payload)` | yes | publishes on the bus (validated against the topic's schema), in the routine's space |
 | `notify(message)` | yes | a desktop notification (`ais notify`) |
 | `log(message)` | yes | a line in the routine's history in the UI |
 | `wait.*` | yes | see [Waits](#waits) |
@@ -375,6 +376,13 @@ family (`agents/*`) applies to its members unless one has its own.
 A name in a static `uses` list that no pool declares fails at startup; a
 computed one fails the state with `unknown pool`.
 
+In a space, a name stands for two pools: the global one and the space's own
+pool of that name (declared in `space(…, { pools })`), whichever exist. A
+routine needs a slot in each, so `pool("agents", { limit: 4 })` globally and
+`pool("agents", { limit: 2 })` in a space means "four at once, at most two of
+them for this project". The space's pool is shown and overridden as
+`<space>:agents`.
+
 ## Event handlers
 
 Some events matter whatever state a routine is in: the ticket was closed, or
@@ -477,10 +485,16 @@ scheduleTrigger({
 });
 ```
 
-`start` returns a `StartRequest` `{ input, key?, title? }`, or `null` to skip
-the event. **`key` deduplicates:** while a routine of that workflow with that
-key is open, starting another returns the existing one. Use the thing the
-routine is about (a ticket URL, a date) as the key.
+`start` returns a `StartRequest` `{ input, key?, title?, priority?, space? }`,
+or `null` to skip the event. **`key` deduplicates:** while a routine of that
+workflow with that key is open in the same space, starting another returns the
+existing one. Use the thing the routine is about (a ticket URL, a date) as the
+key.
+
+A trigger declared in a space sees that space's events and global ones and
+starts routines in its space; returning another `space` fails it. A global
+trigger sees global events only and starts routines where its `space` says
+(global when left out), which makes it a router; see [Spaces](#spaces).
 
 Event triggers read the event log through a cursor stored on disk, so events
 published while the process was down still start routines when it comes
@@ -518,8 +532,12 @@ job's topics with their schemas, and publishing a topic that is not listed
 fails the run. Leave it out and the job may publish anything, but the
 dashboard cannot say what to expect from it.
 
-`JobContext<St>`: `name`, `signal`, `state` (what `setState` saved last run;
+`JobContext<St>`: `name`, `space`, `signal`, `state` (what `setState` saved last run;
 `undefined` the first time), `setState`, `publish`, `exec`, `log`, `now`.
+A job declared in a space publishes into it; a global one publishes global
+events, which every space sees. `stateFrom: "<old full name>"` on `job(…)`
+lets a renamed or moved job start from the old one's state, so a poller does
+not report everything it sees as new.
 The config is validated against the job's `config` schema when the config
 loads. A job that throws publishes `job.failed` and runs again at its next
 slot. `runOnStart` (default `true`) runs it once right after startup.
@@ -629,6 +647,44 @@ A module is a file (or package) that default-exports a `ModuleDef`. Names must
 be unique across loaded modules; a clash fails at startup. Modules import
 only `rudimentary/sdk` (and their own files and npm packages).
 
+## Spaces
+
+A space keeps one project apart from the others in the same instance: its
+routines, the events its jobs and routines publish, its triggers and its own
+pool limits. The dashboard shows one space at a time, and all of them on an
+overview.
+
+```ts
+spaces: [
+  space("whatnow", {
+    title: "whatnow", color: "teal",
+    settings: { repos: { backend: "~/git/whatnow" } },   // ctx.space.settings
+    jobs: [job("board", githubProject, { config: { owner: "me", number: 1 }, schedule: { every: "10m" } })],
+    triggers: [eventTrigger({ name: "ready", workflow: "work-ticket", /* … */ })],
+    pools: [pool("agents", { limit: 2 })],
+  }),
+],
+```
+
+The rules:
+
+| | |
+|---|---|
+| routines | each runs in one space, or is global (`space: null`). Children run in their parent's space. Keys deduplicate per space |
+| events | published in a space or globally. A job's and a routine's events land in their own space; engine events (`routine.*`, `job.failed`, `trigger.failed`) in the space they are about; the API names one or publishes globally |
+| who sees what | a space's triggers, waits and event handlers see its own events and global ones, never another space's. Global triggers and global routines see global events only |
+| triggers | a space's trigger starts routines in its space; a global trigger picks one with `start(…).space` |
+| pools | a name means the global pool and the space's pool of that name; a slot needs room in each |
+| names | jobs, triggers and pools in a space get its name in front: `whatnow:board`. Space names are lowercase letters, digits and dashes; `global` is reserved |
+
+Spaces are for keeping work apart, not a security boundary: every space runs
+as the same user, with the same files, credentials and API token. Use a
+separate instance (its own `--data` directory, port and token) for that.
+
+`SpaceDef` is what `space(name, def)` returns; `SpaceInfo` is `ctx.space`.
+`legacySpace: "whatnow"` in the config moves routines started before spaces
+existed into that space, once.
+
 ## Config
 
 ```ts
@@ -637,10 +693,14 @@ export default defineConfig({
   jobs: [job("gh-backend", githubIssues, { config: { repo: "me/backend" }, schedule: { every: "2m" } })],
   triggers: [/* eventTrigger(…), scheduleTrigger(…) */],
   pools: [pool("agents", { limit: 4 })],
+  spaces: [/* space(…), see Spaces */],
+  legacySpace: undefined,
   defaultRunner: "ais",
   server: { host: "127.0.0.1", port: 7317 },
 });
 ```
+
+Top-level `jobs`, `triggers` and `pools` are global.
 
 `rudimentary start` finds it at `--config FILE`, `$RUDIMENTARY_CONFIG`,
 `./rudimentary.config.ts` or `~/.rudimentary/config.ts`, imports it, and
@@ -684,9 +744,10 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `JobDef`, `JobContext`, `JobInstance` | [Jobs](#jobs) |
 | `WaitProvider`, `PollOutcome` | [Wait providers](#wait-providers) |
 | `ModuleDef`, `Config` | [Modules](#modules), [Config](#config) |
+| `SpaceDef`, `SpaceInfo` | [Spaces](#spaces) |
 | `Json`, `Duration`, `ExecResult` | JSON values, `"5m"`-style durations, `{ code, stdout, stderr }` |
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
-`eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`,
+`eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
 `renderReview`, and `z` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

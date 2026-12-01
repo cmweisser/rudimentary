@@ -14,6 +14,7 @@ export {
   job,
   pool,
   scheduleTrigger,
+  space,
 } from "../core/define.ts";
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
 export type {
@@ -38,6 +39,8 @@ export type {
   Schedule,
   ScheduleTrigger,
   SessionResult,
+  SpaceDef,
+  SpaceInfo,
   StartRequest,
   StateContext,
   StateDef,

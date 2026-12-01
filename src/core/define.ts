@@ -146,7 +146,9 @@ export interface Waits {
 export type AgentStart = Omit<AgentSpec, "resume"> & { runner?: string; resume?: string };
 
 export interface StateContext<S extends string, I, D> {
-  readonly routine: { id: string; workflow: string; key: string | null; state: S; visit: number };
+  readonly routine: { id: string; workflow: string; key: string | null; state: S; visit: number; space: string | null };
+  /** The space this routine runs in (null: global) and that space's `settings` from the config. */
+  readonly space: SpaceInfo;
   readonly input: I;
   /** Data as of now. Change it with `patch`, never by mutation. */
   readonly data: D;
@@ -275,6 +277,8 @@ export function defineWorkflow<const S extends string, I, D = Record<string, nev
 
 export interface JobContext<St> {
   readonly name: string;
+  /** The space the job is declared in (null: global). What it publishes lands there. */
+  readonly space: string | null;
   readonly signal: AbortSignal;
   /** State persisted between runs (on disk). */
   readonly state: St | undefined;
@@ -313,12 +317,18 @@ export interface JobInstance {
   schedule: Schedule;
   /** Run once right after startup instead of waiting for the first slot. Default true. */
   runOnStart?: boolean;
+  /**
+   * The full name of a job whose state this one takes over on its first run,
+   * e.g. after it was renamed or moved into a space (`"whatnow-board"`), so a
+   * poller does not see everything as new.
+   */
+  stateFrom?: string;
 }
 
 export function job<C, St, CIn>(
   name: string,
   def: JobDef<C, St, CIn>,
-  options: { config: CIn; schedule: Schedule; runOnStart?: boolean },
+  options: { config: CIn; schedule: Schedule; runOnStart?: boolean; stateFrom?: string },
 ): JobInstance {
   return { name, job: def as unknown as JobDef<never, never>, ...options };
 }
@@ -331,6 +341,12 @@ export interface StartRequest {
   title?: string;
   /** Higher goes first when routines queue for pool slots. Default 0. */
   priority?: number;
+  /**
+   * The space to start the routine in. Only global triggers and the API may
+   * choose; a trigger declared in a space starts routines in that space, and
+   * a routine's children run in its space. Omitted: global (or the trigger's space).
+   */
+  space?: string;
 }
 
 interface TriggerBase {
@@ -423,12 +439,54 @@ export function defineModule(def: {
 
 /* ------------------------------------------------------------------ config */
 
-export interface Config {
-  modules: ModuleDef[];
+/* ------------------------------------------------------------------ spaces */
+
+/**
+ * A space keeps one project's routines, events and limits apart from the
+ * others' in the same instance. Its jobs publish into it; its triggers and its
+ * routines see its own events and global ones, never another space's. Its
+ * pools add to the global pools of the same name: a slot needs room in both.
+ */
+export interface SpaceDef {
+  /** Lowercase letters, digits and dashes; "global" is reserved. */
+  name: string;
+  title?: string;
+  description?: string;
+  /** A CSS colour for the dashboard, e.g. "teal" or "#0a7". */
+  color?: string;
+  /** Anything the space's workflows need, as `ctx.space.settings`. */
+  settings?: unknown;
   jobs?: JobInstance[];
   triggers?: TriggerDef[];
-  /** Concurrency and rate limits that workflows refer to by name in `uses`. */
   pools?: PoolDef[];
+}
+
+export interface SpaceInfo {
+  /** null: the routine is global. */
+  name: string | null;
+  settings: unknown;
+}
+
+export function space(name: string, def: Omit<SpaceDef, "name"> = {}): SpaceDef {
+  return { name, ...def };
+}
+
+/* ------------------------------------------------------------------ config */
+
+export interface Config {
+  modules: ModuleDef[];
+  /** Global jobs: what they publish every space sees. */
+  jobs?: JobInstance[];
+  /** Global triggers: they see global events only, and pick the space of what they start (`start` → `space`). */
+  triggers?: TriggerDef[];
+  /** Concurrency and rate limits that workflows refer to by name in `uses`; global, across spaces. */
+  pools?: PoolDef[];
+  spaces?: SpaceDef[];
+  /**
+   * The space that routines from before spaces existed belong to. They are
+   * moved into it once, on the first start with this set.
+   */
+  legacySpace?: string;
   /** Runner used when a workflow does not name one. Default "ais". */
   defaultRunner?: string;
   server?: { host?: string; port?: number };

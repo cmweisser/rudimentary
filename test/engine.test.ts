@@ -276,7 +276,7 @@ describe("events, triggers and signals", () => {
     await a.stop();
     const b = track(runtime(cfg, { dataDir }));
     // Published "while down": appended before the scheduler pumps the trigger cursor.
-    b.store.events.append({ topic: "ticket", payload: { id: 9, status: "open" }, source: "test", at: Date.now() });
+    b.store.events.append({ topic: "ticket", payload: { id: 9, status: "open" }, source: "test", space: null, at: Date.now() });
     b.start();
     await until(() => b.store.routines.list()[0], "routine from backlog");
   });

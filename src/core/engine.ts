@@ -23,7 +23,7 @@ import { matches } from "./match.ts";
 import type { AttentionItem, EventRecord, RoutineRecord, SessionRecord, WaitRecord } from "./model.ts";
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
-import { Invalid, NotFound, type Registry } from "./registry.ts";
+import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
 
@@ -149,16 +149,26 @@ export class Engine {
 
   /* ---------------------------------------------------------- commands */
 
-  start(workflow: string, req: StartRequest, by: string, opts: { parentId?: string } = {}): { routine: RoutineRecord; created: boolean } {
+  /**
+   * Start a routine (or return the open one with the same key in its space).
+   * `opts.space` is where the caller lives (a space's trigger, a parent
+   * routine): the routine starts there, and `req.space` may not name another.
+   * Without it (global triggers, the API) `req.space` picks, default global.
+   */
+  start(workflow: string, req: StartRequest, by: string, opts: { parentId?: string; space?: string | null } = {}): { routine: RoutineRecord; created: boolean } {
     const { store, clock } = this.d;
     const def = this.d.registry.workflow(workflow);
+    if (opts.space !== undefined && opts.space !== null && req.space !== undefined && req.space !== opts.space) {
+      throw new Invalid(`cannot start ${workflow} in space ${req.space} from space ${opts.space}`);
+    }
+    const space = this.d.registry.space(opts.space ?? req.space)?.name ?? null;
     const input = parseWith(def.input, req.input, `input for ${workflow}`);
     const data = def.data ? parseWith(def.data, {}, `initial data for ${workflow}`) : {};
     const key = req.key ?? null;
     const now = clock.now();
     const result = store.tx(() => {
       if (key !== null) {
-        const existing = store.routines.findOpenByKey(workflow, key);
+        const existing = store.routines.findOpenByKey(space, workflow, key);
         if (existing) return { routine: existing, created: false };
       }
       const r: RoutineRecord = {
@@ -175,6 +185,7 @@ export class Engine {
         error: null,
         priority: req.priority ?? 0,
         parentId: opts.parentId ?? null,
+        space,
         createdAt: now,
         updatedAt: now,
       };
@@ -184,7 +195,7 @@ export class Engine {
       return { routine: r, created: true };
     });
     if (result.created) {
-      this.d.bus.publish("routine.started", { routineId: result.routine.id, workflow, key, by }, "engine");
+      this.d.bus.publish("routine.started", { routineId: result.routine.id, workflow, key, by }, "engine", { space });
       this.changed(result.routine.id);
       this.drive(result.routine.id);
     }
@@ -242,7 +253,7 @@ export class Engine {
       this.d.store.routines.update(r.id, { status: "cancelled", updatedAt: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "cancel", from: r.state, to: null, message: reason, by });
     });
-    this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "cancelled" }, "engine");
+    this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "cancelled" }, "engine", { space: r.space });
     this.wakeRoutineWaiters(r.id);
     this.scheduleAdmit();
     void this.stopSessions(r.id);
@@ -335,7 +346,7 @@ export class Engine {
    * data that does not match is refused here, so the sender (an agent) sees why.
    */
   signal(routineId: string, name: string, data: Json | undefined, by: string): void {
-    this.mustGet(routineId);
+    const r = this.mustGet(routineId);
     for (const w of this.d.store.waits.pending({ routineId, topic: "routine.signal" })) {
       if (field(specWhere(w.spec), "name") !== name) continue;
       const v = this.validators.get(w.id);
@@ -343,7 +354,7 @@ export class Engine {
       const parsed = v.safeParse(data ?? null);
       if (!parsed.success) throw new Invalid(`signal ${name} refused: ${z.prettifyError(parsed.error)}`);
     }
-    this.d.bus.publish("routine.signal", data === undefined ? { routineId, name } : { routineId, name, data }, by, { external: true });
+    this.d.bus.publish("routine.signal", data === undefined ? { routineId, name } : { routineId, name, data }, by, { external: true, space: r.space });
   }
 
   /* ------------------------------------------------------- wait plumbing */
@@ -385,9 +396,13 @@ export class Engine {
     }
   }
 
-  /** Does event `e` satisfy wait `w`? Validated signal waits also need data that matches their schema. */
+  /**
+   * Does event `e` satisfy wait `w`? Only events the routine's space can see
+   * count; validated signal waits also need data that matches their schema.
+   */
   private accepts(w: WaitRecord, e: EventRecord): boolean {
     if (!matches(e.payload, specWhere(w.spec))) return false;
+    if (e.space !== null && !visibleIn(e.space, this.d.store.routines.get(w.routineId)?.space ?? null)) return false;
     if (!(isRecord(w.spec) && w.spec["validated"] === true)) return true;
     const v = this.validators.get(w.id);
     if (!v) return false; // not re-registered yet after a restart; the catch-up on park decides
@@ -522,16 +537,18 @@ export class Engine {
     return t;
   }
 
-  /** Queue for the pool slots this visit needs (the workflow's and the state's) until it holds all of them. */
+  /**
+   * Queue for the pool slots this visit needs (the workflow's and the state's)
+   * until it holds all of them. A name stands for the global pool and the
+   * space's pool of that name, whichever are declared: a slot in each.
+   */
   private async acquire(ctx: Ctx, def: AnyWorkflow, st: StateDef<string, unknown, unknown>): Promise<void> {
     const view = { input: ctx.input, data: ctx.data };
-    const want: SlotRequest[] = [
-      ...poolNames(def.uses, view).map((pool) => ({ pool, scope: "routine" as const })),
-      ...poolNames(st.uses, view).map((pool) => ({ pool, scope: "visit" as const })),
-    ];
-    if (want.length === 0) return;
-    for (const w of want) this.d.registry.pool(w.pool);
     const r = ctx.record;
+    const expand = (names: string[], scope: SlotRequest["scope"]) =>
+      [...new Set(names.flatMap((n) => this.d.registry.slots(r.space, n)))].map((pool) => ({ pool, scope }));
+    const want: SlotRequest[] = [...expand(poolNames(def.uses, view), "routine"), ...expand(poolNames(st.uses, view), "visit")];
+    if (want.length === 0) return;
     for (let n = 0; ; n++) {
       const held = this.d.store.leases.held({ routineId: r.id });
       const missing = want.filter(
@@ -611,7 +628,7 @@ export class Engine {
       this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: "__seq", result: this.d.store.events.lastSeq(), at: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by });
     });
-    this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by }, "engine");
+    this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by }, "engine", { space: r.space });
     this.scheduleAdmit();
     this.changed(r.id);
   }
@@ -622,7 +639,7 @@ export class Engine {
       this.d.store.routines.update(r.id, { status, updatedAt: now });
       this.d.store.leases.release(r.id, now);
     });
-    this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine");
+    this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine", { space: r.space });
     this.wakeRoutineWaiters(r.id);
     this.scheduleAdmit();
     this.changed(r.id);
@@ -649,9 +666,9 @@ export class Engine {
         resolvedAt: null,
       });
     });
-    this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "failed" }, "engine");
+    this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "failed" }, "engine", { space: r.space });
     this.scheduleAdmit();
-    void this.d.notifier.notify(`rudimentary: ${r.title} failed in ${r.state}: ${message.slice(0, 120)}`);
+    void this.d.notifier.notify(`${prefix(r)}${r.title} failed in ${r.state}: ${message.slice(0, 120)}`);
     this.changed(r.id);
   }
 
@@ -716,7 +733,7 @@ export class Engine {
           });
         }
       });
-      if (attention) void this.d.notifier.notify(`rudimentary: ${r.title} needs you: ${attention.title}`);
+      if (attention) void this.d.notifier.notify(`${prefix(r)}${r.title} needs you: ${attention.title}`);
       this.changed(r.id);
       w = fresh;
     }
@@ -756,6 +773,7 @@ export class Engine {
 /** The `ctx` a state's hooks receive. One per drive of a visit. */
 class Ctx implements StateContext<string, unknown, unknown> {
   readonly routine: StateContext<string, unknown, unknown>["routine"];
+  readonly space: StateContext<string, unknown, unknown>["space"];
   readonly input: unknown;
   data: unknown;
   readonly wait: Waits;
@@ -775,7 +793,8 @@ class Ctx implements StateContext<string, unknown, unknown> {
     this.record = record;
     this.def = def;
     this.signal = signal;
-    this.routine = { id: record.id, workflow: record.workflow, key: record.key, state: record.state, visit: record.visit };
+    this.routine = { id: record.id, workflow: record.workflow, key: record.key, state: record.state, visit: record.visit, space: record.space };
+    this.space = { name: record.space, settings: record.space === null ? undefined : d.registry.spaces.get(record.space)?.settings };
     this.input = record.input;
     // Replays must see data as it was when the visit began, not as it is now.
     const snap = d.store.journal.get(record.id, record.visit, "__data");
@@ -807,7 +826,10 @@ class Ctx implements StateContext<string, unknown, unknown> {
     };
     this.routines = {
       start: (workflow, req) =>
-        this.step(`start:${workflow}:${req.key ?? ""}`, () => this.engine.start(workflow, req, `routine:${record.id}`, { parentId: record.id }).routine.id),
+        this.step(`start:${workflow}:${req.key ?? ""}`, () => {
+          if (req.space !== undefined && req.space !== record.space) throw new Error(`a routine in ${record.space ?? "global"} cannot start one in ${req.space}`);
+          return this.engine.start(workflow, req, `routine:${record.id}`, { parentId: record.id, space: record.space }).routine.id;
+        }),
     };
   }
 
@@ -867,7 +889,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   async publish(topic: string, payload: Json): Promise<void> {
     if (this.def.emits && !this.def.emits.includes(topic)) throw new Error(`workflow ${this.def.name} publishes ${topic}, which is not in its emits`);
     await this.step(`publish:${topic}`, () => {
-      this.d.bus.publish(topic, payload, `routine:${this.record.id}`);
+      this.d.bus.publish(topic, payload, `routine:${this.record.id}`, { space: this.record.space });
       return null;
     });
   }
@@ -1046,6 +1068,11 @@ class Ctx implements StateContext<string, unknown, unknown> {
 }
 
 /* ======================================================================= */
+
+/** Notifications name the space, so you can tell projects apart without opening the dashboard. */
+function prefix(r: RoutineRecord): string {
+  return r.space === null ? "rudimentary: " : `rudimentary [${r.space}]: `;
+}
 
 function poolNames(uses: Uses<unknown, unknown> | undefined, view: { input: unknown; data: unknown }): string[] {
   if (!uses) return [];

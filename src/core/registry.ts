@@ -1,7 +1,31 @@
 import { z } from "zod";
-import type { AnyWorkflow, Config, JobInstance, ModuleDef, PoolDef, TopicDef, TriggerDef, WaitProvider } from "./define.ts";
+import type { AnyWorkflow, Config, JobInstance, ModuleDef, PoolDef, SpaceDef, TopicDef, TriggerDef, WaitProvider } from "./define.ts";
 import { builtinTopics } from "./topics.ts";
 import type { AgentRunner } from "../ports/runner.ts";
+
+/** Where a job, trigger or pool was declared. `name` is the full name, `local` the one in the config. */
+interface Placed {
+  name: string;
+  local: string;
+  /** null: global. */
+  space: string | null;
+}
+
+export type RegisteredJob = JobInstance & Placed;
+export type RegisteredTrigger = TriggerDef & Placed;
+export type RegisteredPool = PoolDef & Placed;
+
+const SPACE_NAME = /^[a-z][a-z0-9-]*$/;
+
+/** The full name of something declared in a space: `whatnow:board`. Global names stay as they are. */
+export function qualify(space: string | null, name: string): string {
+  return space === null ? name : `${space}:${name}`;
+}
+
+/** Spaces see their own events and global ones; global subscribers see global events only. */
+export function visibleIn(eventSpace: string | null, viewer: string | null): boolean {
+  return eventSpace === null || eventSpace === viewer;
+}
 
 /**
  * Everything loaded from modules and config, validated once at startup.
@@ -12,39 +36,70 @@ export class Registry {
   readonly workflows = new Map<string, AnyWorkflow>();
   readonly providers = new Map<string, WaitProvider>();
   readonly runners = new Map<string, AgentRunner>();
-  readonly jobs = new Map<string, JobInstance>();
-  readonly triggers = new Map<string, TriggerDef>();
-  readonly pools = new Map<string, PoolDef>();
+  readonly jobs = new Map<string, RegisteredJob>();
+  readonly triggers = new Map<string, RegisteredTrigger>();
+  readonly pools = new Map<string, RegisteredPool>();
+  readonly spaces = new Map<string, SpaceDef>();
   readonly modules: string[] = [];
+  readonly legacySpace: string | null;
   defaultRunner = "ais";
 
   constructor(config: Config, builtins: { runners?: AgentRunner[]; providers?: WaitProvider[] } = {}) {
     for (const t of builtinTopics) this.add(this.topics, t.name, t, "topic");
     for (const r of builtins.runners ?? []) this.add(this.runners, r.name, r, "runner");
     for (const p of builtins.providers ?? []) this.add(this.providers, p.kind, p, "wait provider");
-    for (const p of config.pools ?? []) {
-      if (p.name.includes("*") && !/^[^*]+\/\*$/.test(p.name)) throw new Error(`pool ${p.name}: only a trailing /* is allowed`);
-      for (const k of ["limit", "perHour", "perDay"] as const) {
-        const v = p[k];
-        if (v !== undefined && (!Number.isInteger(v) || v < 0)) throw new Error(`pool ${p.name}: ${k} must be a whole number ≥ 0`);
-      }
-      this.add(this.pools, p.name, p, "pool");
+    for (const sp of config.spaces ?? []) {
+      if (!SPACE_NAME.test(sp.name) || sp.name === "global") throw new Error(`space ${sp.name}: use lowercase letters, digits and dashes; "global" is reserved`);
+      this.add(this.spaces, sp.name, sp, "space");
     }
+    for (const p of config.pools ?? []) this.addPool(null, p);
+    for (const sp of config.spaces ?? []) for (const p of sp.pools ?? []) this.addPool(sp.name, p);
     for (const m of config.modules) this.load(m);
     for (const w of this.workflows.values()) this.checkEmits(`workflow ${w.name}`, w.emits);
     if (config.defaultRunner) this.defaultRunner = config.defaultRunner;
+    if (config.legacySpace !== undefined && !this.spaces.has(config.legacySpace)) throw new Error(`legacySpace: unknown space ${config.legacySpace}`);
+    this.legacySpace = config.legacySpace ?? null;
 
-    for (const j of config.jobs ?? []) {
-      const parsed = j.job.config.safeParse(j.config);
-      if (!parsed.success) throw new Error(`job ${j.name}: invalid config: ${z.prettifyError(parsed.error)}`);
-      this.checkEmits(`job ${j.name} (${j.job.name})`, j.job.emits);
-      this.add(this.jobs, j.name, { ...j, config: parsed.data }, "job");
+    const placed: [string | null, JobInstance[], TriggerDef[]][] = [
+      [null, config.jobs ?? [], config.triggers ?? []],
+      ...(config.spaces ?? []).map((sp): [string, JobInstance[], TriggerDef[]] => [sp.name, sp.jobs ?? [], sp.triggers ?? []]),
+    ];
+    for (const [space, jobs] of placed) {
+      for (const j of jobs) {
+        const name = qualify(space, j.name);
+        const parsed = j.job.config.safeParse(j.config);
+        if (!parsed.success) throw new Error(`job ${name}: invalid config: ${z.prettifyError(parsed.error)}`);
+        this.checkEmits(`job ${name} (${j.job.name})`, j.job.emits);
+        this.add(this.jobs, name, { ...j, config: parsed.data, name, local: j.name, space }, "job");
+      }
     }
-    for (const t of config.triggers ?? []) {
-      if (!this.workflows.has(t.workflow)) throw new Error(`trigger ${t.name}: unknown workflow ${t.workflow}`);
-      if ("event" in t.on && !this.topics.has(t.on.event)) throw new Error(`trigger ${t.name}: unknown topic ${t.on.event}`);
-      this.add(this.triggers, t.name, t, "trigger");
+    for (const [space, , triggers] of placed) {
+      for (const t of triggers) {
+        const name = qualify(space, t.name);
+        if (!this.workflows.has(t.workflow)) throw new Error(`trigger ${name}: unknown workflow ${t.workflow}`);
+        if ("event" in t.on && !this.topics.has(t.on.event)) throw new Error(`trigger ${name}: unknown topic ${t.on.event}`);
+        this.add(this.triggers, name, { ...t, name, local: t.name, space } as RegisteredTrigger, "trigger");
+      }
     }
+  }
+
+  private addPool(space: string | null, p: PoolDef): void {
+    const name = qualify(space, p.name);
+    if (p.name.includes(":")) throw new Error(`pool ${name}: ":" is reserved for spaces`);
+    if (p.name.includes("*") && !/^[^*]+\/\*$/.test(p.name)) throw new Error(`pool ${name}: only a trailing /* is allowed`);
+    for (const k of ["limit", "perHour", "perDay"] as const) {
+      const v = p[k];
+      if (v !== undefined && (!Number.isInteger(v) || v < 0)) throw new Error(`pool ${name}: ${k} must be a whole number ≥ 0`);
+    }
+    this.add(this.pools, name, { ...p, name, local: p.name, space }, "pool");
+  }
+
+  /** A space by name, checked; null stays null (global). */
+  space(name: string | null | undefined): SpaceDef | null {
+    if (name === null || name === undefined) return null;
+    const sp = this.spaces.get(name);
+    if (!sp) throw new Invalid(`unknown space: ${name}`);
+    return sp;
   }
 
   private load(m: ModuleDef): void {
@@ -53,7 +108,11 @@ export class Registry {
     for (const w of m.workflows ?? []) {
       const wf = w as unknown as AnyWorkflow;
       for (const uses of [wf.uses, ...Object.values(wf.states).map((st) => st.uses)]) {
-        if (Array.isArray(uses)) for (const name of uses as string[]) this.pool(name);
+        if (!Array.isArray(uses)) continue;
+        for (const name of uses as string[]) {
+          const anywhere = [null, ...this.spaces.keys()].some((sp) => this.findPool(qualify(sp, name)));
+          if (!anywhere) throw new Error(`workflow ${w.name}: unknown pool: ${name} (declare it in the config's pools, or a space's)`);
+        }
       }
       this.add(this.workflows, w.name, wf, `workflow (module ${m.name})`);
     }
@@ -77,13 +136,27 @@ export class Registry {
   }
 
   /** The pool a concrete name belongs to: declared as is, or through a `prefix/*` family. */
-  pool(name: string): PoolDef {
+  pool(name: string): RegisteredPool {
+    const p = this.findPool(name);
+    if (!p) throw new Error(`unknown pool: ${name} (declare it in the config's pools)`);
+    return p;
+  }
+
+  private findPool(name: string): RegisteredPool | undefined {
     const exact = this.pools.get(name);
     if (exact) return exact;
     const slash = name.lastIndexOf("/");
-    const family = slash > 0 ? this.pools.get(`${name.slice(0, slash)}/*`) : undefined;
-    if (family) return family;
-    throw new Error(`unknown pool: ${name} (declare it in the config's pools)`);
+    return slash > 0 ? this.pools.get(`${name.slice(0, slash)}/*`) : undefined;
+  }
+
+  /**
+   * The concrete pools a routine in `space` takes a slot in when it uses
+   * `name`: the global pool of that name and the space's, whichever exist.
+   */
+  slots(space: string | null, name: string): string[] {
+    const out = [name, ...(space === null ? [] : [qualify(space, name)])].filter((n) => this.findPool(n));
+    if (out.length === 0) throw new Error(`unknown pool: ${name} (declare it in the config's pools${space === null ? "" : ` or in space ${space}`})`);
+    return out;
   }
 
   runner(name: string | undefined): AgentRunner {

@@ -33,6 +33,10 @@ export interface SlotRequest {
 
 export interface PoolUsage {
   name: string;
+  /** The space that declared it; null: global. */
+  space: string | null;
+  /** The name within its space, as the config and workflows write it. */
+  local: string;
   family: string;
   description: string;
   configured: Limits;
@@ -190,6 +194,8 @@ export class Pools {
       const concrete = !name.endsWith("/*");
       return {
         name,
+        space: family.space,
+        local: family.space === null ? name : name.slice(family.space.length + 1),
         family: family.name,
         description: family.description ?? "",
         configured: this.configured(name),

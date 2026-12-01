@@ -26,8 +26,11 @@ export interface Store {
     insert(r: RoutineRecord): void;
     get(id: string): RoutineRecord | undefined;
     update(id: string, patch: Partial<Omit<RoutineRecord, "id">>): void;
-    list(filter?: { status?: RoutineStatus[]; workflow?: string; parentId?: string; limit?: number }): RoutineRecord[];
-    findOpenByKey(workflow: string, key: string): RoutineRecord | undefined;
+    /** `space: null` lists global routines only; leave it out for every space. */
+    list(filter?: { status?: RoutineStatus[]; workflow?: string; parentId?: string; space?: string | null; limit?: number }): RoutineRecord[];
+    findOpenByKey(space: string | null, workflow: string, key: string): RoutineRecord | undefined;
+    /** Put every global routine into `space`; returns how many moved. */
+    adopt(space: string): number;
   };
   history: {
     append(e: Omit<HistoryEntry, "id">): void;
@@ -50,7 +53,8 @@ export interface Store {
     append(e: Omit<EventRecord, "seq">): EventRecord;
     lastSeq(): number;
     after(seq: number, filter?: { topic?: string; limit?: number }): EventRecord[];
-    recent(filter?: { topic?: string; limit?: number }): EventRecord[];
+    /** `space`: that space's events and global ones (`null`: global only); left out: all. */
+    recent(filter?: { topic?: string; space?: string | null; limit?: number }): EventRecord[];
   };
   attention: {
     insert(a: AttentionItem): void;

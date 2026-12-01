@@ -25,6 +25,8 @@ export interface RoutineRecord {
   priority: number;
   /** The routine that started this one with `ctx.routines.start`, if any. */
   parentId: string | null;
+  /** The space it runs in; null: global. */
+  space: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -76,6 +78,8 @@ export interface EventRecord {
   topic: string;
   payload: Json;
   source: string;
+  /** The space it was published in; null: global, seen by every space. */
+  space: string | null;
   at: number;
 }
 

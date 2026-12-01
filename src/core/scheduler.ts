@@ -1,13 +1,13 @@
 import { Cron } from "croner";
 import type { Bus } from "./bus.ts";
 import type { Changes } from "./changes.ts";
-import type { JobInstance, Schedule, ScheduleTrigger, EventTrigger, WaitProvider } from "./define.ts";
+import type { Schedule, ScheduleTrigger, EventTrigger, WaitProvider } from "./define.ts";
 import { parseDuration } from "./duration.ts";
 import { errorText, type Engine } from "./engine.ts";
 import { field, toJson } from "./json.ts";
 import { matches } from "./match.ts";
 import type { EventRecord, ScheduleRecord } from "./model.ts";
-import type { Registry } from "./registry.ts";
+import { visibleIn, type RegisteredJob, type RegisteredTrigger, type Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, Logger } from "../ports/system.ts";
 
@@ -191,26 +191,29 @@ export class Scheduler {
     }
   }
 
-  private async execJob(j: JobInstance): Promise<void> {
+  private async execJob(j: RegisteredJob): Promise<void> {
     if (this.runningJobs.has(j.name)) return;
     const controller = new AbortController();
     this.runningJobs.set(j.name, controller);
     const { store, clock, bus } = this.d;
     const started = clock.now();
     const stateKey = `job:${j.name}`;
+    // A job renamed or moved into a space carries on from its old state instead of seeing everything as new.
+    const state = store.kv.get(stateKey) ?? (j.stateFrom === undefined ? undefined : store.kv.get(`job:${j.stateFrom}`));
     let error: string | null = null;
     try {
       await j.job.run(
         {
           name: j.name,
+          space: j.space,
           signal: controller.signal,
-          state: store.kv.get(stateKey) as never,
+          state: state as never,
           setState: (st) => {
             store.kv.set(stateKey, toJson(st));
           },
           publish: (topic, payload) => {
             if (j.job.emits && !j.job.emits.includes(topic)) throw new Error(`job ${j.job.name} publishes ${topic}, which is not in its emits`);
-            bus.publish(topic, payload, `job:${j.name}`);
+            bus.publish(topic, payload, `job:${j.name}`, { space: j.space });
           },
           exec: (cmd, args, opts) => this.d.exec.run(cmd, args, opts),
           log: (message) => {
@@ -223,7 +226,7 @@ export class Scheduler {
     } catch (e) {
       error = errorText(e);
       this.d.logger.warn("job failed", { job: j.name, error });
-      bus.publish("job.failed", { job: j.name, error }, `job:${j.name}`);
+      bus.publish("job.failed", { job: j.name, error }, `job:${j.name}`, { space: j.space });
     } finally {
       this.runningJobs.delete(j.name);
       const prev = store.schedules.get(stateKey);
@@ -246,14 +249,14 @@ export class Scheduler {
       const name = `trigger:${t.name}`;
       const s = this.d.store.schedules.get(name);
       if (s?.nextAt == null || s.nextAt > now) continue;
-      const trig = t as ScheduleTrigger;
+      const trig = t as ScheduleTrigger & RegisteredTrigger;
       let error: string | null = null;
       try {
         const req = trig.start(s.nextAt);
-        if (req) this.d.engine.start(t.workflow, req, name);
+        if (req) this.d.engine.start(t.workflow, req, name, startIn(t));
       } catch (e) {
         error = errorText(e);
-        this.d.bus.publish("trigger.failed", { trigger: t.name, seq: null, error }, name);
+        this.d.bus.publish("trigger.failed", { trigger: t.name, seq: null, error }, name, { space: t.space });
       }
       const next: ScheduleRecord = { ...s, nextAt: nextAfter(trig.on.schedule, now), lastAt: now, lastError: error, runs: s.runs + 1 };
       this.d.store.schedules.upsert(next);
@@ -294,17 +297,22 @@ export class Scheduler {
 
   private dispatch(e: EventRecord): void {
     for (const t of this.d.registry.triggers.values()) {
-      if (!("event" in t.on) || t.on.event !== e.topic) continue;
-      const trig = t as EventTrigger;
+      if (!("event" in t.on) || t.on.event !== e.topic || !visibleIn(e.space, t.space)) continue;
+      const trig = t as EventTrigger & RegisteredTrigger;
       try {
         const where = trig.on.where;
         const hit = typeof where === "function" ? where(e) : matches(e.payload, where);
         if (!hit) continue;
         const req = trig.start(e);
-        if (req) this.d.engine.start(t.workflow, req, `trigger:${t.name}`);
+        if (req) this.d.engine.start(t.workflow, req, `trigger:${t.name}`, startIn(t));
       } catch (err) {
-        this.d.bus.publish("trigger.failed", { trigger: t.name, seq: e.seq, error: errorText(err) }, `trigger:${t.name}`);
+        this.d.bus.publish("trigger.failed", { trigger: t.name, seq: e.seq, error: errorText(err) }, `trigger:${t.name}`, { space: t.space });
       }
     }
   }
+}
+
+/** A space's trigger starts routines in its space; a global one lets the request choose. */
+function startIn(t: RegisteredTrigger): { space?: string } {
+  return t.space === null ? {} : { space: t.space };
 }

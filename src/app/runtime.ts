@@ -71,6 +71,17 @@ export function createRuntime(o: RuntimeOptions) {
   });
   const queries = new Queries(store, registry);
 
+  /** Routines from before spaces move into `legacySpace` once; later global routines stay global. */
+  function adoptLegacy(): number {
+    const space = registry.legacySpace;
+    if (space === null || store.kv.get("legacy-space") !== undefined) return 0;
+    return store.tx(() => {
+      const n = store.routines.adopt(space);
+      store.kv.set("legacy-space", { space, routines: n, at: clock.now() });
+      return n;
+    });
+  }
+
   return {
     store,
     registry,
@@ -81,9 +92,10 @@ export function createRuntime(o: RuntimeOptions) {
     queries,
     logger,
     start() {
+      const adopted = adoptLegacy();
       const recovered = engine.recover();
       scheduler.start();
-      return { recovered };
+      return { recovered, adopted };
     },
     async stop() {
       scheduler.stop();

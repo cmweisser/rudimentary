@@ -26,13 +26,18 @@ export class Bus {
     this.changes = changes;
   }
 
-  publish(topic: string, payload: unknown, source: string, options: { external?: boolean } = {}): EventRecord {
+  /**
+   * Publish in `options.space` (default: global). Subscribers decide what they
+   * see by the event's space (see `visibleIn`); the bus itself delivers all.
+   */
+  publish(topic: string, payload: unknown, source: string, options: { external?: boolean; space?: string | null } = {}): EventRecord {
+    const space = this.registry.space(options.space)?.name ?? null;
     const def = this.registry.topics.get(topic);
     if (!def) throw new Invalid(`unknown topic: ${topic}`);
     if (options.external && !def.external) throw new Invalid(`topic ${topic} cannot be published from outside`);
     const parsed = def.schema.safeParse(payload);
     if (!parsed.success) throw new Invalid(`invalid payload for ${topic}: ${z.prettifyError(parsed.error)}`);
-    const event = this.store.events.append({ topic, payload: toJson(parsed.data), source, at: this.clock.now() });
+    const event = this.store.events.append({ topic, payload: toJson(parsed.data), source, space, at: this.clock.now() });
     this.changes.emit({ kind: "event", id: String(event.seq) });
     for (const fn of this.subscribers) queueMicrotask(() => fn(event));
     return event;
