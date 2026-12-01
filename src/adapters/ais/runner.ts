@@ -12,6 +12,8 @@ const aisState = z.object({
       status: z.string(),
       exit_code: z.number().nullable().optional(),
       started_at: z.string().nullable().optional(),
+      pid: z.number().nullable().optional(),
+      headless: z.boolean().optional(),
       tmux: z.object({ pane_id: z.string().optional() }).partial().optional(),
       notifications: z
         .array(z.object({ message: z.string(), at: z.string(), seen: z.boolean().optional() }))
@@ -21,7 +23,8 @@ const aisState = z.object({
 });
 type AisSession = z.infer<typeof aisState>["sessions"][number];
 
-const refSchema = z.object({ pane: z.string(), startedAt: z.number(), id: z.string().nullable() });
+/** A tmux session has a pane until ais reports its id; a headless one has its id from the start and no pane. */
+const refSchema = z.object({ pane: z.string().nullable(), startedAt: z.number(), id: z.string().nullable(), headless: z.boolean().default(false) });
 type Ref = z.infer<typeof refSchema>;
 
 export interface AisRunnerOptions {
@@ -35,12 +38,23 @@ export interface AisRunnerOptions {
   /** How long a session may stay invisible in `ais state` before it counts as failed to start. */
   startGraceMs?: number;
   bin?: string;
+  /**
+   * Batch runs go headless (`ais run --headless`, started in the background,
+   * no tmux pane; the dashboard shows their transcript). Default true. Off,
+   * they open a tmux window like interactive ones.
+   */
+  headless?: boolean;
+  /** Where headless runs' launcher output goes (ais prints the session id there). Default: next to the prompts. */
+  runDir?: string;
 }
 
 /**
- * Runner adapter over ais: `ais run --tmux-session` opens a window and prints
- * its pane; `ais state` reports every session at once. Worktrees, profiles and
- * notifications stay ais's business.
+ * Runner adapter over ais. Interactive sessions: `ais run --tmux-session`
+ * opens a window and prints its pane. Batch sessions: `ais run --headless`,
+ * started in the background, prints the session id. `ais run --resume <id>`
+ * continues a session's conversation. `ais state` reports every session at
+ * once and `ais log --full` gives a transcript. Worktrees, profiles, harness
+ * flags and notifications stay ais's business.
  */
 export class AisRunner implements AgentRunner {
   readonly name = "ais";
@@ -55,24 +69,64 @@ export class AisRunner implements AgentRunner {
   async start(spec: AgentSpec): Promise<Json> {
     const { exec, fs, clock } = this.o;
     const startedAt = clock.now();
-    const args = ["run", spec.profile, "--tmux-session", spec.group ?? this.o.defaultGroup ?? "rudimentary", "-d", spec.description];
-    if (spec.cwd) args.push("--cwd", spec.cwd);
-    if (spec.worktree === true) args.push("--worktree");
-    if (spec.worktree === false) args.push("--no-worktree");
-    if (spec.repos?.length) args.push("--repos", spec.repos.join(","));
-    if (spec.mode === "batch") args.push("--batch");
+    const headless = spec.mode === "batch" && this.o.headless !== false;
+    const args = ["run"];
+    if (spec.resume !== undefined) {
+      const prev = refSchema.parse(spec.resume);
+      if (!prev.id) throw new Error("cannot resume a session ais has not reported yet");
+      args.push("--resume", prev.id, "-d", spec.description);
+    } else {
+      args.push(spec.profile, "-d", spec.description);
+      if (spec.cwd) args.push("--cwd", spec.cwd);
+      if (spec.worktree === true) args.push("--worktree");
+      if (spec.worktree === false) args.push("--no-worktree");
+      if (spec.repos?.length) args.push("--repos", spec.repos.join(","));
+    }
+    if (headless) args.push("--headless");
+    else {
+      args.push("--tmux-session", spec.group ?? this.o.defaultGroup ?? "rudimentary");
+      if (spec.mode === "batch") args.push("--batch");
+    }
+    const tag = `${String(startedAt)}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
     if (spec.prompt !== undefined) {
-      const file = join(this.o.promptDir, `${startedAt}-${globalThis.crypto.randomUUID().slice(0, 8)}.md`);
+      const file = join(this.o.promptDir, `${tag}.md`);
       await fs.writeText(file, spec.prompt);
       args.push("--prompt-file", file);
     }
+    this.cache = undefined;
+    if (headless) return this.startHeadless(args, tag, startedAt);
     const res = await exec.run(this.o.bin ?? "ais", args, { timeoutMs: 30_000 });
     if (res.code !== 0) throw new Error(`ais run failed (${res.code}): ${res.stderr.trim() || res.stdout.trim()}`);
     const pane = res.stdout.trim().split("\n").pop()?.trim() ?? "";
     if (!/^%\d+$/.test(pane)) throw new Error(`ais run printed no pane id: ${JSON.stringify(res.stdout)}`);
-    this.cache = undefined;
-    const ref: Ref = { pane, startedAt, id: null };
+    const ref: Ref = { pane, startedAt, id: null, headless: false };
     return ref;
+  }
+
+  /** `ais run --headless` runs in the foreground until the agent is done, so it goes in the background; the first line it prints is the session id. */
+  private async startHeadless(args: string[], tag: string, startedAt: number): Promise<Json> {
+    const { exec, fs } = this.o;
+    if (!exec.spawnDetached) throw new Error("this Exec cannot start background processes; headless runs need spawnDetached");
+    const dir = this.o.runDir ?? join(this.o.promptDir, "..", "runs");
+    const out = join(dir, `${tag}.out`);
+    const err = join(dir, `${tag}.err`);
+    // Runs started for a routine belong to no ais session, even if the server was started inside one.
+    const child = await exec.spawnDetached(this.o.bin ?? "ais", args, { stdoutFile: out, stderrFile: err, env: { AIS_SESSION: "" } });
+    let code: number | null | undefined;
+    void child.exited.then((c) => (code = c));
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const id = (await readOr(fs, out)).split("\n")[0]?.trim() ?? "";
+      if (/^[a-z0-9]+$/.test(id)) {
+        const ref: Ref = { pane: null, startedAt, id, headless: true };
+        return ref;
+      }
+      if (code !== undefined || Date.now() > deadline) {
+        const why = (await readOr(fs, err)).trim() || `exit ${String(code)}`;
+        throw new Error(`ais run --headless printed no session id: ${why}`);
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
   }
 
   async status(refs: Json[]): Promise<SessionStatus[]> {
@@ -88,7 +142,7 @@ export class AisRunner implements AgentRunner {
         const gone = ref.id !== null || now - ref.startedAt > (this.o.startGraceMs ?? 120_000);
         return gone ? { status: "ended", exitCode: null, attention: null, attachHint: null } : { ...unknown(), status: "starting" };
       }
-      const unseen = (s.notifications ?? []).filter((n) => !n.seen).at(-1);
+      const unseen = s.headless ? undefined : (s.notifications ?? []).filter((n) => !n.seen).at(-1);
       // ais can mark a session dead in the moment between recording it and its
       // harness getting a pid, and revives it on a later read. A session that
       // ended for real has an exit code, so a dead one without an exit code
@@ -98,20 +152,27 @@ export class AisRunner implements AgentRunner {
         status: s.status === "active" ? "active" : buriedAlive ? "starting" : "ended",
         exitCode: s.exit_code ?? null,
         attention: unseen ? { message: unseen.message, at: Date.parse(unseen.at) } : null,
-        attachHint: `ais select ${s.id}`,
+        attachHint: s.status === "active" ? (s.headless ? `ais log ${s.id} -f` : `ais select ${s.id}`) : `ais restart ${s.id}`,
       };
       if (!ref.id) out.ref = { ...ref, id: s.id };
       return out;
     });
   }
 
-  /** Close the session's tmux pane, which ends the harness. Only while ais still reports that session as active in that pane. */
+  /** End the session: close its tmux pane, or TERM a headless one's process. Only while ais still reports it active. */
   async stop(raw: Json): Promise<void> {
     const ref = refSchema.parse(raw);
     this.cache = undefined;
     const sessions = await this.state();
     const s = ref.id ? sessions.find((x) => x.id === ref.id) : this.byPane(sessions, ref);
     if (s?.status !== "active") return;
+    if (s.headless) {
+      if (!s.pid) return;
+      const res = await this.o.exec.run("kill", ["-TERM", String(s.pid)], { timeoutMs: 10_000 });
+      if (res.code !== 0) throw new Error(`kill ${String(s.pid)} failed: ${res.stderr.trim()}`);
+      this.cache = undefined;
+      return;
+    }
     const pane = s.tmux?.pane_id;
     if (!pane) return;
     const res = await this.o.exec.run("tmux", ["kill-pane", "-t", pane], { timeoutMs: 10_000 });
@@ -119,7 +180,19 @@ export class AisRunner implements AgentRunner {
     this.cache = undefined;
   }
 
+  /** `ais log <id> --full`: the conversation (all of it, for a resumed one); the run's own log where ais has no transcript. */
+  async transcript(raw: Json): Promise<string | null> {
+    const ref = refSchema.parse(raw);
+    if (!ref.id) return null;
+    const bin = this.o.bin ?? "ais";
+    const full = await this.o.exec.run(bin, ["log", ref.id, "--full"], { timeoutMs: 20_000 });
+    if (full.code === 0 && full.stdout.trim()) return full.stdout;
+    const log = await this.o.exec.run(bin, ["log", ref.id], { timeoutMs: 20_000 });
+    return log.code === 0 && log.stdout.trim() ? log.stdout : null;
+  }
+
   private byPane(sessions: AisSession[], ref: Ref): AisSession | undefined {
+    if (ref.pane === null) return undefined;
     // Pane ids are reused after a tmux restart, so only sessions started around our launch count.
     return sessions
       .filter((s) => s.tmux?.pane_id === ref.pane && Date.parse(s.started_at ?? "") >= ref.startedAt - 60_000)
@@ -134,6 +207,14 @@ export class AisRunner implements AgentRunner {
     const sessions = aisState.parse(JSON.parse(res.stdout)).sessions;
     this.cache = { at: now, sessions };
     return sessions;
+  }
+}
+
+async function readOr(fs: FileSystem, path: string): Promise<string> {
+  try {
+    return await fs.readText(path);
+  } catch {
+    return "";
   }
 }
 

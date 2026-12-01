@@ -276,6 +276,29 @@ const result = await ctx.wait.session(sessionId); // { sessionId, status, exitCo
 const res = await ctx.agent.run({ profile: "claude", mode: "batch", description: "plan", prompt: "…" });
 ```
 
+`ctx.agent.start` takes an `AgentStart`: the runner's `AgentSpec` plus
+`runner` and `resume`.
+
+**Turns.** `resume` is the id of an earlier session (what `agent.start`
+returned): the new session continues that conversation, in its directory
+(its worktree included), with `prompt` as the next message. `cwd`,
+`worktree` and `repos` do not apply then, and the session runs on the same
+runner. That is how a workflow works with an agent in turns: a batch run
+ends when the agent is done or needs you, the routine asks you (a form, a
+review), and the next turn resumes the conversation with your answer.
+
+```ts
+const first = await ctx.agent.start({ profile: "claude", mode: "batch", description: "implement", prompt: plan, cwd, worktree: true });
+// … the agent signalled a question; you answered a form …
+const next = await ctx.agent.start({ profile: "claude", mode: "batch", description: "implement, turn 2", prompt: answers, resume: first });
+```
+
+With the ais runner, batch sessions run headless (`ais run --headless`,
+in the background, no tmux pane) and interactive ones open a tmux window.
+The dashboard shows each session's transcript (`ais log --full`; for a
+resumed one that is the whole conversation) and the command to take it
+over in a terminal (`ais restart <id>`) or follow it (`ais log <id> -f`).
+
 The session is recorded with the routine. The scheduler asks each runner for
 the status of all its open sessions in one call (for ais: one `ais state`),
 stores it, and puts a session on the dashboard when the agent called
@@ -508,6 +531,28 @@ await ctx.step("hand-off", () => whatnow.comment(ctx, ctx.input.url, summary));
 const ticket = await ctx.step("read", () => whatnow.read(ctx, ctx.input.url)); // title, body, state, comments
 ```
 
+### Pull requests
+
+The `github-pulls` job polls a repository's most recently updated PRs
+with one `gh pr list` and publishes `github.pr` events (`PrEvent`):
+`appeared` (first seen; nothing before it is replayed), `review` (a
+submitted review: `author`, `body`, `at`, `reviewState`), `comment` (on
+the PR's conversation), `checks` (the head commit's combined CI result
+became `success` or `failure`, with `head` and the `failing` checks),
+`merged`, `closed` and `reopened`. The first poll after the job is
+configured only learns what is there.
+
+```ts
+import { githubPulls, pulls, type PrEvent } from "rudimentary/modules/github";
+
+jobs: [job("backend-prs", githubPulls, { config: { repo: "me/backend" }, schedule: { every: "2m" } })],
+
+// in a state
+const e = await ctx.wait.event<PrEvent>("github.pr", { where: { url: prUrl } });
+await ctx.step("merge", () => pulls.merge(ctx, prUrl, "merge")); // or "squash", "rebase"
+const pr = await ctx.step("view", () => pulls.view(ctx, prUrl));  // state, checks, failing, mergeable
+```
+
 ## Wait providers
 
 A wait kind resolved by polling. Modules contribute them; routines use them
@@ -536,8 +581,14 @@ interface AgentRunner {
   readonly name: string;
   start(spec: AgentSpec): Promise<Json>;     // returns a handle; persisted
   status(refs: Json[]): Promise<SessionStatus[]>; // all open sessions of this runner, in one call
+  stop?(ref: Json): Promise<void>;           // optional: end a session
+  transcript?(ref: Json): Promise<string | null>; // optional: the conversation as text, for the dashboard
 }
 ```
+
+A runner that supports turns takes `AgentSpec.resume`: the handle of an
+earlier session of its own whose conversation to continue (the engine looks
+it up from the session id a workflow passes).
 
 `SessionStatus` is `{ status: "starting" | "active" | "ended" | "unknown",
 exitCode, attention: { message, at } | null, attachHint, ref? }`. Return a new
@@ -612,7 +663,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `InputRequest`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
 | `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
 | `EventHandler` | [Event handlers](#event-handlers) |
-| `AgentSpec`, `AgentRunner`, `SessionStatus` | [Agents](#agents), [Runners](#runners) |
+| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus` | [Agents](#agents), [Runners](#runners) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
 | `JobDef`, `JobContext`, `JobInstance` | [Jobs](#jobs) |

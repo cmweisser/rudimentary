@@ -109,6 +109,15 @@ interactive session on the dashboard: the agent called `ais notify` and you
 have not looked yet. Switching to it is `ais select <id>`, shown with a
 copy button.
 
+Batch sessions run headless: the ais runner starts `ais run --headless` in
+the background (it outlives the server) and reads the session id it prints.
+`spec.resume` names an earlier session; the engine hands its handle to the
+runner, which runs `ais run --resume <ais id>`, a new run of the same
+conversation in the same directory. That makes turns: a workflow parks
+between them on a form or a review, and no process waits with it. The
+dashboard reads transcripts through `runner.transcript(ref)` (`ais log
+--full`). See [design-turns.md](design-turns.md).
+
 Agents tell a routine something with `rudimentary signal <routine> <name>`,
 which publishes on the `routine.signal` topic. `ctx.signalCommand(name)`
 gives the exact command to put in a prompt: it names node and the CLI by
@@ -146,7 +155,8 @@ routine ends; rate limits count leases acquired in the last hour or day.
 | Node ≥ 24 running `.ts` directly | no build step for the server; one process, one command | `erasableSyntaxOnly` (no enums or parameter properties); types are not stripped under `node_modules`, so installing as a dependency needs a link for now |
 | `node:sqlite`, synchronous `Store` port | atomic read-modify-write without locks; zero native deps | a networked store would need an async port |
 | Replay-based durable coroutines | workflows are plain async code, not a DSL | determinism rules for `run` (documented in the README) |
-| ais as the first runner | reuses profiles, worktrees, notifications and `ais select` | session identity comes from matching the pane id in `ais state` |
+| ais as the first runner | reuses profiles, worktrees, notifications, resume flags and transcripts | an interactive session's identity comes from matching the pane id in `ais state` |
+| Agents work in turns over a resumed conversation, not as live processes | a routine waiting for you holds no process and no slot, and survives restarts; works with any harness ais can resume | no live permission prompts or mid-turn steering; a take-over is `ais restart` in a terminal |
 | Manual moves skip `onExit` | an abandoned visit may be mid-wait; running its exit hook could act on half-done work | exit hooks only run on workflow-chosen moves |
 | Pool slots belong to states, not to sessions | a routine waiting for a human holds nothing, so review time does not block other work | an implementation starts a fresh agent session instead of continuing the planning one; the plan and review travel as files |
 | Plans are documents on the routine, reviewed in the dashboard | comments on lines, versions and diffs without draft PRs and plan commits to clean up | the record lives in rudimentary; workflows post what matters (assessment, hand-off) to the ticket |

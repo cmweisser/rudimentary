@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Bus } from "./bus.ts";
 import type { Changes } from "./changes.ts";
 import type {
+  AgentStart,
   AnyWorkflow,
   ApprovalResponse,
   EventHandler,
@@ -23,7 +24,6 @@ import type { AttentionItem, EventRecord, RoutineRecord, SessionRecord, WaitReco
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, type Registry } from "./registry.ts";
-import type { AgentSpec } from "../ports/runner.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
 
@@ -258,6 +258,15 @@ export class Engine {
         this.d.logger.warn("could not stop session", { session: s.id, error: errorText(e) });
       }
     }
+  }
+
+  /** A session's conversation as text, from its runner; null if the runner has none. */
+  async transcript(sessionId: string): Promise<{ session: SessionRecord; text: string | null }> {
+    const session = this.d.store.sessions.get(sessionId);
+    if (!session) throw new NotFound(`no session ${sessionId}`);
+    const runner = this.d.registry.runners.get(session.runner);
+    const text = runner?.transcript ? await runner.transcript(session.ref) : null;
+    return { session, text };
   }
 
   setPriority(id: string, priority: number, by: string): void {
@@ -910,11 +919,19 @@ class Ctx implements StateContext<string, unknown, unknown> {
     return this.engine.park(this, this.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
   }
 
-  private async startAgent(spec: AgentSpec & { runner?: string }): Promise<string> {
+  private async startAgent(spec: AgentStart): Promise<string> {
     return this.step(`agent:${spec.description}`, async () => {
-      const { runner: runnerName, ...rest } = spec;
-      const runner = this.d.registry.runner(runnerName);
-      const ref = await runner.start(rest);
+      const { runner: runnerName, resume, ...rest } = spec;
+      let runner = this.d.registry.runner(runnerName);
+      let resumeRef: Json | undefined;
+      if (resume !== undefined) {
+        const prev = this.d.store.sessions.get(resume);
+        if (!prev) throw new Error(`cannot resume unknown session ${resume}`);
+        if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${resume} ran on ${prev.runner}, not ${runnerName}`);
+        runner = this.d.registry.runner(prev.runner);
+        resumeRef = prev.ref;
+      }
+      const ref = await runner.start(resumeRef === undefined ? rest : { ...rest, resume: resumeRef });
       const now = this.d.clock.now();
       const s: SessionRecord = {
         id: newId(),

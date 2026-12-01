@@ -18,6 +18,12 @@ export interface AgentSpec {
   mode: "interactive" | "batch";
   /** Runner-specific grouping, e.g. the tmux session to open a window in. */
   group?: string;
+  /**
+   * The handle of an earlier session of this runner: continue its
+   * conversation, in its directory, with `prompt` as the next message.
+   * `cwd`, `worktree` and `repos` do not apply then.
+   */
+  resume?: Json;
 }
 
 export interface SessionStatus {
@@ -25,7 +31,7 @@ export interface SessionStatus {
   exitCode: number | null;
   /** A message the agent sent that the human has not seen yet. */
   attention: { message: string; at: number } | null;
-  /** How the human gets to the session, e.g. `ais select abc123`. */
+  /** How the human gets to the session (or takes it over), e.g. `ais select abc123`. */
   attachHint: string | null;
   /** A refined handle to persist, e.g. once the runner learned the session id. */
   ref?: Json;
@@ -43,4 +49,9 @@ export interface AgentRunner {
   status(refs: Json[]): Promise<SessionStatus[]>;
   /** Stop a session. Optional: a runner that cannot leaves the session running. */
   stop?(ref: Json): Promise<void>;
+  /**
+   * The session's conversation so far, as readable text; `null` if there is
+   * none (yet). Optional: the dashboard shows it when the runner has it.
+   */
+  transcript?(ref: Json): Promise<string | null>;
 }

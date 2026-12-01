@@ -16,6 +16,17 @@ export interface Exec {
     args: string[],
     options?: { cwd?: string; input?: string; timeoutMs?: number; env?: Record<string, string> },
   ): Promise<ExecResult>;
+  /**
+   * Start a process that outlives this one: its own session, no terminal,
+   * stdout and stderr appended to files. Resolves once it has a pid;
+   * `exited` settles when it ends, as long as this process is still there to
+   * see it. Optional: only runners that start headless processes need it.
+   */
+  spawnDetached?(
+    command: string,
+    args: string[],
+    options: { cwd?: string; env?: Record<string, string>; stdoutFile: string; stderrFile: string },
+  ): Promise<{ pid: number; exited: Promise<number | null> }>;
 }
 
 export interface FileSystem {

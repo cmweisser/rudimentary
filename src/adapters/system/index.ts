@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { WaitProvider } from "../../core/define.ts";
@@ -26,6 +27,32 @@ export const nodeExec: Exec = {
       );
       if (options.input !== undefined) child.stdin?.end(options.input);
     });
+  },
+  spawnDetached(command, args, options) {
+    mkdirSync(dirname(options.stdoutFile), { recursive: true });
+    mkdirSync(dirname(options.stderrFile), { recursive: true });
+    const out = openSync(options.stdoutFile, "a");
+    const err = openSync(options.stderrFile, "a");
+    try {
+      const child = spawn(command, args, {
+        cwd: options.cwd,
+        detached: true,
+        stdio: ["ignore", out, err],
+        env: options.env ? { ...process.env, ...options.env } : process.env,
+      });
+      const exited = new Promise<number | null>((resolve) => {
+        child.once("exit", (code) => resolve(code));
+        child.once("error", () => resolve(null));
+      });
+      child.unref();
+      return new Promise((resolve, reject) => {
+        child.once("spawn", () => resolve({ pid: child.pid ?? 0, exited }));
+        child.once("error", reject);
+      });
+    } finally {
+      closeSync(out);
+      closeSync(err);
+    }
   },
 };
 

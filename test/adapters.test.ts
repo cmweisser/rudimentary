@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { AisRunner } from "../src/adapters/ais/runner.ts";
 import { createHttpServer } from "../src/adapters/http/server.ts";
-import { board, diff, githubIssues, githubProject } from "../src/modules/github/index.ts";
+import { board, checksResult, diff, diffPr, githubIssues, githubProject, githubPulls } from "../src/modules/github/index.ts";
 import github from "../src/modules/github/index.ts";
 import { defineConfig, defineModule, defineWorkflow, job, pool, z } from "../src/sdk/index.ts";
 import type { Exec, FileSystem } from "../src/ports/system.ts";
 import { field } from "../src/core/json.ts";
-import { runtime, until } from "./helpers.ts";
+import { FakeRunner, runtime, until } from "./helpers.ts";
 
 describe("github issues module", () => {
   const seen = (labels: string[], state: "open" | "closed" = "open", updatedAt = "t1") => ({ title: "T", url: "u", state, labels, updatedAt });
@@ -48,6 +48,61 @@ describe("github issues module", () => {
   });
 });
 
+describe("github pulls module", () => {
+  const pr = (over: Record<string, unknown> = {}) => ({
+    number: 7,
+    url: "https://github.com/o/r/pull/7",
+    title: "Do it",
+    state: "OPEN",
+    headRefOid: "aaa",
+    reviews: [] as { id: string; author: { login: string }; body: string; state: string; submittedAt: string }[],
+    comments: [] as { id: string; author: { login: string }; body: string; createdAt: string }[],
+    statusCheckRollup: [{ name: "check", status: "IN_PROGRESS", conclusion: null }] as { name: string; status: string; conclusion: string | null }[],
+    ...over,
+  });
+
+  it("combines checks", () => {
+    expect(checksResult({ statusCheckRollup: [] })).toEqual({ result: "none", failing: [] });
+    expect(checksResult({ statusCheckRollup: [{ name: "a", status: "COMPLETED", conclusion: "SUCCESS" }, { context: "b", state: "PENDING" }] }).result).toBe("pending");
+    expect(checksResult({ statusCheckRollup: [{ name: "a", status: "COMPLETED", conclusion: "FAILURE" }, { name: "b", status: "IN_PROGRESS" }] })).toEqual({ result: "failure", failing: ["a"] });
+    expect(checksResult({ statusCheckRollup: [{ name: "a", status: "COMPLETED", conclusion: "SUCCESS" }, { context: "b", state: "SUCCESS" }] }).result).toBe("success");
+  });
+
+  it("turns observations into change events, each once", () => {
+    const first = diffPr("o/r", undefined, pr());
+    expect(first.events.map((e) => e.change)).toEqual(["appeared"]);
+    const reviewed = pr({
+      reviews: [{ id: "R1", author: { login: "me" }, body: "two things", state: "COMMENTED", submittedAt: "2026-12-01T10:00:00Z" }],
+      comments: [{ id: "C1", author: { login: "me" }, body: "and this", createdAt: "2026-12-01T10:01:00Z" }],
+      statusCheckRollup: [{ name: "check", status: "COMPLETED", conclusion: "FAILURE" }],
+    });
+    const second = diffPr("o/r", first.seen, reviewed);
+    expect(second.events).toMatchObject([
+      { change: "review", author: "me", body: "two things", reviewState: "COMMENTED" },
+      { change: "comment", body: "and this" },
+      { change: "checks", checks: "failure", head: "aaa", failing: ["check"] },
+    ]);
+    expect(diffPr("o/r", second.seen, reviewed).events).toEqual([]);
+    const fixed = diffPr("o/r", second.seen, { ...reviewed, headRefOid: "bbb", statusCheckRollup: [{ name: "check", status: "COMPLETED", conclusion: "SUCCESS" }] });
+    expect(fixed.events).toMatchObject([{ change: "checks", checks: "success", head: "bbb" }]);
+    expect(diffPr("o/r", fixed.seen, { ...reviewed, headRefOid: "bbb", state: "MERGED", statusCheckRollup: [] }).events).toMatchObject([{ change: "merged", state: "merged" }]);
+  });
+
+  it("polls gh as a job; the first poll only learns what is there", async () => {
+    let current = pr();
+    const exec: Exec = { run: () => Promise.resolve({ code: 0, stdout: JSON.stringify([current]), stderr: "" }) };
+    const cfg = defineConfig({ modules: [github], defaultRunner: "fake", jobs: [job("prs", githubPulls, { config: { repo: "o/r" }, schedule: { every: "1h" }, runOnStart: false })] });
+    const rt = runtime(cfg, { adapters: { exec } });
+    rt.start();
+    await rt.scheduler.runJob("prs");
+    expect(rt.store.events.recent({ topic: "github.pr" })).toHaveLength(0);
+    current = pr({ comments: [{ id: "C1", author: { login: "me" }, body: "fix the name", createdAt: "2026-12-01T10:01:00Z" }] });
+    await rt.scheduler.runJob("prs");
+    expect(rt.store.events.recent({ topic: "github.pr" }).map((e) => e.payload)).toMatchObject([{ change: "comment", body: "fix the name", number: 7 }]);
+    await rt.stop();
+  });
+});
+
 describe("ais runner", () => {
   const files = new Map<string, string>();
   const fs: FileSystem = {
@@ -71,7 +126,7 @@ describe("ais runner", () => {
       },
     };
     let t = now;
-    const runner = new AisRunner({ exec, fs, clock: { now: () => t }, promptDir: "/p" });
+    const runner = new AisRunner({ exec, fs, clock: { now: () => t }, promptDir: "/p", headless: false });
     const ref = await runner.start({ profile: "claude", mode: "batch", description: "plan it", prompt: "hello", cwd: "/repo", worktree: false });
     expect(calls[0]).toEqual(expect.arrayContaining(["run", "claude", "--tmux-session", "rudimentary", "--batch", "--no-worktree", "--cwd", "/repo"]));
     const promptFile = calls[0]?.[calls[0].indexOf("--prompt-file") + 1] ?? "";
@@ -106,6 +161,52 @@ describe("ais runner", () => {
     const before = calls.length;
     await runner.stop(active?.ref ?? ref); // ended: nothing to stop, and never someone else's pane
     expect(calls.slice(before).some((a) => a[0] === "kill-pane")).toBe(false);
+  });
+
+  it("runs batch sessions headless, resumes them, reads their transcript and stops them", async () => {
+    const t = Date.parse("2026-11-29T12:00:00Z");
+    const calls: string[][] = [];
+    const spawned: string[][] = [];
+    const sessions: Record<string, unknown>[] = [];
+    let n = 0;
+    const exec: Exec = {
+      run: (cmd, args) => {
+        calls.push([cmd, ...args]);
+        if (args[0] === "state") return Promise.resolve({ code: 0, stdout: JSON.stringify({ sessions }), stderr: "" });
+        if (args[0] === "log" && args.includes("--full")) return Promise.resolve({ code: args[1] === "h1" ? 0 : 1, stdout: args[1] === "h1" ? "── you\nhello\n" : "", stderr: "" });
+        if (args[0] === "log") return Promise.resolve({ code: 0, stdout: "the last answer\n", stderr: "" });
+        return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+      },
+      spawnDetached: (cmd, args, o) => {
+        spawned.push([cmd, ...args]);
+        n += 1;
+        files.set(o.stdoutFile, `h${String(n)}\n`); // what ais run --headless prints
+        return Promise.resolve({ pid: 100 + n, exited: new Promise<number | null>(() => undefined) });
+      },
+    };
+    const runner = new AisRunner({ exec, fs, clock: { now: () => t }, promptDir: "/p" });
+    const ref = await runner.start({ profile: "claude", mode: "batch", description: "plan it", prompt: "hello", cwd: "/repo", worktree: false });
+    expect(spawned[0]).toEqual(expect.arrayContaining(["ais", "run", "claude", "--headless", "--no-worktree", "--cwd", "/repo", "--prompt-file"]));
+    expect(spawned[0]).not.toContain("--tmux-session");
+    expect(ref).toMatchObject({ id: "h1", pane: null, headless: true });
+
+    sessions.push({ id: "h1", status: "active", exit_code: null, started_at: "2026-11-29T12:00:01Z", headless: true, pid: 4242, notifications: [{ message: "x", at: "2026-11-29T12:01:00Z" }] });
+    expect((await runner.status([ref]))[0]).toMatchObject({ status: "active", attention: null, attachHint: "ais log h1 -f" });
+    expect(await runner.transcript(ref)).toContain("hello");
+
+    await runner.stop(ref);
+    expect(calls.at(-1)).toEqual(["kill", "-TERM", "4242"]);
+    sessions[0] = { ...sessions[0], status: "dead", exit_code: 0 };
+    expect((await runner.status([ref]))[0]).toMatchObject({ status: "ended", attachHint: "ais restart h1" });
+
+    const next = await runner.start({ profile: "claude", mode: "batch", description: "plan it", prompt: "the review", resume: ref, cwd: "/elsewhere" });
+    expect(spawned[1]?.slice(0, 5)).toEqual(["ais", "run", "--resume", "h1", "-d"]);
+    expect(spawned[1]).toContain("--headless");
+    expect(spawned[1]).not.toContain("--cwd"); // a resumed session runs where its conversation is
+    expect(next).toMatchObject({ id: "h2" });
+    expect(await runner.transcript(next)).toBe("the last answer\n"); // no transcript: the run's own log
+
+    await expect(runner.start({ profile: "claude", mode: "batch", description: "x", resume: { pane: "%1", startedAt: t, id: null } })).rejects.toThrow(/not reported yet/);
   });
 
   it("does not take a session ais reaped right after launch as ended", async () => {
@@ -181,6 +282,53 @@ describe("http api", () => {
     expect(detail.workflow.states).toHaveLength(2);
     expect((await app.inject({ method: "GET", url: "/api/routines/nope", headers: auth })).statusCode).toBe(404);
     await app.close();
+    await rt.stop();
+  });
+
+  it("works with an agent in turns: resume continues a session, the transcript shows the conversation", async () => {
+    const turns = defineWorkflow({
+      name: "turns",
+      input: z.object({}),
+      data: z.object({ session: z.string().default("") }),
+      initial: "first",
+      states: {
+        first: {
+          next: ["second"],
+          async run(ctx) {
+            const id = await ctx.agent.start({ profile: "p", mode: "batch", description: "turn 1", prompt: "start", cwd: "/repo" });
+            await ctx.wait.session(id);
+            await ctx.patch({ session: id });
+            return "second";
+          },
+        },
+        second: {
+          next: ["done"],
+          async run(ctx) {
+            const id = await ctx.agent.start({ profile: "p", mode: "batch", description: "turn 2", prompt: "the answer", resume: ctx.data.session });
+            await ctx.wait.session(id);
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const runner = new FakeRunner();
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [turns] })], defaultRunner: "fake" }), { adapters: { runners: [runner] } });
+    rt.start();
+    const app = createHttpServer({ ...rt });
+    const { routine } = rt.engine.start("turns", { input: {} }, "test");
+    await until(() => runner.started.length === 1, "turn 1");
+    runner.say("s1", "a question?");
+    runner.end("s1");
+    await until(() => runner.started.length === 2, "turn 2");
+    expect(runner.resumed(2)).toBe("s1");
+    expect(runner.started[1]).not.toHaveProperty("runner");
+    runner.end("s2");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    const [, second] = rt.store.sessions.list({ routineId: routine.id }).sort((a, b) => a.description.localeCompare(b.description));
+    const res = (await app.inject({ method: "GET", url: `/api/sessions/${second?.id ?? ""}/transcript` })).json<{ text: string }>();
+    expect(res.text).toBe("> start\na question?\n> the answer\n");
+    expect((await app.inject({ method: "GET", url: "/api/sessions/nope/transcript" })).statusCode).toBe(404);
     await rt.stop();
   });
 

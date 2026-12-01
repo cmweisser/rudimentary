@@ -143,6 +143,8 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   });
 
   /** Body by kind: approval { decision, comment }, input { values }, review { decision, comment, threads }. */
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/transcript", (req) => d.engine.transcript(req.params.id));
+
   app.post<{ Params: { id: string } }>("/api/attention/:id/resolve", (req) => {
     d.engine.answer(req.params.id, req.body, by(req));
     return { ok: true };

@@ -185,3 +185,5 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .reply-addressed { border-left-color: var(--ok); }
 .reply-declined { border-left-color: var(--warn); }
 .reply-question { border-left-color: var(--accent); }
+.transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; margin: 12px 14px; }
+tr.selected td { background: var(--code); }

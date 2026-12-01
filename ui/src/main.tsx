@@ -215,6 +215,36 @@ function FailureItem({ item }: { item: Attention }) {
   );
 }
 
+/** A session's conversation, as its runner tells it; refreshed every few seconds while the session runs. */
+function Transcript({ sessionId, live }: { sessionId: string; live: boolean }) {
+  const [text, setText] = useState<string | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const load = () =>
+      api<{ text: string | null }>(`/api/sessions/${sessionId}/transcript`).then(
+        (r) => {
+          if (stop) return;
+          setText(r.text);
+          setError(null);
+        },
+        (e: unknown) => {
+          if (!stop) setError(e instanceof Error ? e.message : String(e));
+        },
+      );
+    void load();
+    const timer = live ? setInterval(() => void load(), 4000) : undefined;
+    return () => {
+      stop = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [sessionId, live]);
+  if (error) return <p className="error">{error}</p>;
+  if (text === undefined) return <p className="muted">loading…</p>;
+  if (text === null) return <p className="muted">No transcript yet.</p>;
+  return <pre className="transcript">{text}</pre>;
+}
+
 function SessionItem({ s }: { s: Session & { routine: Routine | null } }) {
   return (
     <article className="attention">
@@ -381,6 +411,7 @@ function RoutinePage({ id }: { id: string }) {
   const [run, actionError, busy] = useAction();
   const [force, setForce] = useState("");
   const [doc, setDoc] = useState<{ name: string; version: number } | null>(null);
+  const [transcriptOf, setTranscriptOf] = useState<string | null>(null);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const r = data.routine;
@@ -516,18 +547,26 @@ function RoutinePage({ id }: { id: string }) {
           <table>
             <tbody>
               {data.sessions.map((s) => (
-                <tr key={s.id}>
+                <tr key={s.id} className={transcriptOf === s.id ? "selected" : ""}>
                   <td>{s.description}</td>
                   <td>
                     <Badge status={s.status} /> {s.exitCode !== null && <span className="muted">exit {s.exitCode}</span>}
                   </td>
                   <td>{s.attention ?? <span className="muted">{s.mode}</span>}</td>
-                  <td>{s.attachHint && <Copy text={s.attachHint} />}</td>
+                  <td>
+                    <button className={transcriptOf === s.id ? "primary" : "ghost"} onClick={() => setTranscriptOf(transcriptOf === s.id ? null : s.id)}>
+                      transcript
+                    </button>
+                  </td>
+                  <td title={s.status === "ended" ? "take over: resume this conversation in a terminal" : "follow it in a terminal"}>
+                    {s.attachHint && <Copy text={s.attachHint} />}
+                  </td>
                   <td className="muted small">{ago(s.startedAt)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {transcriptOf && <Transcript sessionId={transcriptOf} live={data.sessions.find((s) => s.id === transcriptOf)?.status !== "ended"} />}
         </Card>
       )}
 

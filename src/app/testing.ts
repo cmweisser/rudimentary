@@ -43,6 +43,8 @@ export class FakeRunner implements AgentRunner {
   readonly started: AgentSpec[] = [];
   readonly sessions = new Map<string, SessionStatus>();
   readonly stopped: string[] = [];
+  /** Transcripts by session id; `say` appends to one. */
+  readonly transcripts = new Map<string, string>();
 
   constructor(name = "fake") {
     this.name = name;
@@ -52,7 +54,25 @@ export class FakeRunner implements AgentRunner {
     const id = `s${String(this.started.length + 1)}`;
     this.started.push(spec);
     this.sessions.set(id, { status: "active", exitCode: null, attention: null, attachHint: `fake attach ${id}` });
+    // A resumed session continues its conversation: the transcript carries on.
+    const before = spec.resume === undefined ? "" : (this.transcripts.get((spec.resume as { id: string }).id) ?? "");
+    this.transcripts.set(id, `${before}${spec.prompt === undefined ? "" : `> ${spec.prompt}\n`}`);
     return Promise.resolve({ id });
+  }
+
+  transcript(ref: Json): Promise<string | null> {
+    return Promise.resolve(this.transcripts.get((ref as { id: string }).id) ?? null);
+  }
+
+  /** What the agent says in session `id`, for its transcript. */
+  say(id: string, text: string): void {
+    this.transcripts.set(id, `${this.transcripts.get(id) ?? ""}${text}\n`);
+  }
+
+  /** The session a started session resumed, if any (by id, e.g. "s1"). */
+  resumed(n: number): string | undefined {
+    const r = this.started[n - 1]?.resume as { id: string } | undefined;
+    return r?.id;
   }
 
   status(refs: Json[]): Promise<SessionStatus[]> {

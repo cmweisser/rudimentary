@@ -132,6 +132,15 @@ export interface Waits {
   custom(kind: string, spec: Json, options?: { timeout?: Duration }): Promise<WaitResult<Json>>;
 }
 
+/**
+ * What `ctx.agent.start` takes: the runner's `AgentSpec`, which runner (the
+ * config's `defaultRunner` otherwise), and `resume`: the id of an earlier
+ * session (what `agent.start` returned) whose conversation to continue, in
+ * its directory, with `prompt` as the next message. A resumed session runs
+ * on the same runner as the one it continues.
+ */
+export type AgentStart = Omit<AgentSpec, "resume"> & { runner?: string; resume?: string };
+
 export interface StateContext<S extends string, I, D> {
   readonly routine: { id: string; workflow: string; key: string | null; state: S; visit: number };
   readonly input: I;
@@ -142,9 +151,9 @@ export interface StateContext<S extends string, I, D> {
   readonly wait: Waits;
   readonly agent: {
     /** Start an agent session. Journaled: a replay returns the same session. */
-    start(spec: AgentSpec & { runner?: string }): Promise<string>;
+    start(spec: AgentStart): Promise<string>;
     /** Start a session and wait for it to end. */
-    run(spec: AgentSpec & { runner?: string }): Promise<SessionResult>;
+    run(spec: AgentStart): Promise<SessionResult>;
     /** Stop a session (kill its process), if the runner can. */
     stop(sessionId: string): Promise<void>;
   };

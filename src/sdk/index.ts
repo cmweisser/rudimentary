@@ -17,6 +17,7 @@ export {
 } from "../core/define.ts";
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
 export type {
+  AgentStart,
   ApprovalRequest,
   ApprovalResponse,
   Config,

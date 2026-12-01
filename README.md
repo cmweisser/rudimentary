@@ -10,8 +10,13 @@ states it declared. Routines survive restarts. A routine whose agent session
 died, or whose step failed, is retried or put in front of you; it is never
 silently lost.
 
-Agents run in tmux through [ais](../ais) (`ais run --tmux-session`), so you
-switch to a session with `ais select <id>` and talk to the harness itself.
+Agents run through [ais](../ais). Batch runs are headless; a workflow
+works with an agent in turns, each turn resuming the same conversation, and
+asks you what it needs through the dashboard in between. The dashboard shows
+each session's transcript. Interactive sessions open in tmux
+(`ais run --tmux-session`), and any conversation can be taken over in a
+terminal with `ais restart <id>`, the fallback when something unexpected
+happens. See [docs/design-turns.md](docs/design-turns.md).
 The runner sits behind a port, so containers, systemd units or a macOS
 runner can replace it without touching workflows.
 
@@ -34,6 +39,7 @@ open http://127.0.0.1:7317
 | pub/sub | every event is validated against its topic's schema and stored; triggers consume it from a durable cursor |
 | triggers | events (`eventTrigger`), schedules (`scheduleTrigger`, cron or interval), API/UI and CLI; deduplicated by key |
 | jobs | scheduled background work with state kept on disk, e.g. the GitHub issues poller that turns issue changes into `github.issue` events |
+| agent turns | `ctx.agent.start({ resume })` continues a session's conversation; batch runs are headless; transcripts in the dashboard |
 | "Needs you" | one queue for documents to review (comments on lines, approve / rework), forms to fill in, failed routines (retry / cancel) and agent sessions that sent an unseen notification |
 | pools | concurrency and rate limits (`limit`, `perHour`, `perDay`, per-workspace families) that states hold while they run; queued routines show why they wait |
 | security | code is loaded only from disk (config and modules); the API accepts data (inputs, decisions, events on topics marked `external`), binds to localhost, and takes `RUDIMENTARY_TOKEN` for a bearer token |
