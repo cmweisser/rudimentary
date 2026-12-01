@@ -1,7 +1,20 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
-import { api, type Attention, type JobsView, type Json, type JsonSchema, type Overview, type Pool, type ReviewSpec, type Routine, type RoutineDetail, type Session } from "./api.ts";
+import {
+  api,
+  type Attention,
+  type JobsView,
+  type Json,
+  type JsonSchema,
+  type Overview,
+  type Pool,
+  type ReviewSpec,
+  type Routine,
+  type RoutineDetail,
+  type Session,
+  type SpacesView,
+} from "./api.ts";
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
@@ -12,14 +25,16 @@ import { SchemaView } from "./schema.tsx";
 import { ago, Badge, Card, Copy, Disclosure, useAction, useLive } from "./ui.tsx";
 import "@fontsource-variable/inter";
 import "./style.css";
+import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
+import { SpaceHead, SpaceSwitcher, SpaceTag, SpacesContext, SpacesTable, spaceColor, spaceStyle } from "./space.tsx";
 
 /* ------------------------------------------------------------ plumbing */
 
 function useRoute(): string[] {
-  const read = () => location.hash.replace(/^#\/?/, "").split("?")[0]?.split("/").filter(Boolean) ?? [];
-  const [route, setRoute] = useState(read);
+  const [route, setRoute] = useState(() => [currentSpace() ?? "", ...routeParts()]);
   useEffect(() => {
-    const on = () => setRoute(read());
+    // The space is part of the hash too: a switch re-renders everything below App.
+    const on = () => setRoute([currentSpace() ?? "", ...routeParts()]);
     addEventListener("hashchange", on);
     return () => removeEventListener("hashchange", on);
   }, []);
@@ -72,9 +87,10 @@ function ApprovalItem({ item }: { item: Attention }) {
     <article className="attention">
       <div className="attention-head">
         <span className="kind kind-approval">review</span>
+        <SpaceTag space={item.routine?.space} />
         <strong>{item.title}</strong>
         {item.routine && (
-          <a className="muted" href={`#/routines/${item.routine.id}`}>
+          <a className="muted" href={to(`/routines/${item.routine.id}`)}>
             {item.routine.workflow} · {ago(item.createdAt)}
           </a>
         )}
@@ -101,9 +117,10 @@ function Head({ item, kind, label }: { item: Attention; kind: string; label: str
   return (
     <div className="attention-head">
       <span className={`kind kind-${kind}`}>{label}</span>
+      <SpaceTag space={item.routine?.space} />
       <strong>{item.title}</strong>
       {item.routine && (
-        <a className="muted" href={`#/routines/${item.routine.id}`}>
+        <a className="muted" href={to(`/routines/${item.routine.id}`)}>
           {item.routine.title} · {ago(item.createdAt)}
         </a>
       )}
@@ -156,7 +173,7 @@ function InputItem({ item }: { item: Attention }) {
       <Head item={item} kind="approval" label="questions" />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <span className="min-w-0 flex-1 basis-60 text-sm text-muted [overflow-wrap:anywhere] line-clamp-2">{firstLine.replace(/[*_`]/g, "")}</span>
-        <a className="button primary shrink-0" href={`#/answer/${item.id}`}>
+        <a className="button primary shrink-0" href={to(`/answer/${item.id}`)}>
           answer {n} question{n === 1 ? "" : "s"}
         </a>
       </div>
@@ -181,26 +198,26 @@ function AnswerRoute({ id }: { id: string }) {
   if (sent)
     return (
       <p className="pad">
-        Answers sent. <a href="#/">Back to the dashboard</a>
+        Answers sent. <a href={to("/")}>Back to the dashboard</a>
       </p>
     );
   if (!item)
     return (
       <p className="pad">
-        These questions have been answered or withdrawn. <a href="#/">Back to the dashboard</a>
+        These questions have been answered or withdrawn. <a href={to("/")}>Back to the dashboard</a>
       </p>
     );
   const n = questionCount(item);
   return (
     <>
       <div className="page-head">
-        <a href="#/" className="muted">
+        <a href={to("/")} className="muted">
           ← dashboard
         </a>
         <h1>{item.title}</h1>
         {item.routine && (
           <div className="text-sm text-muted">
-            <a href={`#/routines/${item.routine.id}`}>{item.routine.title}</a> · {item.routine.workflow} · asked {ago(item.createdAt)}
+            <a href={to(`/routines/${item.routine.id}`)}>{item.routine.title}</a> · {item.routine.workflow} · asked {ago(item.createdAt)}
           </div>
         )}
       </div>
@@ -246,7 +263,7 @@ function ReviewItem({ item }: { item: Attention }) {
           )}
         </span>
         <span className="spacer" />
-        <a className="button primary" href={`#/review/${item.id}`}>
+        <a className="button primary" href={to(`/review/${item.id}`)}>
           open review
         </a>
       </div>
@@ -277,7 +294,7 @@ function ReviewRoute({ id }: { id: string }) {
   }, [found, item]);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
-  if (!item) return <p className="pad">This review has been answered or withdrawn. <a href="#/">Back to the dashboard</a></p>;
+  if (!item) return <p className="pad">This review has been answered or withdrawn. <a href={to("/")}>Back to the dashboard</a></p>;
   return <ReviewPage item={item} />;
 }
 
@@ -288,8 +305,9 @@ function FailureItem({ item }: { item: Attention }) {
     <article className="attention">
       <div className="attention-head">
         <span className="kind kind-failure">failed</span>
+        <SpaceTag space={item.routine?.space} />
         <strong>{item.title}</strong>
-        <a className="muted" href={`#/routines/${id}`}>
+        <a className="muted" href={to(`/routines/${id}`)}>
           open · {ago(item.createdAt)}
         </a>
       </div>
@@ -344,9 +362,10 @@ function SessionItem({ s }: { s: Session & { routine: Routine | null } }) {
     <article className="attention">
       <div className="attention-head">
         <span className="kind kind-session">agent</span>
+        <SpaceTag space={s.routine?.space} />
         <strong>{s.attention}</strong>
         {s.routine && (
-          <a className="muted" href={`#/routines/${s.routine.id}`}>
+          <a className="muted" href={to(`/routines/${s.routine.id}`)}>
             {s.routine.title} · {ago(s.attentionAt)}
           </a>
         )}
@@ -374,9 +393,11 @@ function RoutineTable({ routines }: { routines: Routine[] }) {
       </thead>
       <tbody>
         {routines.map((r) => (
-          <tr key={r.id} onClick={() => (location.hash = `#/routines/${r.id}`)} className="clickable">
+          <tr key={r.id} onClick={() => (location.hash = to(`/routines/${r.id}`))} className="clickable">
             <td>
-              <div className="title">{r.title}</div>
+              <div className="title">
+                <SpaceTag space={r.space} /> {r.title}
+              </div>
               <div className="muted mono small">
                 {r.id}
                 {r.key ? ` · ${r.key}` : ""}
@@ -410,19 +431,31 @@ function busy(p: Pool): boolean {
 }
 
 /** Only what is going on now: what needs you, what runs, and what is stuck or broken. */
-function Dashboard() {
-  const { data, error } = useLive<Overview>("/api/overview");
+/**
+ * In a space, what is the space's and what is shared (global); across all
+ * spaces, everything. Pools, jobs and triggers are filtered here, routines
+ * and events by the API.
+ */
+function inView(x: { space: string | null }): boolean {
+  const s = currentSpace();
+  return s === undefined || x.space === null || x.space === (s === "global" ? null : s);
+}
+
+function Dashboard({ spaces }: { spaces: SpacesView | undefined }) {
+  const { data, error } = useLive<Overview>(`/api/overview${spaceParam("?")}`);
   const pools = useLive<Pool[]>("/api/pools");
   const jobs = useLive<JobsView>("/api/jobs");
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
+  // Across several spaces the overview shows each space's state, not a mixed list of everyone's routines.
+  const overview = spaces !== undefined && spaces.spaces.length > 0 && currentSpace() === undefined ? spaces : undefined;
   const { items, sessions } = data.attention;
   const count = items.length + sessions.length;
   const order = ["review", "input", "approval"];
-  const tight = pools.data?.filter(busy) ?? [];
+  const tight = pools.data?.filter(inView).filter(busy) ?? [];
   const broken = [
-    ...(jobs.data?.jobs.filter((j) => j.lastError).map((j) => ({ what: `job ${j.name}`, error: j.lastError ?? "", at: j.lastAt })) ?? []),
-    ...(jobs.data?.triggers.filter((t) => t.lastError).map((t) => ({ what: `trigger ${t.name}`, error: t.lastError ?? "", at: t.lastAt })) ?? []),
+    ...(jobs.data?.jobs.filter(inView).filter((j) => j.lastError).map((j) => ({ what: `job ${j.local}`, space: j.space, error: j.lastError ?? "", at: j.lastAt })) ?? []),
+    ...(jobs.data?.triggers.filter(inView).filter((t) => t.lastError).map((t) => ({ what: `trigger ${t.local}`, space: t.space, error: t.lastError ?? "", at: t.lastAt })) ?? []),
   ];
   const dayAgo = Date.now() - 86_400_000;
   const finishedToday = data.recent.filter((r) => r.updatedAt >= dayAgo).length;
@@ -438,11 +471,16 @@ function Dashboard() {
             <strong>{data.active.filter((r) => r.status === "failed").length}</strong> failed
           </span>
         )}
-        <a href="#/routines">
+        {overview && (
+          <span>
+            in <strong>{overview.spaces.length}</strong> space{overview.spaces.length === 1 ? "" : "s"}
+          </span>
+        )}
+        <a href={to("/routines")}>
           <strong>{finishedToday}</strong> finished in 24h
         </a>
         {nextPoll !== null && (
-          <a href="#/jobs">next job run {ago(nextPoll)}</a>
+          <a href={to("/jobs")}>next job run {ago(nextPoll)}</a>
         )}
       </div>
       <Card title={<>Needs you {count > 0 && <span className="count">{count}</span>}</>}>
@@ -456,14 +494,21 @@ function Dashboard() {
         {sessions.map((s) => <SessionItem key={s.id} s={s} />)}
         {items.filter((i) => i.kind === "failure").map((i) => <FailureItem key={i.id} item={i} />)}
       </Card>
-      <Card title="Running now">
-        <RoutineTable routines={data.active} />
-      </Card>
+      {overview ? (
+        <Card title="Spaces" right={<span className="muted small">pick one to see its routines</span>}>
+          <SpacesTable view={overview} />
+        </Card>
+      ) : (
+        <Card title="Running now">
+          <RoutineTable routines={data.active} />
+        </Card>
+      )}
       {broken.length > 0 && (
-        <Card title="Failing jobs and triggers" right={<a href="#/jobs" className="small">all jobs</a>}>
+        <Card title="Failing jobs and triggers" right={<a href={to("/jobs")} className="small">all jobs</a>}>
           {broken.map((b) => (
             <div key={b.what} className="item">
               <div className="item-head">
+                <SpaceTag space={b.space} always={b.space !== null} />
                 <strong>{b.what}</strong>
                 <span className="muted small">{ago(b.at)}</span>
               </div>
@@ -473,7 +518,7 @@ function Dashboard() {
         </Card>
       )}
       {tight.length > 0 && (
-        <Card title="Capacity: full or queued" right={<a href="#/capacity" className="small">all pools</a>}>
+        <Card title="Capacity: full or queued" right={<a href={to("/capacity")} className="small">all pools</a>}>
           <PoolsTable pools={tight} reload={pools.reload} />
         </Card>
       )}
@@ -482,8 +527,8 @@ function Dashboard() {
 }
 
 function RoutinesPage() {
-  const active = useLive<Routine[]>("/api/routines?status=active,failed");
-  const done = useLive<Routine[]>("/api/routines?status=done,cancelled&limit=100");
+  const active = useLive<Routine[]>(`/api/routines?status=active,failed${spaceParam("&")}`);
+  const done = useLive<Routine[]>(`/api/routines?status=done,cancelled&limit=100${spaceParam("&")}`);
   return (
     <>
       <Card title="Active">{active.data ? <RoutineTable routines={active.data} /> : <p className="muted pad">{active.error ?? "Loading…"}</p>}</Card>
@@ -497,7 +542,15 @@ function CapacityPage() {
   return (
     <Card title="Pools">
       {pools.error && <p className="error">{pools.error}</p>}
-      {pools.data ? pools.data.length ? <PoolsTable pools={pools.data} reload={pools.reload} /> : <p className="muted pad">No pools configured.</p> : <p className="muted pad">Loading…</p>}
+      {pools.data ? (
+        pools.data.filter(inView).length ? (
+          <PoolsTable pools={pools.data.filter(inView)} reload={pools.reload} />
+        ) : (
+          <p className="muted pad">No pools configured.</p>
+        )
+      ) : (
+        <p className="muted pad">Loading…</p>
+      )}
     </Card>
   );
 }
@@ -517,20 +570,21 @@ function RoutinePage({ id }: { id: string }) {
   return (
     <>
       <div className="page-head">
-        <a href="#/" className="muted">
+        <a href={to("/")} className="muted">
           ← dashboard
         </a>
         <h1>{r.title}</h1>
         <div className="row">
+          <SpaceTag space={r.space} always />
           <Badge status={r.status} />
           <span>
-            <a href={`#/workflows/${encodeURIComponent(r.workflow)}`}>{r.workflow}</a> · in <strong>{r.stateTitle}</strong> (visit {r.visit})
+            <a href={to(`/workflows/${encodeURIComponent(r.workflow)}`)}>{r.workflow}</a> · in <strong>{r.stateTitle}</strong> (visit {r.visit})
           </span>
           <span className="muted mono small">{r.id}</span>
           {r.key && <span className="muted mono small">key {r.key}</span>}
           {data.parent && (
             <span className="small">
-              started by <a href={`#/routines/${data.parent.id}`}>{data.parent.title}</a>
+              started by <a href={to(`/routines/${data.parent.id}`)}>{data.parent.title}</a>
             </span>
           )}
         </div>
@@ -720,7 +774,11 @@ function RoutinePage({ id }: { id: string }) {
 
 function App() {
   const route = useRoute();
-  const [page, arg] = route;
+  const [, page, arg] = route;
+  const spaces = useLive<SpacesView>("/api/spaces").data;
+  const current = currentSpace();
+  const configured = spaces?.spaces.find((x) => x.name === current);
+  const tint = current === undefined ? undefined : spaceColor(current, configured?.color);
   const nav = [
     ["", "Now"],
     ["routines", "Routines"],
@@ -732,16 +790,18 @@ function App() {
   ] as const;
   const name = arg ? decodeURIComponent(arg) : undefined;
   return (
-    <>
-      <nav>
+    <SpacesContext.Provider value={spaces}>
+      <nav className={tint ? "in-space" : ""} style={tint ? spaceStyle(tint) : undefined}>
         <span className="brand">rudimentary</span>
+        {spaces && spaces.spaces.length > 0 && <SpaceSwitcher view={spaces} />}
         {nav.map(([p, label]) => (
-          <a key={p} href={`#/${p}`} className={(page ?? "") === p ? "active" : ""}>
+          <a key={p} href={to(`/${p}`)} className={(page ?? "") === p ? "active" : ""}>
             {label}
           </a>
         ))}
       </nav>
       <main>
+        <SpaceHead />
         {page === "routines" && name ? (
           <RoutinePage id={name} />
         ) : page === "routines" ? (
@@ -765,10 +825,10 @@ function App() {
         ) : page === "capacity" ? (
           <CapacityPage />
         ) : (
-          <Dashboard />
+          <Dashboard spaces={spaces} />
         )}
       </main>
-    </>
+    </SpacesContext.Provider>
   );
 }
 

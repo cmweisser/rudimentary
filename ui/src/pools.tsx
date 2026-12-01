@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { api, type Limits, type Pool } from "./api.ts";
+import { to } from "./route.ts";
+import { SpaceTag } from "./space.tsx";
 
 const show = (n: number | null) => (n === null ? "∞" : String(n));
 
@@ -65,7 +67,7 @@ export function PoolsTable({ pools, reload }: { pools: Pool[]; reload: () => voi
           return [
             <tr key={p.name}>
               <td>
-                <strong className="mono">{p.name}</strong>
+                <SpaceTag space={p.space} always /> <strong className="mono">{p.local}</strong>
                 {p.description && <div className="muted small">{p.description}</div>}
                 {p.override && (
                   <div className="small warn">
@@ -93,7 +95,7 @@ export function PoolsTable({ pools, reload }: { pools: Pool[]; reload: () => voi
               )}
               <td className="small">
                 {p.queued.map((id) => (
-                  <a key={id} className="mono" href={`#/routines/${id}`}>
+                  <a key={id} className="mono" href={to(`/routines/${id}`)}>
                     {id}{" "}
                   </a>
                 ))}

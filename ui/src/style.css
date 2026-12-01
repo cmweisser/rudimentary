@@ -198,7 +198,7 @@ legend { padding: 0 4px; color: var(--muted); }
 
 .pad-y { padding: 10px 14px; }
 .card > .pad-y + .pad-y { padding-top: 0; }
-.stack { display: flex; flex-direction: column; gap: 6px; }
+.stack:not(table) { display: flex; flex-direction: column; gap: 6px; }
 .pad-y p, .stack p { margin: 0; }
 .card h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 10px 0 2px; }
 .card h3:first-child { margin-top: 0; }
@@ -265,4 +265,31 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .reply-question { border-left-color: var(--accent); }
 .transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; margin: 12px 14px; }
 tr.selected td { background: var(--code); }
+
+/* spaces: a colour per space (--space), set inline from the config */
+nav.in-space { box-shadow: inset 0 -2px 0 var(--space); }
+.space-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--space, var(--muted)); }
+.space-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; padding: 0 7px; border-radius: 9px; white-space: nowrap; vertical-align: 1px; color: color-mix(in oklab, var(--space) 70%, var(--text)); background: color-mix(in oklab, var(--space) 13%, transparent); }
+.space-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--space); }
+a.space-tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px var(--space); }
+.space-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 2px; }
+.space-head strong { font-size: 16px; }
+.space-head .space-dot { width: 10px; height: 10px; }
+.space-cell { display: flex; align-items: center; gap: 8px; }
+table.spaces td:first-child { border-left: 3px solid var(--space); }
+.switcher { position: relative; margin-right: 8px; }
+.switch-button { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px; background: color-mix(in oklab, var(--space) 10%, var(--panel)); border-color: color-mix(in oklab, var(--space) 40%, var(--line)); white-space: nowrap; }
+.switch-button .count { margin-left: 0; }
+.switch-menu { position: fixed; z-index: 10; margin-top: 6px; min-width: 260px; max-width: calc(100vw - 32px); max-height: 70vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); padding: 4px; }
+.switch-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--text); }
+nav .switch-item { color: var(--text); padding: 6px 8px; }
+.switch-item:hover { background: var(--chip); text-decoration: none; }
+.switch-item.on { background: color-mix(in oklab, var(--space) 14%, transparent); }
+.switch-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switch-item .count { margin-left: 0; }
+.count-none { width: 0; }
+.switch-sep { height: 1px; background: var(--line); margin: 4px 2px; }
+@media (max-width: 720px) {
+  .switcher { margin: 0 4px 2px 0; }
+}
 }

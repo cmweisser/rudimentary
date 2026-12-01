@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import { api, type Attention, type DocumentVersion, type ReviewSpec, type ReviewThread, type ThreadReply } from "./api.ts";
+import { to } from "./route.ts";
 
 /* ---------------------------------------------------------------- diff */
 
@@ -176,7 +177,7 @@ export function ReviewPage({ item }: { item: Attention }) {
     api(`/api/attention/${item.id}/resolve`, { decision, comment: draft.comment, threads: draft.threads }).then(
       () => {
         saveDraft(item.id, null);
-        location.hash = item.routineId ? `#/routines/${item.routineId}` : "#/";
+        location.hash = to(item.routineId ? `/routines/${item.routineId}` : "/");
       },
       (e: unknown) => {
         setError(e instanceof Error ? e.message : String(e));
@@ -196,7 +197,7 @@ export function ReviewPage({ item }: { item: Attention }) {
   return (
     <>
       <div className="page-head">
-        <a href={item.routineId ? `#/routines/${item.routineId}` : "#/"} className="muted">
+        <a href={to(item.routineId ? `/routines/${item.routineId}` : "/")} className="muted">
           ← {item.routine?.title ?? "routine"}
         </a>
         <h1>{item.title}</h1>

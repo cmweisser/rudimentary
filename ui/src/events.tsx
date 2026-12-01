@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { EventRow, Json, Topic } from "./api.ts";
 import { duration } from "./journey.tsx";
 import { ago, Card, copyText, hue, TopicLink, useLive } from "./ui.tsx";
+import { currentSpace, spaceParam, to } from "./route.ts";
+import { SpaceTag } from "./space.tsx";
 
 /* ------------------------------------------------------------- the gist */
 
@@ -160,7 +162,7 @@ function TopicChip({ name }: { name: string }) {
 function RoutineChip({ id }: { id: string }) {
   return (
     <a
-      href={`#/routines/${id}`}
+      href={to(`/routines/${id}`)}
       onClick={(e) => e.stopPropagation()}
       className="rounded bg-chip px-1.5 py-px font-mono text-[11px] text-accent hover:no-underline hover:ring-1 hover:ring-accent"
       title="open routine"
@@ -187,6 +189,12 @@ function EventLine({ e, selected, onSelect }: { e: EventRow; selected: boolean; 
         <TopicChip name={e.topic} />
       </span>
       <span className="col-span-2 flex min-w-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap sm:col-span-1">
+        {/* Across spaces, which space it came from; in a space, which events are global. */}
+        {(currentSpace() === undefined ? e.space !== null : e.space === null) && (
+          <span className="shrink-0">
+            <SpaceTag space={e.space} always />
+          </span>
+        )}
         {g.move && (
           <span className="shrink-0 text-sm">
             <span className="text-muted">{g.move[0]}</span> <span className="text-muted">→</span> <span className="font-medium">{g.move[1]}</span>
@@ -405,7 +413,7 @@ export function EventsPage() {
   /** While set, newer events wait behind a "N new" button so the list holds still. */
   const [cutoff, setCutoff] = useState<number | null>(null);
   const topics = useLive<Topic[]>("/api/topics");
-  const { data, error } = useLive<EventRow[]>(`/api/events?limit=${String(limit)}${topic ? `&topic=${encodeURIComponent(topic)}` : ""}`);
+  const { data, error } = useLive<EventRow[]>(`/api/events?limit=${String(limit)}${topic ? `&topic=${encodeURIComponent(topic)}` : ""}${spaceParam("&")}`);
   const all = useMemo(() => data ?? [], [data]);
   const latest = all[0]?.seq ?? 0;
 

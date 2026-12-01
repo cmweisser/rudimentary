@@ -5,6 +5,8 @@ import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
 import { StateMap } from "./statemap.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
+import { currentSpace, spaceParam, to } from "./route.ts";
+import { SpaceTag } from "./space.tsx";
 
 /* --------------------------------------------------------------- shared */
 
@@ -74,7 +76,7 @@ export function WorkflowsPage() {
         </thead>
         <tbody>
           {data.map((w) => (
-            <tr key={w.name} className="clickable" onClick={() => (location.hash = `#/workflows/${encodeURIComponent(w.name)}`)}>
+            <tr key={w.name} className="clickable" onClick={() => (location.hash = to(`/workflows/${encodeURIComponent(w.name)}`))}>
               <td>
                 <div className="title">{w.title}</div>
                 <div className="muted small mono">{w.name}</div>
@@ -107,12 +109,12 @@ export function WorkflowPage({ name }: { name: string }) {
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const w = data.find((x) => x.name === name);
-  if (!w) return <p className="pad">Unknown workflow {name}. <a href="#/workflows">All workflows</a></p>;
+  if (!w) return <p className="pad">Unknown workflow {name}. <a href={to("/workflows")}>All workflows</a></p>;
   const triggers = jobs.data?.triggers.filter((t) => t.workflow === w.name) ?? [];
   return (
     <>
       <div className="page-head">
-        <a href="#/workflows" className="muted">
+        <a href={to("/workflows")} className="muted">
           ← workflows
         </a>
         <h1>{w.title}</h1>
@@ -202,7 +204,7 @@ export function WorkflowPage({ name }: { name: string }) {
           onSubmit={(input) =>
             run(async () => {
               const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: w.name, input, ...(key ? { key } : {}) });
-              location.hash = `#/routines/${res.routine.id}`;
+              location.hash = to(`/routines/${res.routine.id}`);
             })
           }
           extra={
@@ -242,14 +244,15 @@ function JobRow({ j, topics }: { j: JobInfo; topics: Topic[] | undefined }) {
   return (
     <div className="item">
       <div className="item-head">
-        <strong>{j.name}</strong>
+        <SpaceTag space={j.space} always />
+        <strong>{j.local}</strong>
         <span className="muted small mono">{j.job}</span>
         <span className="badge">{scheduleLabel(j.schedule)}</span>
         <span className="spacer" />
         <span className="small muted">
           last {ago(j.lastAt)} · next {ago(j.nextAt)} · {j.runs} runs
         </span>
-        <button disabled={busy} onClick={() => run(() => api(`/api/jobs/${j.name}/run`, {}))}>
+        <button disabled={busy} onClick={() => run(() => api(`/api/jobs/${encodeURIComponent(j.name)}/run`, {}))}>
           run now
         </button>
       </div>
@@ -279,12 +282,13 @@ function TriggerRow({ t, topics, workflows }: { t: TriggerInfo; topics: Topic[] 
   return (
     <div className="item">
       <div className="item-head">
-        <strong>{t.name}</strong>
+        <SpaceTag space={t.space} always />
+        <strong>{t.local}</strong>
         <span className="small">
           {t.kind === "event" ? "on" : ""} <TriggerOn t={t} />
         </span>
         <span className="small">
-          → starts <a href={`#/workflows/${encodeURIComponent(t.workflow)}`}>{wf?.title ?? t.workflow}</a>
+          → starts <a href={to(`/workflows/${encodeURIComponent(t.workflow)}`)}>{wf?.title ?? t.workflow}</a>
         </span>
         <span className="spacer" />
         <span className="small muted">
@@ -323,17 +327,24 @@ export function JobsPage() {
   const workflows = useLive<Workflow[]>("/api/workflows");
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
+  // In a space: its own first, then the global ones it shares with every space.
+  const s = currentSpace();
+  const mine = (x: { space: string | null }) => s === undefined || x.space === (s === "global" ? null : s) || x.space === null;
+  const order = (a: { space: string | null; name: string }, b: { space: string | null; name: string }) =>
+    Number(a.space === null) - Number(b.space === null) || (a.space ?? "").localeCompare(b.space ?? "") || a.name.localeCompare(b.name);
+  const jobs = data.jobs.filter(mine).sort(order);
+  const triggers = data.triggers.filter(mine).sort(order);
   return (
     <>
       <Card title="Jobs">
-        {data.jobs.length === 0 && <p className="muted pad">No jobs configured.</p>}
-        {data.jobs.map((j) => (
+        {jobs.length === 0 && <p className="muted pad">No jobs configured.</p>}
+        {jobs.map((j) => (
           <JobRow key={j.name} j={j} topics={topics.data} />
         ))}
       </Card>
       <Card title="Triggers">
-        {data.triggers.length === 0 && <p className="muted pad">No triggers configured.</p>}
-        {data.triggers.map((t) => (
+        {triggers.length === 0 && <p className="muted pad">No triggers configured.</p>}
+        {triggers.map((t) => (
           <TriggerRow key={t.name} t={t} topics={topics.data} workflows={workflows.data} />
         ))}
       </Card>
@@ -359,7 +370,7 @@ export function TopicsPage() {
         </thead>
         <tbody>
           {data.map((t) => (
-            <tr key={t.name} className="clickable" onClick={() => (location.hash = `#/topics/${encodeURIComponent(t.name)}`)}>
+            <tr key={t.name} className="clickable" onClick={() => (location.hash = to(`/topics/${encodeURIComponent(t.name)}`))}>
               <td>
                 <div className="mono">{t.name}</div>
                 {t.description && <div className="small muted">{t.description}</div>}
@@ -377,15 +388,15 @@ export function TopicsPage() {
 
 export function TopicPage({ name }: { name: string }) {
   const { data, error } = useLive<Topic[]>("/api/topics");
-  const events = useLive<EventRow[]>(`/api/events?limit=50&topic=${encodeURIComponent(name)}`);
+  const events = useLive<EventRow[]>(`/api/events?limit=50&topic=${encodeURIComponent(name)}${spaceParam("&")}`);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const t = data.find((x) => x.name === name);
-  if (!t) return <p className="pad">Unknown topic {name}. <a href="#/topics">All topics</a></p>;
+  if (!t) return <p className="pad">Unknown topic {name}. <a href={to("/topics")}>All topics</a></p>;
   return (
     <>
       <div className="page-head">
-        <a href="#/topics" className="muted">
+        <a href={to("/topics")} className="muted">
           ← topics
         </a>
         <h1 className="mono">{t.name}</h1>

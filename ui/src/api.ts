@@ -31,6 +31,8 @@ export interface Routine {
   attempts: number;
   priority: number;
   parentId: string | null;
+  /** null: global. */
+  space: string | null;
   createdAt: number;
   updatedAt: number;
   waiting: { id: string; kind: string; spec: Json; dueAt: number | null; progress: Json; since: number }[];
@@ -86,6 +88,10 @@ export interface Limits {
 
 export interface Pool {
   name: string;
+  /** The space that declared it; null: global. */
+  space: string | null;
+  /** Its name as the config writes it (without the space). */
+  local: string;
   family: string;
   description: string;
   configured: Limits;
@@ -193,11 +199,15 @@ export interface EventRow {
   topic: string;
   payload: Json;
   source: string;
+  /** null: global, seen by every space. */
+  space: string | null;
   at: number;
 }
 
 export interface JobInfo {
   name: string;
+  local: string;
+  space: string | null;
   job: string;
   description: string;
   schedule: Json;
@@ -212,6 +222,8 @@ export interface JobInfo {
 
 export interface TriggerInfo {
   name: string;
+  local: string;
+  space: string | null;
   workflow: string;
   description: string;
   kind: "event" | "schedule";
@@ -220,6 +232,29 @@ export interface TriggerInfo {
   lastAt: number | null;
   lastError: string | null;
   runs: number;
+}
+
+export interface SpaceCounts {
+  active: number;
+  failed: number;
+  queued: number;
+  attention: number;
+  sessions: number;
+  slots: number;
+  failingJobs: number;
+}
+
+export interface SpaceSummary extends SpaceCounts {
+  name: string;
+  title: string;
+  description: string;
+  color: string | null;
+}
+
+export interface SpacesView {
+  spaces: SpaceSummary[];
+  /** Routines, jobs and pools in no space. */
+  global: SpaceCounts;
 }
 
 export interface JobsView {

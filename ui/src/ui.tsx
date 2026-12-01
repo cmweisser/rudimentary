@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, subscribe, type Json, type Party } from "./api.ts";
+import { to } from "./route.ts";
 
 /* ------------------------------------------------------------ plumbing */
 
@@ -138,7 +139,7 @@ export function hue(topic: string): number {
 /** A topic name that links to its page (schema, publishers, recent events). */
 export function TopicLink({ name }: { name: string }) {
   return (
-    <a className={`chip mono hue hue-${String(hue(name))}`} href={`#/topics/${encodeURIComponent(name)}`} onClick={(e) => e.stopPropagation()}>
+    <a className={`chip mono hue hue-${String(hue(name))}`} href={to(`/topics/${encodeURIComponent(name)}`)} onClick={(e) => e.stopPropagation()}>
       {name}
     </a>
   );
@@ -146,7 +147,7 @@ export function TopicLink({ name }: { name: string }) {
 
 /** Who publishes or consumes a topic, linked where there is a page for it. */
 export function PartyLink({ p }: { p: Party }) {
-  const href = p.kind === "workflow" ? `#/workflows/${encodeURIComponent(p.name)}` : p.kind === "job" || p.kind === "trigger" ? `#/jobs` : null;
+  const href = p.kind === "workflow" ? to(`/workflows/${encodeURIComponent(p.name)}`) : p.kind === "job" || p.kind === "trigger" ? to("/jobs") : null;
   const label = (
     <>
       <span className="muted small">{p.kind}</span> {p.name}
