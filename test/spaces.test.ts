@@ -282,6 +282,21 @@ describe("spaces", () => {
     expect(held(b3)).toEqual([]);
   });
 
+  it("lists a held pool that the config no longer declares instead of failing", async () => {
+    const dataDir = tempDir();
+    const before = runtime(cfg({ pools: [pool("agents", {}), pool("agents/*", { limit: 1 })] }), { dataDir });
+    before.start();
+    const id = before.engine.start("work", { input: {} }, "test").routine.id;
+    await until(() => before.store.leases.held({ routineId: id }).length === 1, "admitted");
+    before.store.leases.insert({ id: "old", pool: "agents/whatnow", routineId: id, visit: 1, scope: "visit", acquiredAt: Date.now(), releasedAt: null });
+    await before.stop();
+    const rt = track(runtime(cfg(), { dataDir }));
+    rt.start();
+    const old = rt.engine.pools.usage().find((p) => p.name === "agents/whatnow");
+    expect(old).toMatchObject({ configured: { limit: null }, held: [expect.objectContaining({ routineId: id })] });
+    expect(old?.description).toMatch(/no longer declared/);
+  });
+
   it("starts child routines in the parent's space and nowhere else", async () => {
     const rt = track(runtime(cfg({ pools: [pool("agents", {})] })));
     rt.start();

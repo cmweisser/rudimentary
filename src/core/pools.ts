@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { PoolDef } from "./define.ts";
 import { isRecord, toJson, type Json } from "./json.ts";
 import type { LeaseRecord, RoutineRecord, WaitRecord } from "./model.ts";
-import { Invalid, type Registry } from "./registry.ts";
+import { Invalid, type RegisteredPool, type Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock } from "../ports/system.ts";
 
@@ -146,14 +146,27 @@ export class Pools {
   }
 
   configured(pool: string): Limits {
-    const def: PoolDef = this.registry.pool(pool);
+    const def: PoolDef = this.def(pool);
     return { limit: def.limit ?? null, perHour: def.perHour ?? null, perDay: def.perDay ?? null };
+  }
+
+  /**
+   * A pool's definition. Leases can outlive their pool's declaration (the
+   * config changed while a routine held a slot); such a pool is shown, without
+   * limits, until its last lease is released, instead of breaking the listing.
+   */
+  private def(pool: string): RegisteredPool {
+    try {
+      return this.registry.pool(pool);
+    } catch {
+      return { name: pool, local: pool, space: null, description: "no longer declared; held from before the config changed" };
+    }
   }
 
   /** Limits as configured, with an unexpired override (for this pool, or else its family) on top. */
   limits(pool: string, now = this.clock.now()): Limits {
     const base = this.configured(pool);
-    const o = this.override(pool, now) ?? this.override(this.registry.pool(pool).name, now);
+    const o = this.override(pool, now) ?? this.override(this.def(pool).name, now);
     if (!o) return base;
     return {
       limit: o.limit === undefined ? base.limit : o.limit,
@@ -190,7 +203,7 @@ export class Pools {
     for (const { wait } of queue) for (const r of slotRequests(wait.spec)) names.add(r.pool);
     for (const n of this.registry.pools.keys()) if (n.endsWith("/*")) names.add(n);
     return [...names].sort().map((name) => {
-      const family = this.registry.pool(name);
+      const family = this.def(name);
       const concrete = !name.endsWith("/*");
       return {
         name,
