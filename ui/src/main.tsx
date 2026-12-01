@@ -807,7 +807,7 @@ function App() {
         ) : page === "routines" ? (
           <RoutinesPage />
         ) : page === "review" && name ? (
-          <ReviewRoute id={name} />
+          <ReviewRoute key={name} id={name} />
         ) : page === "answer" && name ? (
           <AnswerRoute id={name} />
         ) : page === "workflows" && name ? (
