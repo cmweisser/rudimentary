@@ -360,6 +360,29 @@ the status of all its open sessions in one call (for ais: one `ais state`),
 stores it, and puts a session on the dashboard when the agent called
 `ais notify` and you have not looked yet, with the command to switch to it.
 
+**`agentTurn`** wraps one turn: it registers the signal wait, starts (or
+resumes) the session, and waits for whichever comes first, the signal or the
+session's end. After the signal it waits for the session to close: up to
+`settle` (default 10m for batch, then it stops the session), or for as long as
+the human keeps an interactive pane open. A session must have ended before the
+next turn can resume it, which is why it waits.
+
+```ts
+const turn = z.object({ outcome: z.enum(["done", "question"]), summary: z.string() });
+const r = await agentTurn(ctx, {
+  profile: "claude", mode: "batch", description: `turn ${n}`, resume: ctx.data.session,
+  prompt: `… When you are done, run: ${ctx.signalCommand("turn")} --data '{"outcome":"done","summary":"…"}'`,
+  schema: turn,                 // TurnSpec<T>: AgentStart + signal? (default "turn"), schema, settle?
+});
+// TurnResult<T>: { session, value: T | null, exitCode }; value null: it ended without signalling
+```
+
+The same call with `mode: "interactive"` and `resume` is a **take-over**:
+the conversation so far opens in a tmux window (ais), you talk to the agent,
+and the routine moves on when it sends the signal and you close the pane.
+Offer it as an option on any approval, review or form that sits between two
+turns.
+
 `ctx.agent.stop(sessionId)` stops a session if its runner can (the ais runner
 closes its tmux pane). Cancelling a routine stops all its open sessions.
 
@@ -627,6 +650,49 @@ const pr = await ctx.step("view", () => pulls.view(ctx, prUrl));  // state, head
 const d = await ctx.step("diff", () => pulls.diff(ctx, prUrl));    // { diff, files, truncated }; maxLines (6000) cuts at a whole file
 ```
 
+A PR loop that should work for any repository, without a `github-pulls`
+job per repo, waits on the **`github.pr-activity`** wait instead (one `gh
+pr view` a minute while it waits):
+
+```ts
+import { prSnapshot, OWN_MARKER, type PrActivity } from "rudimentary/modules/github";
+
+const snap = await ctx.step("snapshot", () => prSnapshot(ctx, prUrl));     // { seen, checks, state }
+const r = await ctx.wait.custom("github.pr-activity", { url: prUrl, seen: snap.seen, after: turnEndedAt });
+const { events, seen } = (r.timedOut ? { events: [], seen: snap.seen } : r.value) as PrActivity;
+```
+
+It resolves with the `PrEvent`s since `seen`: reviews and comments, except
+those carrying `OWN_MARKER` (`<!-- rudimentary -->`, which the agent puts on
+what it writes) or older than `after`; CI results; merged, closed, reopened.
+
+### Jira
+
+`rudimentary/modules/jira` talks to Jira Cloud's REST API (v2, so
+descriptions and comments are wiki-markup strings) with an API token:
+`JIRA_EMAIL` and `JIRA_API_TOKEN`, or `JIRA_API_TOKEN_FILE` naming a file
+that holds the token (for a server started by launchd, which has no shell
+environment).
+
+```ts
+import jiraModule, { jira, jiraIssues, renderIssue, type JiraIssueEvent } from "rudimentary/modules/jira";
+
+const j = jira({ site: "acme.atlassian.net" });
+const issue = await ctx.step("read", () => j.issue("QT-7"));   // description, parent, subtasks, links (with status), comments
+const prompt = renderIssue(issue);                              // the same as Markdown, for an agent
+await ctx.step("start", () => j.transition("QT-7", "In Progress")); // a transition's name or its target status
+await ctx.step("hand-off", () => j.comment("QT-7", markdown));  // converted to wiki markup
+const key = await ctx.step("follow-up", () => j.create({ project: "QT", type: "Task", summary, description }));
+await ctx.step("link", () => j.link("Relates", key, "QT-7"));
+
+// a poller: one JQL, jira.issue events (appeared, status, updated, gone)
+jobs: [job("my-tickets", jiraIssues, { config: { site: "acme.atlassian.net", jql: "assignee = currentUser() AND updated >= -30d" }, schedule: { every: "5m" } })],
+```
+
+`JiraIssueEvent` carries `statusCategory` (`new`, `indeterminate`, `done`),
+which is the same across projects, so `where: { key, statusCategory: "done" }`
+works whatever a project calls its statuses.
+
 ## Wait providers
 
 A wait kind resolved by polling. Modules contribute them; routines use them
@@ -784,7 +850,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `InputRequest`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
 | `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
 | `EventHandler` | [Event handlers](#event-handlers) |
-| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus` | [Agents](#agents), [Runners](#runners) |
+| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult` | [Agents](#agents), [Runners](#runners) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
 | `JobDef`, `JobContext`, `JobInstance` | [Jobs](#jobs) |
@@ -795,5 +861,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, and `z` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, and `z` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.
