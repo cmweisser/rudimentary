@@ -12,6 +12,7 @@ import {
   z,
   type Config,
 } from "../src/sdk/index.ts";
+import { createHttpServer } from "../src/adapters/http/server.ts";
 import { runtime, tempDir, until } from "./helpers.ts";
 
 type Rt = ReturnType<typeof runtime>;
@@ -323,5 +324,49 @@ describe("spaces", () => {
     expect(() => runtime(cfg({ spaces: [space("a", { pools: [pool("x:y", {})] })] }))).toThrow(/reserved for spaces/);
     // A pool used by a workflow may be declared in a space only.
     expect(() => runtime(cfg({ pools: [], spaces: [space("a", { pools: [pool("agents", {})] })] }))).not.toThrow();
+  });
+});
+
+describe("spaces over http", () => {
+  it("filters routines, attention and events by space, and counts each space", async () => {
+    const ask = defineWorkflow({
+      name: "ask",
+      input: z.object({}),
+      initial: "ask",
+      states: {
+        ask: { next: ["done"], run: (ctx) => ctx.wait.approval({ title: "ok?", options: ["yes"] }).then(() => "done" as const) },
+        done: { terminal: true },
+      },
+    });
+    const rt = track(runtime(cfg({ modules: [mod, defineModule({ name: "ask", workflows: [ask] })] })));
+    rt.start();
+    const app = createHttpServer(rt);
+    const post = (url: string, payload: object) => app.inject({ method: "POST", url, payload });
+    const get = async <T>(url: string) => (await app.inject({ method: "GET", url })).json<T>();
+
+    expect((await post("/api/routines", { workflow: "ask", input: {}, space: "a" })).statusCode).toBe(201);
+    expect((await post("/api/routines", { workflow: "ask", input: {} })).statusCode).toBe(201);
+    expect((await post("/api/routines", { workflow: "ask", input: {}, space: "zzz" })).statusCode).toBe(400);
+    await until(() => rt.store.attention.list({ status: "open" }).length === 2, "two approvals");
+
+    const inA = await get<{ space: string | null }[]>("/api/routines?space=a");
+    expect(inA.map((r) => r.space)).toEqual(["a"]);
+    expect((await get<{ space: string | null }[]>("/api/routines?space=global")).map((r) => r.space)).toEqual([null]);
+    expect(await get<unknown[]>("/api/routines")).toHaveLength(2);
+    expect((await get<{ items: unknown[] }>("/api/attention?space=a")).items).toHaveLength(1);
+    expect((await get<{ items: unknown[] }>("/api/attention?space=b")).items).toHaveLength(0);
+    expect((await app.inject({ method: "GET", url: "/api/routines?space=zzz" })).statusCode).toBe(400);
+
+    const spaces = await get<{ spaces: { name: string; title: string; color: string | null; active: number; attention: number }[]; global: { active: number } }>("/api/spaces");
+    expect(spaces.spaces.map((s) => [s.name, s.title, s.color, s.active, s.attention])).toEqual([
+      ["a", "Project A", "teal", 1, 1],
+      ["b", "b", null, 0, 0],
+    ]);
+    expect(spaces.global.active).toBe(1);
+
+    rt.bus.publish("ping", { n: 1 }, "test", { space: "b" });
+    rt.bus.publish("ping", { n: 2 }, "test");
+    const pingsInA = await get<{ space: string | null }[]>("/api/events?topic=ping&space=a");
+    expect(pingsInA.map((e) => e.space)).toEqual([null]);
   });
 });

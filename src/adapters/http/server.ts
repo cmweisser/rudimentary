@@ -6,7 +6,7 @@ import type { Bus } from "../../core/bus.ts";
 import type { Changes } from "../../core/changes.ts";
 import { parseDuration } from "../../core/duration.ts";
 import type { Engine } from "../../core/engine.ts";
-import type { Queries } from "../../core/queries.ts";
+import type { Queries, SpaceFilter } from "../../core/queries.ts";
 import { Invalid, NotFound } from "../../core/registry.ts";
 import type { Scheduler } from "../../core/scheduler.ts";
 
@@ -28,6 +28,7 @@ const startBody = z.object({
   key: z.string().optional(),
   title: z.string().optional(),
   priority: z.number().int().optional(),
+  space: z.string().optional(),
 });
 const transitionBody = z.object({ to: z.string(), force: z.boolean().optional(), reason: z.string().optional() });
 const priorityBody = z.object({ priority: z.number().int() });
@@ -41,10 +42,12 @@ const overrideBody = z.object({
   until: z.number().optional(),
   clear: z.boolean().optional(),
 });
-const eventBody = z.object({ topic: z.string(), payload: z.unknown() });
+const eventBody = z.object({ topic: z.string(), payload: z.unknown(), space: z.string().optional() });
 const signalBody = z.object({ name: z.string(), data: z.json().optional() });
-const routineQuery = z.object({ status: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
-const eventQuery = z.object({ topic: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
+/** `?space=<name>`, or `?space=global` for what belongs to no space; left out: every space. */
+const spaceQuery = z.object({ space: z.string().optional() });
+const routineQuery = spaceQuery.extend({ status: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
+const eventQuery = spaceQuery.extend({ topic: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
 
 const STATUSES = ["active", "failed", "done", "cancelled"] as const;
 
@@ -76,16 +79,26 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     });
   }
 
-  app.get("/api/overview", () => d.queries.overview());
+  /** The space a query names: undefined (all), null (`global`), or a known space. */
+  const spaceOf = (req: FastifyRequest): SpaceFilter => {
+    const { space } = spaceQuery.parse(req.query);
+    if (space === undefined || space === "") return undefined;
+    if (space === "global") return null;
+    return d.engine.space(space);
+  };
+
+  app.get("/api/spaces", () => d.queries.spaces());
+  app.get("/api/overview", (req) => d.queries.overview(spaceOf(req)));
   app.get("/api/workflows", () => d.queries.workflows());
   app.get("/api/topics", () => d.queries.topics());
   app.get("/api/jobs", () => d.queries.jobs());
-  app.get("/api/attention", () => d.queries.attention());
+  app.get("/api/attention", (req) => d.queries.attention(spaceOf(req)));
 
   app.get("/api/routines", (req) => {
     const q = routineQuery.parse(req.query);
     const status = q.status?.split(",").filter((s): s is (typeof STATUSES)[number] => (STATUSES as readonly string[]).includes(s));
-    return d.queries.routines({ ...(status ? { status } : {}), ...(q.limit ? { limit: q.limit } : {}) });
+    const space = spaceOf(req);
+    return d.queries.routines({ ...(status ? { status } : {}), ...(q.limit ? { limit: q.limit } : {}), ...(space === undefined ? {} : { space }) });
   });
 
   app.get<{ Params: { id: string } }>("/api/routines/:id", (req) => {
@@ -98,7 +111,13 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     const b = startBody.parse(req.body);
     const res = d.engine.start(
       b.workflow,
-      { input: b.input, ...(b.key ? { key: b.key } : {}), ...(b.title ? { title: b.title } : {}), ...(b.priority === undefined ? {} : { priority: b.priority }) },
+      {
+        input: b.input,
+        ...(b.key ? { key: b.key } : {}),
+        ...(b.title ? { title: b.title } : {}),
+        ...(b.priority === undefined ? {} : { priority: b.priority }),
+        ...(b.space ? { space: b.space } : {}),
+      },
       by(req),
     );
     return reply.code(res.created ? 201 : 200).send(res);
@@ -172,11 +191,15 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     return d.engine.pools.usage().find((p) => p.name === b.pool) ?? null;
   });
 
-  app.get("/api/events", (req) => d.queries.events(stripUndefined(eventQuery.parse(req.query))));
+  app.get("/api/events", (req) => {
+    const q = eventQuery.parse(req.query);
+    const space = spaceOf(req);
+    return d.queries.events({ ...stripUndefined({ topic: q.topic, limit: q.limit }), ...(space === undefined ? {} : { space }) });
+  });
 
   app.post("/api/events", (req) => {
     const b = eventBody.parse(req.body);
-    const e = d.bus.publish(b.topic, b.payload, by(req), { external: true });
+    const e = d.bus.publish(b.topic, b.payload, by(req), { external: true, space: b.space ?? null });
     return { seq: e.seq };
   });
 

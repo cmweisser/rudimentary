@@ -4,6 +4,12 @@ import type { RoutineRecord } from "./model.ts";
 import type { Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 
+/**
+ * Which space a read is about: a space's name, `null` for global only, or
+ * `undefined` for everything.
+ */
+export type SpaceFilter = string | null | undefined;
+
 /** Read models for the API and dashboard. Nothing here changes state. */
 export class Queries {
   private readonly store: Store;
@@ -33,8 +39,46 @@ export class Queries {
     };
   }
 
-  routines(filter: { status?: RoutineRecord["status"][]; limit?: number } = {}) {
-    return this.store.routines.list(filter).map((r) => this.routineSummary(r));
+  routines(filter: { status?: RoutineRecord["status"][]; space?: SpaceFilter; limit?: number } = {}) {
+    const { space, ...rest } = filter;
+    return this.store.routines.list({ ...rest, ...(space === undefined ? {} : { space }) }).map((r) => this.routineSummary(r));
+  }
+
+  /**
+   * Every space with what is going on in it, for the space switcher and the
+   * overview of all spaces; `global` counts routines that belong to none.
+   */
+  spaces() {
+    const open = this.store.routines.list({ status: ["active", "failed"], limit: 5000 });
+    const attention = this.attention();
+    const queued = new Set(this.store.waits.pending({ kind: "slot" }).map((w) => w.routineId));
+    const schedules = new Map(this.store.schedules.list().map((s) => [s.name, s]));
+    const held = this.store.leases.held();
+    const counts = (space: string | null) => {
+      const mine = open.filter((r) => r.space === space);
+      const ids = new Set(mine.map((r) => r.id));
+      return {
+        active: mine.filter((r) => r.status === "active").length,
+        failed: mine.filter((r) => r.status === "failed").length,
+        queued: mine.filter((r) => queued.has(r.id)).length,
+        attention:
+          attention.items.filter((a) => (a.routine?.space ?? null) === space).length +
+          attention.sessions.filter((x) => (x.routine?.space ?? null) === space).length,
+        sessions: this.store.sessions.list({ open: true }).filter((x) => ids.has(x.routineId)).length,
+        slots: held.filter((l) => ids.has(l.routineId)).length,
+        failingJobs: [...this.registry.jobs.values()].filter((j) => j.space === space && schedules.get(`job:${j.name}`)?.lastError).length,
+      };
+    };
+    return {
+      spaces: [...this.registry.spaces.values()].map((sp) => ({
+        name: sp.name,
+        title: sp.title ?? sp.name,
+        description: sp.description ?? "",
+        color: sp.color ?? null,
+        ...counts(sp.name),
+      })),
+      global: counts(null),
+    };
   }
 
   routine(id: string) {
@@ -60,15 +104,17 @@ export class Queries {
   }
 
   /** Everything that needs the human: open approvals and failures, and agent sessions asking for input. */
-  attention() {
-    const items = this.store.attention.list({ status: "open" }).map((a) => ({
-      ...a,
-      routine: a.routineId ? (this.store.routines.get(a.routineId) ?? null) : null,
-    }));
+  attention(space?: SpaceFilter) {
+    const inSpace = (r: RoutineRecord | null) => space === undefined || (r?.space ?? null) === space;
+    const items = this.store.attention
+      .list({ status: "open" })
+      .map((a) => ({ ...a, routine: a.routineId ? (this.store.routines.get(a.routineId) ?? null) : null }))
+      .filter((a) => inSpace(a.routine));
     const sessions = this.store.sessions
       .list({ open: true })
       .filter((s) => s.attention !== null)
-      .map((s) => ({ ...s, routine: this.store.routines.get(s.routineId) ?? null }));
+      .map((s) => ({ ...s, routine: this.store.routines.get(s.routineId) ?? null }))
+      .filter((s) => inSpace(s.routine));
     return { items, sessions };
   }
 
@@ -76,6 +122,8 @@ export class Queries {
     const schedules = new Map(this.store.schedules.list().map((s) => [s.name, s]));
     const jobs = [...this.registry.jobs.values()].map((j) => ({
       name: j.name,
+      local: j.local,
+      space: j.space,
       job: j.job.name,
       description: j.job.description ?? "",
       schedule: j.schedule,
@@ -87,6 +135,8 @@ export class Queries {
     }));
     const triggers = [...this.registry.triggers.values()].map((t) => ({
       name: t.name,
+      local: t.local,
+      space: t.space,
       workflow: t.workflow,
       description: t.description ?? "",
       kind: "event" in t.on ? ("event" as const) : ("schedule" as const),
@@ -129,14 +179,17 @@ export class Queries {
     }));
   }
 
-  events(filter: { topic?: string; limit?: number }) {
-    return this.store.events.recent(filter);
+  /** With a space: its events and global ones. */
+  events(filter: { topic?: string; space?: SpaceFilter; limit?: number }) {
+    const { space, ...rest } = filter;
+    return this.store.events.recent({ ...rest, ...(space === undefined ? {} : { space }) });
   }
 
-  overview() {
-    const active = this.routines({ status: ["active", "failed"] });
-    const recent = this.store.routines.list({ status: ["done", "cancelled"], limit: 20 }).map((r) => this.routineSummary(r));
-    return { active, recent, attention: this.attention(), modules: this.registry.modules };
+  overview(space?: SpaceFilter) {
+    const where = space === undefined ? {} : { space };
+    const active = this.routines({ status: ["active", "failed"], ...where });
+    const recent = this.store.routines.list({ status: ["done", "cancelled"], limit: 20, ...where }).map((r) => this.routineSummary(r));
+    return { active, recent, attention: this.attention(space), modules: this.registry.modules };
   }
 }
 

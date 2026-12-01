@@ -280,6 +280,13 @@ export class Engine {
     return { session, text };
   }
 
+  /** A space's name, checked against the config (unknown names are refused). */
+  space(name: string): string {
+    const sp = this.d.registry.space(name);
+    if (!sp) throw new Invalid(`unknown space: ${name}`);
+    return sp.name;
+  }
+
   setPriority(id: string, priority: number, by: string): void {
     const r = this.mustGet(id);
     if (!Number.isInteger(priority)) throw new Invalid("priority must be a whole number");

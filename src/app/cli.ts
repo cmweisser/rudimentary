@@ -11,10 +11,10 @@ const HELP = `rudimentary — durable workflow state machines for agent routines
 usage:
   rudimentary start [--config FILE] [--data DIR] [--host H] [--port N]
       run the engine, scheduler, API and dashboard in one process
-  rudimentary status
-      routines that are active or failed, and what needs you
-  rudimentary run WORKFLOW [--input JSON] [--key KEY]
-      start a routine
+  rudimentary status [--space S]
+      routines that are active or failed, and what needs you, by space
+  rudimentary run WORKFLOW [--input JSON] [--key KEY] [--space S]
+      start a routine (in a space; default global)
   rudimentary show ROUTINE [--json]
       a routine's state, what it waits for (with the data a signal must carry),
       its documents and its sessions
@@ -27,11 +27,12 @@ usage:
       show pools, or override a pool's limits for a while
   rudimentary priority ROUTINE N
       change a routine's place in pool queues (higher goes first)
-  rudimentary emit TOPIC JSON
-      publish an event on an external topic
+  rudimentary emit TOPIC JSON [--space S]
+      publish an event on an external topic (in a space; default global)
 
 Client commands talk to $RUDIMENTARY_URL (default http://127.0.0.1:7317)
-and send $RUDIMENTARY_TOKEN when set (or the contents of $RUDIMENTARY_TOKEN_FILE).`;
+and send $RUDIMENTARY_TOKEN when set (or the contents of $RUDIMENTARY_TOKEN_FILE).
+--space defaults to $RUDIMENTARY_SPACE; "global" means no space.`;
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -39,7 +40,7 @@ async function main(argv: string[]): Promise<number> {
     case "start":
       return start(rest);
     case "status":
-      return status();
+      return status(rest);
     case "run":
       return run(rest);
     case "signal":
@@ -155,30 +156,56 @@ function json(text: string | undefined, what: string): unknown {
 }
 
 interface Overview {
-  active: { id: string; title: string; workflow: string; status: string; state: string; error: string | null }[];
-  attention: { items: { id: string; kind: string; title: string }[]; sessions: { attention: string; attachHint: string | null }[] };
+  active: { id: string; title: string; workflow: string; status: string; state: string; error: string | null; space: string | null }[];
+  attention: {
+    items: { id: string; kind: string; title: string; routine: { space: string | null } | null }[];
+    sessions: { attention: string; attachHint: string | null; routine: { space: string | null } | null }[];
+  };
 }
 
-async function status(): Promise<number> {
-  const o = await api<Overview>("GET", "/api/overview");
-  console.log("needs you:");
+/** --space, else $RUDIMENTARY_SPACE; undefined when neither is set. */
+function spaceArg(value: string | undefined): string | undefined {
+  const s = value ?? process.env["RUDIMENTARY_SPACE"];
+  return s === "" ? undefined : s;
+}
+
+const spaceOption = { space: { type: "string" } } as const;
+
+async function status(args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: spaceOption });
+  const space = spaceArg(values.space);
+  const o = await api<Overview>("GET", `/api/overview${space === undefined ? "" : `?space=${encodeURIComponent(space)}`}`);
+  // Without a space, name each item's space so projects can be told apart.
+  const tag = (sp: string | null | undefined) => (space === undefined ? `${sp ?? "global"}  ` : "");
+  console.log(space === undefined ? "needs you:" : `needs you in ${space}:`);
   if (o.attention.items.length + o.attention.sessions.length === 0) console.log("  nothing");
-  for (const a of o.attention.items) console.log(`  [${a.kind}] ${a.title}  (${a.id})`);
-  for (const s of o.attention.sessions) console.log(`  [session] ${s.attention}  ${s.attachHint ?? ""}`);
+  for (const a of o.attention.items) console.log(`  ${tag(a.routine?.space)}[${a.kind}] ${a.title}  (${a.id})`);
+  for (const s of o.attention.sessions) console.log(`  ${tag(s.routine?.space)}[session] ${s.attention}  ${s.attachHint ?? ""}`);
   console.log("routines:");
   if (o.active.length === 0) console.log("  none active");
-  for (const r of o.active) console.log(`  ${r.id}  ${r.status.padEnd(7)} ${r.workflow}/${r.state}  ${r.title}${r.error ? `  — ${r.error}` : ""}`);
+  const groups = Map.groupBy(o.active, (r) => r.space ?? "global");
+  for (const [sp, rs] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+    if (space === undefined) console.log(`  ${sp}`);
+    const indent = space === undefined ? "    " : "  ";
+    for (const r of rs) console.log(`${indent}${r.id}  ${r.status.padEnd(7)} ${r.workflow}/${r.state}  ${r.title}${r.error ? `  — ${r.error}` : ""}`);
+  }
   return 0;
 }
 
 async function run(args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { input: { type: "string" }, key: { type: "string" } } });
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { input: { type: "string" }, key: { type: "string" }, ...spaceOption },
+  });
   const [workflow] = positionals;
-  if (!workflow) throw new Error("usage: rudimentary run WORKFLOW [--input JSON] [--key KEY]");
+  if (!workflow) throw new Error("usage: rudimentary run WORKFLOW [--input JSON] [--key KEY] [--space S]");
+  const space = spaceArg(values.space);
   const res = await api<{ routine: { id: string }; created: boolean }>("POST", "/api/routines", {
     workflow,
     input: json(values.input, "--input") ?? {},
     ...(values.key ? { key: values.key } : {}),
+    ...(space === undefined || space === "global" ? {} : { space }),
   });
   console.log(res.created ? res.routine.id : `${res.routine.id} (already running with that key)`);
   return 0;
@@ -208,6 +235,7 @@ interface Detail {
     status: string;
     priority: number;
     error: string | null;
+    space: string | null;
     waiting: { kind: string; spec: Record<string, unknown> | null; progress: unknown; dueAt: number | null }[];
   };
   documents: { name: string; version: number }[];
@@ -226,7 +254,7 @@ async function show(args: string[]): Promise<number> {
   }
   const r = d.routine;
   console.log(`${r.id}  ${r.title}`);
-  console.log(`  ${r.workflow} / ${r.state}  (${r.status}, priority ${String(r.priority)})${r.error ? `\n  error: ${r.error}` : ""}`);
+  console.log(`  ${r.space ?? "global"} · ${r.workflow} / ${r.state}  (${r.status}, priority ${String(r.priority)})${r.error ? `\n  error: ${r.error}` : ""}`);
   if (d.leases.length) console.log(`  holds: ${d.leases.map((l) => l.pool).join(", ")}`);
   for (const w of r.waiting) {
     const rawWhere = w.spec?.["where"];
@@ -315,9 +343,15 @@ async function priority(args: string[]): Promise<number> {
 }
 
 async function emit(args: string[]): Promise<number> {
-  const [topic, payload] = args;
-  if (!topic) throw new Error("usage: rudimentary emit TOPIC JSON");
-  const res = await api<{ seq: number }>("POST", "/api/events", { topic, payload: json(payload, "payload") ?? {} });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: spaceOption });
+  const [topic, payload] = positionals;
+  if (!topic) throw new Error("usage: rudimentary emit TOPIC JSON [--space S]");
+  const space = spaceArg(values.space);
+  const res = await api<{ seq: number }>("POST", "/api/events", {
+    topic,
+    payload: json(payload, "payload") ?? {},
+    ...(space === undefined || space === "global" ? {} : { space }),
+  });
   console.log(res.seq);
   return 0;
 }
