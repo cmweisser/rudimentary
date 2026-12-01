@@ -1,4 +1,5 @@
-import { defineJob, defineTopic, z, type ExecResult, type JobContext } from "../../sdk/index.ts";
+import { execFile } from "node:child_process";
+import { defineJob, defineTopic, z, type ExecResult, type JobContext, type WaitProvider } from "../../sdk/index.ts";
 
 /**
  * Pull requests as events. One `github-pulls` job per repository polls the
@@ -70,13 +71,14 @@ const ghPr = z.object({
 type GhPr = z.infer<typeof ghPr>;
 
 /** What the job remembers of a PR between polls. */
-export interface SeenPr {
+export type SeenPr = {
   state: "open" | "closed" | "merged";
   reviews: string[];
   comments: string[];
   /** `<head>:<result>` of the last checks event. */
   checks: string;
-}
+};
+const seenPr = z.object({ state: z.enum(["open", "closed", "merged"]), reviews: z.array(z.string()), comments: z.array(z.string()), checks: z.string() });
 type PullsState = { prs: Record<string, SeenPr> };
 
 const FAILED = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
@@ -190,3 +192,80 @@ export const pulls = {
     return null;
   },
 };
+
+/** What an agent writes on a PR carries this, so its own replies are not taken for feedback. */
+export const OWN_MARKER = "<!-- rudimentary -->";
+
+const PR_FIELDS = "number,url,title,state,headRefOid,reviews,comments,statusCheckRollup";
+
+/** owner/name of a PR URL. */
+export function repoOf(url: string): string {
+  const m = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+/.exec(url);
+  if (!m?.[1]) throw new Error(`not a GitHub PR URL: ${url}`);
+  return m[1];
+}
+
+async function readPr(x: Runs, url: string): Promise<GhPr> {
+  return ghPr.parse(JSON.parse(await gh(x, ["pr", "view", url, "--json", PR_FIELDS])));
+}
+
+/** The PR as it is now, and what the `github.pr-activity` wait compares against. */
+export async function prSnapshot(x: Runs, url: string): Promise<{ seen: SeenPr; checks: PrView["checks"]; state: SeenPr["state"] }> {
+  const pr = await readPr(x, url);
+  const { seen } = diffPr(repoOf(url), undefined, pr);
+  return { seen, checks: checksResult(pr).result, state: seen.state };
+}
+
+export const prActivitySpec = z.object({
+  url: z.string(),
+  seen: seenPr,
+  /** ISO time: reviews and comments from before it are not news (e.g. written during the agent's last turn). */
+  after: z.string().default(""),
+});
+export type PrActivitySpec = z.infer<typeof prActivitySpec>;
+export type PrActivity = { events: PrEvent[]; seen: SeenPr };
+
+/** Reviews and comments that are not the agent's own and not older than `after`; CI results; state changes. Pure, for tests. */
+export function newActivity(spec: PrActivitySpec, events: PrEvent[]): PrEvent[] {
+  return events.filter((e) => {
+    if (e.change === "appeared") return false;
+    if (e.change === "review" || e.change === "comment") {
+      if (e.body.includes(OWN_MARKER)) return false;
+      if (spec.after && e.at && Date.parse(e.at) < Date.parse(spec.after)) return false;
+    }
+    return true;
+  });
+}
+
+const nodeRuns: Runs = {
+  exec: (command, args, options) =>
+    new Promise((resolve) => {
+      const child = execFile(command, args, { cwd: options?.cwd, maxBuffer: 32 * 1024 * 1024, timeout: 60_000 }, (err, stdout, stderr) => {
+        const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+        resolve({ code, stdout, stderr });
+      });
+      if (options?.input !== undefined) child.stdin?.end(options.input);
+    }),
+};
+
+/**
+ * `ctx.wait.custom("github.pr-activity", { url, seen, after })` resolves with a
+ * `PrActivity` when the PR has news since `seen` (one `gh pr view` per poll):
+ * a review or comment that is not the agent's, a CI result, merged or closed.
+ * Get `seen` from `prSnapshot`. No poller job needed, so it works for any repo.
+ */
+export function prActivity(x: Runs = nodeRuns, intervalMs = 60_000): WaitProvider {
+  return {
+    kind: "github.pr-activity",
+    intervalMs,
+    async check(raw) {
+      const spec = prActivitySpec.parse(raw);
+      const pr = await readPr(x, spec.url);
+      const { events, seen } = diffPr(repoOf(spec.url), spec.seen, pr);
+      const news = newActivity(spec, events);
+      if (news.length === 0) return { done: false, progress: { checks: checksResult(pr).result, state: seen.state } };
+      const result: PrActivity = { events: news, seen };
+      return { done: true, result };
+    },
+  };
+}
