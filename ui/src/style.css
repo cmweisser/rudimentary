@@ -103,7 +103,26 @@ tr.clickable:hover { background: var(--chip); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } .truncate { max-width: 160px; } th, td { padding: 6px 8px; } }
+@media (max-width: 720px) {
+  .grid2 { grid-template-columns: 1fr; }
+  .truncate { max-width: 160px; }
+  th, td { padding: 6px 8px; }
+  main { padding: 12px 10px; gap: 12px; }
+  nav { flex-wrap: wrap; overflow-x: visible; padding: 8px 10px; row-gap: 2px; position: static; }
+  nav .brand { flex-basis: 100%; margin: 0 0 2px 6px; }
+  nav a { padding: 4px 8px; }
+  /* Wide tables scroll inside their card instead of being cut off. */
+  .card table { display: block; overflow-x: auto; }
+  /* Tables marked .stack become one block per row, each cell labelled. */
+  table.stack thead { display: none; }
+  table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; width: 100%; }
+  table.stack tr { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  table.stack tr:last-child { border-bottom: none; }
+  table.stack td { padding: 1px 0; border: none; }
+  table.stack td[data-label]::before { content: attr(data-label) " · "; color: var(--muted); font-size: 12px; }
+  main .state-graph svg { min-width: calc(var(--w) * 0.8px); }
+  .card > header { flex-wrap: wrap; }
+}
 pre { background: var(--code); padding: 10px; border-radius: 6px; overflow: auto; font-size: 12px; margin: 0; }
 button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--accent); }
@@ -128,7 +147,7 @@ textarea { width: 100%; resize: vertical; }
 .markdown { background: var(--code); border-radius: 6px; padding: 4px 14px; max-height: 480px; overflow: auto; }
 .markdown pre { background: var(--panel); }
 .state-graph { margin: 12px 14px; overflow-x: auto; }
-.state-graph svg { display: block; height: auto; }
+.state-graph svg { display: block; height: auto; min-width: min(calc(var(--w) * 1px), 560px); }
 .state-graph .edge { fill: none; stroke: var(--muted); stroke-width: 1.4; }
 .state-graph .edge-back { stroke-dasharray: 4 3; }
 .state-graph .edge-head { fill: var(--muted); }

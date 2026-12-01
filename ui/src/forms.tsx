@@ -48,24 +48,58 @@ function convert(schema: JsonSchema, draft: Draft): Record<string, Json> {
   return out;
 }
 
-function Fields({ schema, draft, onChange, prefix }: { schema: JsonSchema; draft: Draft; onChange: (d: Draft) => void; prefix: string }) {
+/** `code` spans in a label, as the schema's descriptions use them. */
+function Inline({ text }: { text: string }) {
   return (
     <>
-      {Object.entries(schema.properties ?? {}).map(([k, p]) => {
+      {text.split(/(`[^`]+`)/).map((part, i) =>
+        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+          <code key={i} className="rounded bg-code px-1 py-px font-mono text-[0.85em]">
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+/** Fit a textarea's height to its text (field-sizing: content is not everywhere yet). */
+function grow(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = `${String(el.scrollHeight + 2)}px`;
+}
+
+export const CONTROL =
+  "w-full rounded-lg border border-line bg-bg px-3 py-2 text-[15px] leading-relaxed text-fg shadow-[inset_0_1px_2px_rgb(0_0_0/0.04)] outline-none transition-[border-color,box-shadow] placeholder:text-muted/70 focus:border-accent focus:ring-3 focus:ring-[color-mix(in_oklab,var(--accent)_22%,transparent)]";
+
+function Fields({
+  schema,
+  draft,
+  onChange,
+  prefix,
+  numbered,
+}: {
+  schema: JsonSchema;
+  draft: Draft;
+  onChange: (d: Draft) => void;
+  prefix: string;
+  numbered: boolean;
+}) {
+  return (
+    <>
+      {Object.entries(schema.properties ?? {}).map(([k, p], i) => {
         const required = schema.required?.includes(k) && p.default === undefined;
-        const label = (
-          <span>
-            {p.description ?? k}
-            {required ? " *" : ""}
-            {p.description && <span className="muted small mono"> {k}</span>}
-          </span>
-        );
         const value = draft[k];
         if (p.type === "object" && p.properties && typeof value === "object") {
           return (
-            <fieldset key={k}>
-              <legend>{p.description ?? k}</legend>
-              <Fields schema={p} draft={value} prefix={`${prefix}${k}.`} onChange={(v) => onChange({ ...draft, [k]: v })} />
+            <fieldset key={k} className="m-0 flex flex-col gap-5 rounded-lg border border-line p-4">
+              <legend className="px-1 text-sm font-medium">
+                <Inline text={p.description ?? k} />
+              </legend>
+              <Fields schema={p} draft={value} prefix={`${prefix}${k}.`} numbered={false} onChange={(v) => onChange({ ...draft, [k]: v })} />
             </fieldset>
           );
         }
@@ -73,51 +107,76 @@ function Fields({ schema, draft, onChange, prefix }: { schema: JsonSchema; draft
         const set = (v: string) => onChange({ ...draft, [k]: v });
         const id = `${prefix}${k}`;
         let input;
-        if (p.enum) {
-          input = (
-            <select id={id} value={text} onChange={(e) => set(e.target.value)}>
-              <option value="">—</option>
-              {p.enum.map((o) => {
-                const v = typeof o === "string" ? o : JSON.stringify(o);
-                return (
-                  <option key={v} value={v}>
-                    {v}
+        if (p.enum || p.type === "boolean") {
+          const options = p.enum ? p.enum.map((o) => (typeof o === "string" ? o : JSON.stringify(o))) : ["true", "false"];
+          const label = (o: string) => (p.type === "boolean" ? (o === "true" ? "yes" : "no") : o);
+          // A few options read best as buttons; many as a menu.
+          input =
+            options.length <= 5 ? (
+              <div className="flex flex-wrap gap-2" role="radiogroup" id={id}>
+                {options.map((o) => (
+                  <button
+                    key={o}
+                    type="button"
+                    role="radio"
+                    aria-checked={text === o}
+                    onClick={() => set(text === o ? "" : o)}
+                    className={`rounded-full border px-3.5 py-1.5 text-sm ${text === o ? "border-accent bg-accent text-accent-fg" : "border-line bg-panel text-fg hover:border-accent"}`}
+                  >
+                    {label(o)}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <select id={id} className={`${CONTROL} max-w-sm`} value={text} onChange={(e) => set(e.target.value)}>
+                <option value="">—</option>
+                {options.map((o) => (
+                  <option key={o} value={o}>
+                    {label(o)}
                   </option>
-                );
-              })}
-            </select>
-          );
-        } else if (p.type === "boolean") {
-          input = (
-            <select id={id} value={text} onChange={(e) => set(e.target.value)}>
-              <option value="">—</option>
-              <option value="true">yes</option>
-              <option value="false">no</option>
-            </select>
-          );
+                ))}
+              </select>
+            );
         } else if (p.type === "number" || p.type === "integer") {
-          input = <input id={id} type="number" step={p.type === "integer" ? 1 : "any"} value={text} onChange={(e) => set(e.target.value)} />;
-        } else if (p.type === "string" && !p.maxLength) {
-          input = <textarea id={id} rows={Math.min(8, Math.max(2, text.split("\n").length))} value={text} onChange={(e) => set(e.target.value)} />;
-        } else if (p.type === "string") {
-          input = <input id={id} value={text} onChange={(e) => set(e.target.value)} />;
+          input = <input id={id} className={`${CONTROL} max-w-[12rem]`} type="number" inputMode="decimal" step={p.type === "integer" ? 1 : "any"} value={text} onChange={(e) => set(e.target.value)} />;
+        } else if (p.type === "string" && p.maxLength && p.maxLength <= 200) {
+          input = <input id={id} className={CONTROL} value={text} onChange={(e) => set(e.target.value)} />;
         } else {
+          const json = !(p.type === "string" || isStringArray(p));
+          // Questions get room to answer; other text starts one line high. Both grow with what is typed.
+          const tall = numbered || json || isStringArray(p);
           input = (
             <textarea
               id={id}
-              className={isStringArray(p) ? "" : "mono"}
-              rows={3}
-              placeholder={isStringArray(p) ? "one per line" : "JSON"}
+              ref={grow}
+              className={`${CONTROL} resize-y overflow-hidden ${tall ? "min-h-[5.5rem]" : "min-h-[2.6rem]"} ${json ? "font-mono text-sm" : ""}`}
+              rows={tall ? 3 : 1}
+              placeholder={isStringArray(p) ? "one per line" : json ? "JSON" : required ? "" : "optional"}
               value={text}
-              onChange={(e) => set(e.target.value)}
+              onChange={(e) => {
+                set(e.target.value);
+                grow(e.target);
+              }}
             />
           );
         }
         return (
-          <label key={k} htmlFor={id}>
-            {label}
-            {input}
-          </label>
+          <div key={k} className={`flex min-w-0 flex-col gap-2 ${numbered ? "sm:grid sm:grid-cols-[1.75rem_minmax(0,1fr)] sm:gap-x-3" : ""}`}>
+            {numbered && (
+              <span className="hidden size-7 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--accent)_14%,transparent)] text-xs font-semibold text-accent sm:row-span-2 sm:flex">
+                {i + 1}
+              </span>
+            )}
+            <label htmlFor={id} className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-[15px] leading-snug text-fg">
+                {numbered && <span className="mr-1.5 font-semibold text-accent sm:hidden">{i + 1}.</span>}
+                <Inline text={p.description ?? k} />
+                {!required && <span className="ml-2 rounded bg-chip px-1.5 py-px align-middle text-[11px] text-muted">optional</span>}
+              </span>
+              {p.description && <span className="font-mono text-[11px] text-muted opacity-70">{k}</span>}
+            </label>
+            <div className="min-w-0">{input}</div>
+          </div>
         );
       })}
     </>
@@ -131,7 +190,12 @@ export function JsonForm({
   busy,
   onSubmit,
   extra,
+  numbered = false,
+  pad = true,
 }: {
+  numbered?: boolean;
+  /** Off where the form sits in an already padded box. */
+  pad?: boolean;
   schema: JsonSchema;
   initial?: Json;
   submit: string;
@@ -144,7 +208,7 @@ export function JsonForm({
   const id = useId();
   return (
     <form
-      className="form"
+      className={`flex w-full max-w-3xl flex-col gap-6 ${pad ? "px-3.5 py-4" : "pt-2"}`}
       onSubmit={(e) => {
         e.preventDefault();
         try {
@@ -155,10 +219,10 @@ export function JsonForm({
         }
       }}
     >
-      <Fields schema={schema} draft={draft} onChange={setDraft} prefix={`${id}-`} />
+      <Fields schema={schema} draft={draft} onChange={setDraft} prefix={`${id}-`} numbered={numbered} />
       {extra}
-      <div className="row">
-        <button className="primary" disabled={busy}>
+      <div className={`flex flex-wrap items-center gap-3 ${numbered ? "sm:pl-10" : ""}`}>
+        <button className="primary px-5 py-2 text-[15px]" disabled={busy}>
           {submit}
         </button>
         {error && <span className="error">{error}</span>}

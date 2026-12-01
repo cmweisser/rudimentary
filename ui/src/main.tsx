@@ -111,26 +111,119 @@ function Head({ item, kind, label }: { item: Attention; kind: string; label: str
   );
 }
 
-function InputItem({ item }: { item: Attention }) {
+/** The questions themselves, with the context they came with: on the answer page and the routine's page. */
+function InputForm({ item, onDone, pad = true }: { item: Attention; onDone?: () => void; pad?: boolean }) {
   const [run, error, busy] = useAction();
   const spec = (item.spec ?? {}) as { schema?: JsonSchema; initial?: Json };
   return (
-    <article className="attention">
-      <Head item={item} kind="approval" label="questions" />
-      {item.body && (
-        <div className="markdown">
-          <Markdown>{item.body}</Markdown>
-        </div>
-      )}
+    <>
       <JsonForm
         schema={spec.schema ?? {}}
+        numbered
+        pad={pad}
         {...(spec.initial === undefined || spec.initial === null ? {} : { initial: spec.initial })}
         submit="send answers"
         busy={busy}
-        onSubmit={(values) => run(() => api(`/api/attention/${item.id}/resolve`, { values }))}
+        onSubmit={(values) =>
+          run(async () => {
+            await api(`/api/attention/${item.id}/resolve`, { values });
+            onDone?.();
+          })
+        }
       />
       {error && <p className="error">{error}</p>}
+    </>
+  );
+}
+
+function questionCount(item: Attention): number {
+  const spec = (item.spec ?? {}) as { schema?: JsonSchema };
+  return Object.keys(spec.schema?.properties ?? {}).length;
+}
+
+/** On the dashboard: one line saying what is asked, and a way to the page that asks it. */
+function InputItem({ item }: { item: Attention }) {
+  const n = questionCount(item);
+  // The first line of prose: not a heading, a bare link or a link line like "[url](url) · round 1".
+  const firstLine =
+    item.body
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l && !/^(#|https?:\/\/|\[|[-*] )/.test(l))
+      ?.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") ?? "";
+  return (
+    <article className="attention">
+      <Head item={item} kind="approval" label="questions" />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="min-w-0 flex-1 basis-60 text-sm text-muted [overflow-wrap:anywhere] line-clamp-2">{firstLine.replace(/[*_`]/g, "")}</span>
+        <a className="button primary shrink-0" href={`#/answer/${item.id}`}>
+          answer {n} question{n === 1 ? "" : "s"}
+        </a>
+      </div>
     </article>
+  );
+}
+
+/** Where questions are answered: the context beside (or above) the form. */
+function AnswerRoute({ id }: { id: string }) {
+  const { data, error } = useLive<Overview["attention"]>("/api/attention");
+  const [item, setItem] = useState<Attention | null>(null);
+  const [sent, setSent] = useState(false);
+  // On a phone the context would push the questions off screen: start it closed there.
+  const [contextOpen] = useState(() => typeof matchMedia !== "function" || matchMedia("(min-width: 1024px)").matches);
+  const found = data?.items.find((i) => i.id === id);
+  // Hold the item while answering, so a refresh does not reset the form.
+  useEffect(() => {
+    if (found && !item) setItem(found);
+  }, [found, item]);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  if (sent)
+    return (
+      <p className="pad">
+        Answers sent. <a href="#/">Back to the dashboard</a>
+      </p>
+    );
+  if (!item)
+    return (
+      <p className="pad">
+        These questions have been answered or withdrawn. <a href="#/">Back to the dashboard</a>
+      </p>
+    );
+  const n = questionCount(item);
+  return (
+    <>
+      <div className="page-head">
+        <a href="#/" className="muted">
+          ← dashboard
+        </a>
+        <h1>{item.title}</h1>
+        {item.routine && (
+          <div className="text-sm text-muted">
+            <a href={`#/routines/${item.routine.id}`}>{item.routine.title}</a> · {item.routine.workflow} · asked {ago(item.createdAt)}
+          </div>
+        )}
+      </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        {item.body && (
+          <section className="card lg:sticky lg:top-16">
+            <details open={contextOpen} className="group">
+              <summary className="flex cursor-pointer list-none items-center justify-between border-b border-line px-3.5 py-2.5 text-sm font-semibold">
+                Context
+                <span className="text-xs font-normal text-muted group-open:hidden">show</span>
+                <span className="hidden text-xs font-normal text-muted group-open:inline">hide</span>
+              </summary>
+              <div className="markdown m-3 max-h-[70vh] lg:max-h-[calc(100vh-9rem)]">
+                <Markdown>{item.body}</Markdown>
+              </div>
+            </details>
+          </section>
+        )}
+        <Card title={`${String(n)} question${n === 1 ? "" : "s"}`}>
+          <InputForm item={item} onDone={() => setSent(true)} />
+        </Card>
+      </div>
+    </>
   );
 }
 
@@ -269,7 +362,7 @@ function SessionItem({ s }: { s: Session & { routine: Routine | null } }) {
 function RoutineTable({ routines }: { routines: Routine[] }) {
   if (routines.length === 0) return <p className="muted pad">Nothing here.</p>;
   return (
-    <table>
+    <table className="stack">
       <thead>
         <tr>
           <th>Routine</th>
@@ -289,16 +382,18 @@ function RoutineTable({ routines }: { routines: Routine[] }) {
                 {r.key ? ` · ${r.key}` : ""}
               </div>
             </td>
-            <td>{r.workflow}</td>
+            <td data-label="workflow">{r.workflow}</td>
             <td>
               <Badge status={r.status} /> {r.stateTitle}
               {r.error && <div className="error small">{r.error}</div>}
             </td>
-            <td className="small">
+            <td className="small" data-label="waiting on">
               {r.waiting.map((w) => waitLabel(w)).join(", ") || (r.status !== "active" ? "—" : r.error ? `retrying (attempt ${r.attempts + 1})` : "working")}
               {r.sessions.length > 0 && <div className="muted">{r.sessions.length} agent session(s)</div>}
             </td>
-            <td className="muted small">{ago(r.updatedAt)}</td>
+            <td className="muted small" data-label="updated">
+              {ago(r.updatedAt)}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -502,7 +597,22 @@ function RoutinePage({ id }: { id: string }) {
         .filter((a) => a.status === "open")
         .map((a) => (
           <Card key={a.id} title="Needs you">
-            <AttentionView item={{ ...a, routine: r }} />
+            {a.kind === "input" ? (
+              <article className="attention">
+                <Head item={{ ...a, routine: r }} kind="approval" label="questions" />
+                {a.body && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer text-muted">context</summary>
+                    <div className="markdown mt-2">
+                      <Markdown>{a.body}</Markdown>
+                    </div>
+                  </details>
+                )}
+                <InputForm item={{ ...a, routine: r }} pad={false} />
+              </article>
+            ) : (
+              <AttentionView item={{ ...a, routine: r }} />
+            )}
           </Card>
         ))}
 
@@ -638,6 +748,8 @@ function App() {
           <RoutinesPage />
         ) : page === "review" && name ? (
           <ReviewRoute id={name} />
+        ) : page === "answer" && name ? (
+          <AnswerRoute id={name} />
         ) : page === "workflows" && name ? (
           <WorkflowPage name={name} />
         ) : page === "workflows" ? (

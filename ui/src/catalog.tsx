@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { api, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
 import { RecentEvents } from "./events.tsx";
-import { JsonForm } from "./forms.tsx";
+import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
 import { StateMap } from "./statemap.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
@@ -206,11 +206,12 @@ export function WorkflowPage({ name }: { name: string }) {
             })
           }
           extra={
-            <label>
-              <span>
-                key <span className="muted small">optional; one open routine per key</span>
+            <label className="flex flex-col gap-2">
+              <span className="text-[15px] leading-snug">
+                key <span className="ml-1 rounded bg-chip px-1.5 py-px align-middle text-[11px] text-muted">optional</span>
+                <span className="block text-xs text-muted">one open routine per key</span>
               </span>
-              <input value={key} onChange={(e) => setKey(e.target.value)} />
+              <input className={CONTROL} value={key} onChange={(e) => setKey(e.target.value)} />
             </label>
           }
         />

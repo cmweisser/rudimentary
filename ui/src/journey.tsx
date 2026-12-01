@@ -50,7 +50,8 @@ const KIND: Record<string, string> = {
   start: "text-ok",
 };
 
-const COLS = "grid grid-cols-[2.25rem_minmax(0,1.1fr)_minmax(0,1fr)_4.5rem_4.5rem] items-baseline gap-x-3";
+/** Five columns; on a phone: number, move, when, with the reason (and stay) on a second line. */
+const COLS = "grid grid-cols-[1.5rem_minmax(0,1fr)_auto] sm:grid-cols-[2.25rem_minmax(0,1.1fr)_minmax(0,1fr)_4.5rem_4.5rem] items-baseline gap-x-3";
 
 function Row({ step, title, hl, onHover }: { step: Step; title: (s: string | null) => string; hl: Highlight; onHover: (h: Highlight) => void }) {
   const { e, n, stayed } = step;
@@ -87,11 +88,12 @@ function Row({ step, title, hl, onHover }: { step: Step; title: (s: string | nul
             </>
           )}
         </span>
-        <span className="min-w-0 truncate text-xs text-muted" title={`${e.message} — by ${e.by}`}>
+        <span className="col-start-2 col-end-4 row-start-2 min-w-0 truncate text-xs text-muted sm:col-auto sm:row-auto" title={`${e.message} — by ${e.by}`}>
           {e.message && e.message !== "started" ? e.message : ""}
           <span className="opacity-70">{e.message && e.message !== "started" ? " · " : ""}by {e.by}</span>
+          {stayed !== null && <span className="sm:hidden"> · stayed {duration(stayed)}</span>}
         </span>
-        <span className="text-right font-mono text-xs tabular-nums" title={stayed === null ? undefined : `time spent in ${title(e.from)}`}>
+        <span className="hidden text-right font-mono text-xs tabular-nums sm:block" title={stayed === null ? undefined : `time spent in ${title(e.from)}`}>
           {stayed === null ? "" : duration(stayed)}
         </span>
         {when}
@@ -101,7 +103,7 @@ function Row({ step, title, hl, onHover }: { step: Step; title: (s: string | nul
   return (
     <li className={`${COLS} px-2 py-1 text-xs ${dim ? "opacity-40" : ""}`}>
       <span />
-      <span className="col-span-3 min-w-0">
+      <span className="min-w-0 sm:col-span-3">
         <span className={`mr-2 rounded bg-chip px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${KIND[e.kind] ?? "text-muted"}`}>{e.kind}</span>
         <span className={e.kind === "error" ? "text-bad" : "text-muted"}>{e.message}</span>
       </span>
@@ -134,7 +136,8 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
       title="State machine"
       right={
         <span className="text-xs text-muted">
-          {moves} move{moves === 1 ? "" : "s"} · hover a step or a state
+          {moves} move{moves === 1 ? "" : "s"}
+          <span className="hidden sm:inline"> · hover a step or a state</span>
         </span>
       }
     >
@@ -152,7 +155,7 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
           </div>
         )}
         <div className="flex min-w-0 flex-col border-t border-line">
-          <div className={`${COLS} border-b border-line px-4 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted`}>
+          <div className={`${COLS} hidden border-b border-line px-4 py-1.5 sm:grid text-[11px] font-medium uppercase tracking-wide text-muted`}>
             <span className="text-right">#</span>
             <span>move</span>
             <span>reason</span>

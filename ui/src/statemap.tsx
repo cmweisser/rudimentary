@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { StateInfo, Workflow } from "./api.ts";
 
 /**
@@ -156,6 +157,17 @@ export function StateMap({
   onHoverState?: (name: string | null) => void;
 }) {
   const { nodes, width, height } = layout(wf);
+  const box = useRef<HTMLDivElement>(null);
+  const here = nodes.get(current);
+  /** The current state's centre; a number, so a live refresh that does not move it leaves the scroll alone. */
+  const centre = here ? here.x + here.w / 2 : null;
+  // When the graph is wider than the screen (phones), bring the current state into view.
+  useEffect(() => {
+    const el = box.current;
+    const svg = el?.querySelector("svg");
+    if (!el || !svg || centre === null || el.scrollWidth <= el.clientWidth) return;
+    el.scrollLeft = centre * (svg.getBoundingClientRect().width / width) - el.clientWidth / 2;
+  }, [centre, width]);
   const colRight = new Map<number, number>();
   for (const n of nodes.values()) colRight.set(n.col, n.x + n.w);
   const bottom = Math.max(...[...nodes.values()].map((n) => n.y + H));
@@ -236,8 +248,8 @@ export function StateMap({
   // Lit edges last, so they draw over the others.
   const ordered = [...edges].sort((a, b) => Number(lit(a)) - Number(lit(b)));
   return (
-    <div className={`state-graph ${highlight ? "has-highlight" : ""}`}>
-      <svg style={{ width: "100%", maxWidth: width, minWidth: Math.min(width, 560) }} viewBox={`0 0 ${String(width)} ${String(svgHeight)}`} role="img" aria-label={`States of ${wf.title}`}>
+    <div ref={box} className={`state-graph ${highlight ? "has-highlight" : ""}`}>
+      <svg style={{ width: "100%", maxWidth: width, ["--w" as string]: width }} viewBox={`0 0 ${String(width)} ${String(svgHeight)}`} role="img" aria-label={`States of ${wf.title}`}>
         <defs>
           {["", "-used", "-lit"].map((v) => (
             <marker key={v} id={`${id}${v}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
