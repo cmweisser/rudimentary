@@ -283,10 +283,25 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   return json;
 }
 
+const listeners = new Set<() => void>();
+let stream: EventSource | null = null;
+
 /** Re-run `fn` whenever the server says something changed. */
 export function subscribe(fn: () => void): () => void {
-  const t = token();
-  const es = new EventSource(`/api/stream${t ? `?token=${encodeURIComponent(t)}` : ""}`);
-  es.addEventListener("change", fn);
-  return () => es.close();
+  listeners.add(fn);
+  if (!stream) {
+    const t = token();
+    stream = new EventSource(`/api/stream${t ? `?token=${encodeURIComponent(t)}` : ""}`);
+    stream.addEventListener("change", () => {
+      for (const l of [...listeners]) l();
+    });
+  }
+  return () => {
+    listeners.delete(fn);
+    if (listeners.size === 0 && stream) {
+      stream.close();
+      stream = null;
+    }
+  };
 }
+
