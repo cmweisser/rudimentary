@@ -1,37 +1,79 @@
+/*
+ * Tailwind v4 without its preflight reset: the hand-written rules below rely
+ * on browser defaults (markdown, lists, headings). They sit in the `legacy`
+ * layer, under `utilities`, so a utility class always wins over them.
+ */
+@layer theme, base, legacy, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Semantic colours. Utilities read them as bg-panel, text-muted, border-line, … */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-fg: var(--text);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-text);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-chip: var(--chip);
+  --color-code: var(--code);
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", "Liberation Sans", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+}
+
 :root {
-  --bg: #f6f7f9;
+  --bg: var(--color-slate-50);
   --panel: #ffffff;
-  --text: #1c2026;
-  --muted: #68707c;
-  --line: #e2e5ea;
-  --accent: #2f6fde;
+  --text: var(--color-slate-900);
+  --muted: var(--color-slate-500);
+  --line: var(--color-slate-200);
+  --accent: var(--color-indigo-600);
   --accent-text: #ffffff;
-  --ok: #1d8a4e;
-  --warn: #b7791f;
-  --bad: #c53030;
-  --chip: #eef1f5;
-  --code: #f1f3f6;
+  --ok: var(--color-emerald-600);
+  --warn: var(--color-amber-600);
+  --bad: var(--color-rose-600);
+  --chip: var(--color-slate-100);
+  --code: var(--color-slate-100);
+  --hl: var(--color-amber-500);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #111418;
-    --panel: #181c21;
-    --text: #e4e7eb;
-    --muted: #8b939e;
-    --line: #2a3038;
-    --accent: #5b8ff0;
-    --accent-text: #0b0e12;
-    --ok: #48bb78;
-    --warn: #ecc94b;
-    --bad: #fc8181;
-    --chip: #232931;
-    --code: #1f242b;
+    --bg: var(--color-slate-950);
+    --panel: var(--color-slate-900);
+    --text: var(--color-slate-100);
+    --muted: var(--color-slate-400);
+    --line: var(--color-slate-800);
+    --accent: var(--color-indigo-400);
+    --accent-text: var(--color-slate-950);
+    --ok: var(--color-emerald-400);
+    --warn: var(--color-amber-400);
+    --bad: var(--color-rose-400);
+    --chip: var(--color-slate-800);
+    --code: color-mix(in oklab, var(--color-slate-800) 60%, var(--color-slate-900));
+    --hl: var(--color-amber-300);
     color-scheme: dark;
   }
 }
+
+/* Topic families get a hue each (see hue() in ui.tsx). */
+.hue { --h: var(--color-slate-500); background: color-mix(in oklab, var(--h) 14%, transparent); color: color-mix(in oklab, var(--h) 75%, var(--text)); }
+.hue-0 { --h: var(--color-sky-500); }
+.hue-1 { --h: var(--color-violet-500); }
+.hue-2 { --h: var(--color-emerald-500); }
+.hue-3 { --h: var(--color-amber-500); }
+.hue-4 { --h: var(--color-rose-500); }
+.hue-5 { --h: var(--color-teal-500); }
+.hue-6 { --h: var(--color-fuchsia-500); }
+.hue-7 { --h: var(--color-orange-500); }
+
+@layer legacy {
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font-sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 nav { display: flex; gap: 4px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; overflow-x: auto; }
@@ -97,6 +139,23 @@ textarea { width: 100%; resize: vertical; }
 .state-graph .node.current-done rect { stroke: var(--ok); fill: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
 .state-graph .node-title { font-size: 13px; font-weight: 500; fill: var(--text); }
 .state-graph .node-name { font-size: 11px; fill: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.state-graph .node { transition: opacity 120ms; }
+.state-graph .edge { transition: opacity 120ms, stroke 120ms; }
+.state-graph .edge.unused { opacity: 0.45; }
+.state-graph .edge.used { stroke: var(--accent); stroke-width: 2.2; }
+.state-graph .edge-forced { stroke-dasharray: 1 4; stroke-linecap: round; }
+.state-graph .edge.lit { stroke: var(--hl); stroke-width: 3; opacity: 1; }
+.state-graph .edge-head-used { fill: var(--accent); }
+.state-graph .edge-head-lit { fill: var(--hl); }
+.state-graph .node.visited:not(.current):not(.lit) rect { stroke: color-mix(in oklab, var(--accent) 55%, var(--line)); }
+.state-graph .node.lit rect { stroke: var(--hl); stroke-width: 2.6; }
+.state-graph.has-highlight .node:not(.lit) { opacity: 0.4; }
+.state-graph.has-highlight .edge:not(.lit) { opacity: 0.15; }
+.state-graph.has-highlight .edge-count:not(.lit) { opacity: 0.3; }
+.state-graph .edge-count rect { fill: var(--panel); stroke: var(--accent); stroke-width: 1; }
+.state-graph .edge-count text { font-size: 10px; font-weight: 600; fill: var(--accent); font-family: var(--font-mono); }
+.state-graph .edge-count.lit rect { stroke: var(--hl); }
+.state-graph .edge-count.lit text { fill: var(--hl); }
 .state-descs { margin: 10px 0 0; display: grid; gap: 4px; }
 .state-descs dt { display: inline; font-weight: 500; }
 .state-descs dt::after { content: " — "; color: var(--muted); font-weight: 400; }
@@ -175,7 +234,7 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .diff-add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .diff-del { background: color-mix(in srgb, var(--bad) 14%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 50%, transparent); }
 .doc-preview { margin: 0 14px 14px; max-height: none; }
-.comment-box, .inline-thread { margin: 6px 10px 8px 4.5em; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; font-family: system-ui, sans-serif; }
+.comment-box, .inline-thread { margin: 6px 10px 8px 4.5em; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; font-family: var(--font-sans); }
 .threads { display: flex; flex-direction: column; gap: 8px; margin: 12px 14px; }
 .thread { display: flex; flex-direction: column; gap: 4px; }
 .thread-head { display: flex; gap: 8px; align-items: baseline; }
@@ -187,3 +246,4 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .reply-question { border-left-color: var(--accent); }
 .transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; margin: 12px 14px; }
 tr.selected td { background: var(--code); }
+}

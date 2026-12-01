@@ -121,10 +121,41 @@ function toward(from: [number, number], to: [number, number], dist: number): [nu
   return [from[0] + ((to[0] - from[0]) / len) * dist, from[1] + ((to[1] - from[1]) / len) * dist];
 }
 
-export function StateMap({ wf, current, status, detailed = false }: { wf: Workflow; current: string; status: string; detailed?: boolean }) {
+/** What to emphasise: one move (`from` → `to`), or everything touching one state. */
+export type Highlight = { kind: "move"; from: string; to: string } | { kind: "state"; name: string } | null;
+
+interface Edge {
+  from: string;
+  to: string;
+  d: string;
+  /** Where a count label goes. */
+  label: [number, number];
+  back: boolean;
+  /** Not a declared move: someone forced it. */
+  forced: boolean;
+}
+
+export const moveKey = (from: string, to: string) => `${from}\u2192${to}`;
+
+export function StateMap({
+  wf,
+  current,
+  status,
+  detailed = false,
+  traversed,
+  highlight = null,
+  onHoverState,
+}: {
+  wf: Workflow;
+  current: string;
+  status: string;
+  detailed?: boolean;
+  /** Moves this routine made, by `moveKey`, with how often. Drawn heavier; undeclared ones are added. */
+  traversed?: Map<string, number>;
+  highlight?: Highlight;
+  onHoverState?: (name: string | null) => void;
+}) {
   const { nodes, width, height } = layout(wf);
-  const forward: string[] = [];
-  const back: string[] = [];
   const colRight = new Map<number, number>();
   for (const n of nodes.values()) colRight.set(n.col, n.x + n.w);
   const bottom = Math.max(...[...nodes.values()].map((n) => n.y + H));
@@ -136,63 +167,104 @@ export function StateMap({ wf, current, status, detailed = false }: { wf: Workfl
     return (colRight.get(c) ?? 0) + 12 + k * LANE;
   };
   let channels = 0;
+  const route = (from: Node, to: Node, forced: boolean): Edge => {
+    const base = { from: from.s.name, to: to.s.name, forced };
+    if (to.col > from.col) {
+      const sx = from.x + from.w;
+      const sy = from.y + H / 2;
+      const tx = to.x - 2;
+      const ty = to.y + H / 2;
+      const mid = (sx + tx) / 2;
+      return { ...base, back: false, d: `M${f(sx)},${f(sy)} C${f(mid)},${f(sy)} ${f(mid)},${f(ty)} ${f(tx)},${f(ty)}`, label: [mid, (sy + ty) / 2] };
+    }
+    const sy = from.y + BACK_Y;
+    const ty = to.y + BACK_Y;
+    const end: [number, number] = [to.x + to.w + 2, ty];
+    if (from === to) {
+      // A small loop on the box's right edge.
+      const x = from.x + from.w;
+      return { ...base, back: true, d: `M${f(x)},${f(from.y + H * 0.3)} C${f(x + 26)},${f(from.y + H * 0.2)} ${f(x + 26)},${f(sy + 4)} ${f(x + 2)},${f(sy)}`, label: [x + 22, from.y + H * 0.5] };
+    }
+    let pts: [number, number][];
+    if (from.col === to.col) {
+      // Same column: out the right side, along the gap, back in the right side.
+      const x = lane(from.col);
+      pts = [[from.x + from.w, sy], [x, sy], [x, ty], end];
+    } else if (from.col === to.col + 1) {
+      // One column back: through the gap between the two columns.
+      const x = lane(to.col);
+      pts = [[from.x, sy], [x, sy], [x, ty], end];
+    } else {
+      // Further back: down the gap left of the source, along the bottom, up the gap right of the target.
+      const out = lane(from.col - 1);
+      const into = lane(to.col);
+      const y = bottom + LOOP_GAP * ++channels;
+      pts = [[from.x, sy], [out, sy], [out, y], [into, y], [into, ty], end];
+    }
+    const a = pts[1] as [number, number];
+    const b = pts[2] as [number, number];
+    return { ...base, back: true, d: rounded(pts), label: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+  };
+  const edges: Edge[] = [];
+  const declared = new Set<string>();
   for (const from of nodes.values()) {
     for (const n of from.s.next) {
       const to = nodes.get(n);
       if (!to) continue;
-      if (to.col > from.col) {
-        const sx = from.x + from.w;
-        const sy = from.y + H / 2;
-        const tx = to.x - 2;
-        const ty = to.y + H / 2;
-        const mid = (sx + tx) / 2;
-        forward.push(`M${f(sx)},${f(sy)} C${f(mid)},${f(sy)} ${f(mid)},${f(ty)} ${f(tx)},${f(ty)}`);
-        continue;
-      }
-      const sy = from.y + BACK_Y;
-      const ty = to.y + BACK_Y;
-      const end: [number, number] = [to.x + to.w + 2, ty];
-      if (from === to) {
-        // A small loop on the box's right edge.
-        const x = from.x + from.w;
-        back.push(`M${f(x)},${f(from.y + H * 0.3)} C${f(x + 26)},${f(from.y + H * 0.2)} ${f(x + 26)},${f(sy + 4)} ${f(x + 2)},${f(sy)}`);
-      } else if (from.col === to.col) {
-        // Same column: out the right side, along the gap, back in the right side.
-        const x = lane(from.col);
-        back.push(rounded([[from.x + from.w, sy], [x, sy], [x, ty], end]));
-      } else if (from.col === to.col + 1) {
-        // One column back: through the gap between the two columns.
-        const x = lane(to.col);
-        back.push(rounded([[from.x, sy], [x, sy], [x, ty], end]));
-      } else {
-        // Further back: down the gap left of the source, along the bottom, up the gap right of the target.
-        const out = lane(from.col - 1);
-        const into = lane(to.col);
-        const y = bottom + LOOP_GAP * ++channels;
-        back.push(rounded([[from.x, sy], [out, sy], [out, y], [into, y], [into, ty], end]));
-      }
+      declared.add(moveKey(from.s.name, n));
+      edges.push(route(from, to, false));
     }
   }
+  for (const key of traversed?.keys() ?? []) {
+    if (declared.has(key)) continue;
+    const [a, b] = key.split("\u2192");
+    const from = nodes.get(a ?? "");
+    const to = nodes.get(b ?? "");
+    if (from && to) edges.push(route(from, to, true));
+  }
+  const visited = new Set<string>([...(traversed?.keys() ?? [])].flatMap((k) => k.split("\u2192")));
+  const lit = (e: Edge) =>
+    highlight?.kind === "move" ? e.from === highlight.from && e.to === highlight.to : highlight?.kind === "state" ? e.from === highlight.name || e.to === highlight.name : false;
+  const litNode = (name: string) =>
+    highlight?.kind === "move" ? name === highlight.from || name === highlight.to : highlight?.kind === "state" ? name === highlight.name : false;
   const svgHeight = channels ? bottom + LOOP_GAP * (channels + 1) : height;
   const id = `arrow-${wf.name.replace(/[^\w-]/g, "")}`;
+  const edgeClass = (e: Edge) => {
+    const used = traversed?.has(moveKey(e.from, e.to));
+    return ["edge", e.back ? "edge-back" : "", e.forced ? "edge-forced" : "", used ? "used" : traversed ? "unused" : "", lit(e) ? "lit" : ""].join(" ");
+  };
+  // Lit edges last, so they draw over the others.
+  const ordered = [...edges].sort((a, b) => Number(lit(a)) - Number(lit(b)));
   return (
-    <div className="state-graph">
+    <div className={`state-graph ${highlight ? "has-highlight" : ""}`}>
       <svg style={{ width: "100%", maxWidth: width, minWidth: Math.min(width, 560) }} viewBox={`0 0 ${String(width)} ${String(svgHeight)}`} role="img" aria-label={`States of ${wf.title}`}>
         <defs>
-          <marker id={id} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" className="edge-head" />
-          </marker>
+          {["", "-used", "-lit"].map((v) => (
+            <marker key={v} id={`${id}${v}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" className={`edge-head${v}`} />
+            </marker>
+          ))}
         </defs>
-        {forward.map((d, i) => (
-          <path key={`f${String(i)}`} d={d} className="edge" markerEnd={`url(#${id})`} />
-        ))}
-        {back.map((d, i) => (
-          <path key={`b${String(i)}`} d={d} className="edge edge-back" markerEnd={`url(#${id})`} />
-        ))}
+        {ordered.map((e) => {
+          const used = traversed?.has(moveKey(e.from, e.to));
+          return <path key={moveKey(e.from, e.to)} d={e.d} className={edgeClass(e)} markerEnd={`url(#${id}${lit(e) ? "-lit" : used ? "-used" : ""})`} />;
+        })}
         {[...nodes.values()].map((n) => {
-          const cls = ["node", n.s.terminal ? "terminal" : "", n.s.name === current ? `current current-${status}` : ""].join(" ");
+          const cls = [
+            "node",
+            n.s.terminal ? "terminal" : "",
+            n.s.name === current ? `current current-${status}` : "",
+            visited.has(n.s.name) ? "visited" : "",
+            litNode(n.s.name) ? "lit" : "",
+          ].join(" ");
           return (
-            <g key={n.s.name} className={cls} transform={`translate(${String(n.x)},${String(n.y)})`}>
+            <g
+              key={n.s.name}
+              className={cls}
+              transform={`translate(${String(n.x)},${String(n.y)})`}
+              onMouseEnter={onHoverState && (() => onHoverState(n.s.name))}
+              onMouseLeave={onHoverState && (() => onHoverState(null))}
+            >
               <title>{n.s.description ? `${n.s.title}: ${n.s.description}` : n.s.title}</title>
               <rect width={n.w} height={H} rx={8} />
               <text x={10} y={20} className="node-title">
@@ -201,6 +273,18 @@ export function StateMap({ wf, current, status, detailed = false }: { wf: Workfl
               <text x={10} y={37} className="node-name">
                 {n.s.name}
                 {n.s.manual ? " · manual" : ""}
+              </text>
+            </g>
+          );
+        })}
+        {ordered.map((e) => {
+          const count = traversed?.get(moveKey(e.from, e.to)) ?? 0;
+          if (count < 2) return null;
+          return (
+            <g key={`n${moveKey(e.from, e.to)}`} className={`edge-count ${lit(e) ? "lit" : ""}`} transform={`translate(${f(e.label[0])},${f(e.label[1])})`}>
+              <rect x={-11} y={-8} width={22} height={16} rx={8} />
+              <text textAnchor="middle" dy={4}>
+                ×{count}
               </text>
             </g>
           );

@@ -5,11 +5,12 @@ import { api, type Attention, type JobsView, type Json, type JsonSchema, type Ov
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
+import { Journey } from "./journey.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
 import { SchemaView } from "./schema.tsx";
-import { StateMap } from "./statemap.tsx";
 import { ago, Badge, Card, Copy, Disclosure, useAction, useLive } from "./ui.tsx";
+import "@fontsource-variable/inter";
 import "./style.css";
 
 /* ------------------------------------------------------------ plumbing */
@@ -441,11 +442,7 @@ function RoutinePage({ id }: { id: string }) {
         {r.error && <pre className="error">{r.error}</pre>}
       </div>
 
-      {data.workflow && (
-        <Card title="State machine">
-          <StateMap wf={data.workflow} current={r.state} status={r.status} />
-        </Card>
-      )}
+      <Journey wf={data.workflow} routine={r} history={data.history} />
 
       <Card title="Control">
         <div className="row">
@@ -592,29 +589,6 @@ function RoutinePage({ id }: { id: string }) {
           )}
         </Card>
       </div>
-
-      <Card title="History">
-        <ol className="timeline">
-          {data.history.map((h) => (
-            <li key={h.id} className={`tl-${h.kind}`}>
-              <span className="muted small">{new Date(h.at).toLocaleString()}</span>{" "}
-              {h.kind === "transition" ? (
-                <>
-                  <strong>
-                    {h.from} → {h.to}
-                  </strong>{" "}
-                  {h.message && <span className="muted">({h.message})</span>}
-                </>
-              ) : (
-                <>
-                  <span className="kind">{h.kind}</span> {h.message}
-                </>
-              )}{" "}
-              <span className="muted small">by {h.by}</span>
-            </li>
-          ))}
-        </ol>
-      </Card>
 
       {data.journal.length > 0 && (
         <Card title={`Journal (visit ${r.visit})`}>
