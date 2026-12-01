@@ -73,6 +73,8 @@
 
 @layer legacy {
 * { box-sizing: border-box; }
+/* Phones would otherwise enlarge text in wide blocks (the review's source lines) on their own. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font-sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -253,6 +255,13 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .diff-add { background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .diff-del { background: color-mix(in srgb, var(--bad) 14%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 50%, transparent); }
 .doc-preview { margin: 0 14px 14px; max-height: none; }
+/* A document under review wraps its lines on a phone instead of scrolling sideways. */
+@media (max-width: 720px) {
+  .doc { margin: 0 8px 10px; }
+  .doc-line { min-width: 0; }
+  .doc-line .ln { width: 2.6em; padding: 0 4px; font-size: 11px; display: flex; align-items: flex-start; justify-content: flex-end; line-height: 18px; }
+  .doc-line .text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; padding: 0 6px; font-size: 12px; line-height: 1.5; }
+}
 .comment-box, .inline-thread { margin: 6px 10px 8px 4.5em; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; font-family: var(--font-sans); }
 .threads { display: flex; flex-direction: column; gap: 8px; margin: 12px 14px; }
 .thread { display: flex; flex-direction: column; gap: 4px; }
