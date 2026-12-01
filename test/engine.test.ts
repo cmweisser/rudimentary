@@ -215,6 +215,45 @@ describe("events, triggers and signals", () => {
     expect(done.data).toEqual({ outcome: 'closed/{"n":1}' });
   });
 
+  it("goes through a stream of events with after: seq, missing none", async () => {
+    const stream = defineWorkflow({
+      name: "stream",
+      input: z.object({}),
+      data: z.object({ seen: z.array(z.string()).default([]) }),
+      initial: "read",
+      states: {
+        read: {
+          next: ["done"],
+          async run(ctx) {
+            let after: number | undefined;
+            const seen: string[] = [];
+            for (;;) {
+              const r = await ctx.wait.event<{ id: number; status: string }>("ticket", { where: { id: 1 }, ...(after === undefined ? {} : { after }) });
+              if (r.timedOut) throw new Error("no timeout set");
+              after = r.value.seq;
+              seen.push(r.value.payload.status);
+              if (r.value.payload.status === "closed") break;
+            }
+            await ctx.patch({ seen });
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const rt = track(runtime(defineConfig({ ...cfg, triggers: [], modules: [...cfg.modules, defineModule({ name: "s", workflows: [stream] })] })));
+    rt.start();
+    const { routine } = rt.engine.start("stream", { input: {} }, "test");
+    await until(() => rt.store.waits.pending({ routineId: routine.id }).length === 1, "event wait");
+    // Published together: the loop handles the first, then waits again from its seq and still gets the rest.
+    rt.bus.publish("ticket", { id: 1, status: "review" }, "test");
+    rt.bus.publish("ticket", { id: 2, status: "other" }, "test");
+    rt.bus.publish("ticket", { id: 1, status: "comment" }, "test");
+    rt.bus.publish("ticket", { id: 1, status: "closed" }, "test");
+    const done = await until(() => rt.store.routines.get(routine.id)?.status === "done" && rt.store.routines.get(routine.id), "done");
+    expect(done.data).toEqual({ seen: ["review", "comment", "closed"] });
+  });
+
   it("times out waits", async () => {
     const rt = track(runtime(cfg));
     rt.start();

@@ -963,10 +963,11 @@ class Ctx implements StateContext<string, unknown, unknown> {
       return this.engine.park(this, this.nextKey("wait", name), kind, spec, opts);
     };
     return {
-      event: async <P>(topic: string, options: { where?: Json; timeout?: Duration } = {}) => {
+      event: async <P>(topic: string, options: { where?: Json; timeout?: Duration; after?: number } = {}) => {
         if (!this.d.registry.topics.has(topic)) throw new Error(`unknown topic: ${topic}`);
         const spec = { topic, where: options.where ?? null };
-        return timed<EventRecord & { payload: P }>(await park("event", topic, spec, { topic, dueAt: timeoutAt(options.timeout) }));
+        const since = options.after === undefined ? {} : { sinceSeq: options.after };
+        return timed<EventRecord & { payload: P }>(await park("event", topic, spec, { topic, dueAt: timeoutAt(options.timeout), ...since }));
       },
       signal: async <T>(name: string, options: { timeout?: Duration; schema?: z.ZodType<T> } = {}): Promise<WaitResult<T>> => {
         const schema = options.schema;

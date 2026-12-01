@@ -106,8 +106,12 @@ export interface SessionResult {
 }
 
 export interface Waits {
-  /** Wait for an event on the internal bus. Events published after the wait was first registered count. */
-  event<P = Json>(topic: string, options?: { where?: Where; timeout?: Duration }): Promise<WaitResult<EventRecord & { payload: P }>>;
+  /**
+   * Wait for an event on the internal bus. Events published after the wait was first registered count;
+   * with `after: seq`, every event after that sequence number counts, so a loop that handles one event
+   * and waits again from its `seq` misses nothing.
+   */
+  event<P = Json>(topic: string, options?: { where?: Where; timeout?: Duration; after?: number }): Promise<WaitResult<EventRecord & { payload: P }>>;
   /**
    * Wait for `rudimentary signal <routine> <name>` (or an API call) addressed to this routine.
    * With a schema, signals whose data does not match are refused (the CLI call fails) and the

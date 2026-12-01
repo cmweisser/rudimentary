@@ -147,7 +147,7 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 
 | call | resolves when | value |
 |---|---|---|
-| `wait.event<P>(topic, { where?, timeout? })` | an event on `topic` matches `where` | `EventRecord & { payload: P }` |
+| `wait.event<P>(topic, { where?, timeout?, after? })` | an event on `topic` matches `where` | `EventRecord & { payload: P }` |
 | `wait.signal<T>(name, { timeout?, schema? })` | `rudimentary signal <routine> <name> [--data JSON]`, or `POST /api/routines/:id/signal` | the signal's `data`, parsed by `schema` if given. Data that does not match is refused: the sender's command fails with the reason |
 | `wait.sleep(duration)` | `duration` has passed | — |
 | `wait.until(date \| ms)` | that time | — |
@@ -179,6 +179,21 @@ const session = await ctx.agent.start({ /* … prompt tells the agent to signal 
 const sent = ctx.wait.signal("plan", { schema });   // registered now
 const ended = ctx.wait.session(session);
 const first = await Promise.race([sent, ended.then(() => null)]);
+```
+
+To go through a stream of events one at a time, skipping some, pass the
+last one's `seq` as `after`: the next wait counts everything after it, even
+events published before that wait was registered.
+
+```ts
+let after: number | undefined;
+for (;;) {
+  const r = await ctx.wait.event<PrEvent>("github.pr", { where: { url }, ...(after === undefined ? {} : { after }) });
+  if (r.timedOut) break;
+  after = r.value.seq;
+  if (isMine(r.value.payload)) continue; // skip it; nothing after it is lost
+  break;
+}
 ```
 
 To wait for whichever comes first, start several waits and `Promise.race`
