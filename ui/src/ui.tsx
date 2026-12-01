@@ -127,10 +127,18 @@ export function Copy({ text }: { text: string }) {
   );
 }
 
+/** A colour slot (0–7) for a topic's family, the part before the first dot: `github.ticket` → `github`. */
+export function hue(topic: string): number {
+  const family = topic.split(".")[0] ?? topic;
+  let h = 0;
+  for (const c of family) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h % 8;
+}
+
 /** A topic name that links to its page (schema, publishers, recent events). */
 export function TopicLink({ name }: { name: string }) {
   return (
-    <a className="chip mono" href={`#/topics/${encodeURIComponent(name)}`} onClick={(e) => e.stopPropagation()}>
+    <a className={`chip mono hue hue-${String(hue(name))}`} href={`#/topics/${encodeURIComponent(name)}`} onClick={(e) => e.stopPropagation()}>
       {name}
     </a>
   );

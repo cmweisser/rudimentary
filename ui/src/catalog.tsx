@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { api, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
-import { EventList } from "./events.tsx";
+import { RecentEvents } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
 import { StateMap } from "./statemap.tsx";
@@ -406,7 +406,7 @@ export function TopicPage({ name }: { name: string }) {
           <SchemaView schema={t.schema} />
         </div>
       </Card>
-      <Card title="Recent events">{events.data ? <EventList events={events.data} /> : <p className="muted pad">Loading…</p>}</Card>
+      <Card title="Recent events">{events.data ? <RecentEvents events={events.data} /> : <p className="muted pad">Loading…</p>}</Card>
     </>
   );
 }
