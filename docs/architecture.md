@@ -99,6 +99,26 @@ Pollers are jobs, not routines: one `github-issues` job per repository polls
 Fifty routines interested in issues subscribe to the bus; GitHub sees one
 poll.
 
+## Spaces
+
+A routine and an event each carry a `space` column; null means global. The
+isolation is enforced in two places in `core`, and nowhere else:
+
+- `Engine.accepts` (every event wait, event handler and signal wait, on
+  publish and on catch-up) drops events from a space other than the
+  routine's.
+- `Scheduler.dispatch` (event triggers) does the same for the trigger's
+  space, and a space's trigger can only start routines in its space.
+
+Everything that publishes knows its space: jobs from where they are
+declared, routines from their row, the engine's own events from the routine
+they are about. The bus stores what it is told. Names declared in a space are
+qualified (`whatnow:board`), so job state, schedules and pool leases need no
+extra column. A pool name used in a space resolves to the global pool and
+the space's pool of that name, and a routine takes a slot in each in the
+same all-or-nothing admission as before. See
+[design-spaces.md](design-spaces.md) for the reasoning.
+
 ## Agent sessions
 
 `ctx.agent.start(spec)` calls the runner port and records a session row. The

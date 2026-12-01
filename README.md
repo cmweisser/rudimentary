@@ -42,6 +42,7 @@ open http://127.0.0.1:7317
 | agent turns | `ctx.agent.start({ resume })` continues a session's conversation; batch runs are headless; transcripts in the dashboard |
 | "Needs you" | one queue for documents to review (comments on lines, approve / rework), forms to fill in, failed routines (retry / cancel) and agent sessions that sent an unseen notification |
 | pools | concurrency and rate limits (`limit`, `perHour`, `perDay`, per-workspace families) that states hold while they run; queued routines show why they wait |
+| spaces | several projects in one instance: each space has its own routines, events, triggers and pool limits, sees global events but never another space's, and gets its own view in the dashboard next to an overview of all of them ([docs/design-spaces.md](docs/design-spaces.md)) |
 | security | code is loaded only from disk (config and modules); the API accepts data (inputs, decisions, events on topics marked `external`), binds to localhost, and takes `RUDIMENTARY_TOKEN` for a bearer token |
 
 ## Writing a workflow
@@ -139,22 +140,39 @@ A **module** (`defineModule`) bundles topics, workflows, jobs, wait providers
 and runners. Built-in modules live in `src/modules/`; your own can live
 anywhere on disk. Modules import only `src/sdk` (enforced).
 
+Several projects share one instance as **spaces**. Top-level jobs, triggers
+and pools are global; a space declares its own:
+
+```ts
+spaces: [
+  space("backend", {
+    color: "teal",
+    jobs: [job("issues", githubIssues, { config: { repo: "me/backend" }, schedule: { every: "2m" } })],
+    triggers: [/* start routines in this space on its own (and global) events */],
+    pools: [pool("agents", { limit: 2 })], // at most 2 of the global agents for this project
+  }),
+],
+```
+
+A space's routines and triggers see its own events and global ones, never
+another space's. See [docs/design-spaces.md](docs/design-spaces.md).
+
 ## CLI
 
 ```
 rudimentary start [--config FILE] [--data DIR] [--host H] [--port N]
-rudimentary status                         # what needs you, what is running
-rudimentary run WORKFLOW --input JSON [--key KEY]
+rudimentary status [--space S]             # what needs you, what is running, by space
+rudimentary run WORKFLOW --input JSON [--key KEY] [--space S]
 rudimentary show ROUTINE                   # state, what it waits for, documents, sessions
 rudimentary signal ROUTINE NAME [--data JSON | --data-file F|-]   # agents call this
 rudimentary doc ROUTINE NAME [--version N] # e.g. the plan under review
 rudimentary limit [POOL limit=N perHour=N --for 3h | POOL --clear]
 rudimentary priority ROUTINE N
-rudimentary emit TOPIC JSON                # external topics only
+rudimentary emit TOPIC JSON [--space S]    # external topics only
 ```
 
 `RUDIMENTARY_URL`, `RUDIMENTARY_TOKEN` (or `RUDIMENTARY_TOKEN_FILE`), `RUDIMENTARY_HOME` (data dir),
-`RUDIMENTARY_NOTIFY=0` (no `ais notify` banners).
+`RUDIMENTARY_NOTIFY=0` (no `ais notify` banners), `RUDIMENTARY_SPACE` (default `--space`).
 
 ## Development
 
