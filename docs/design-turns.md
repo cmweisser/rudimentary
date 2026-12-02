@@ -75,7 +75,10 @@ drop it.
   conversation.
 - **Take over** (the fallback): `ais restart <id>` in any terminal opens
   the conversation interactively. The dashboard shows the command with a
-  copy button. When you are done, tell the agent to send its `turn`
+  copy button, and a "take over" button that does the same in a new tmux
+  window (`ais run --resume`), recorded with the routine; a claude profile
+  with `--remote-control` makes that window reachable from the Claude app
+  too. When you are done, tell the agent to send its `turn`
   signal: the waiting states (`question`, `stalled`) also accept the
   signal, so the routine moves on from wherever it was waiting.
 

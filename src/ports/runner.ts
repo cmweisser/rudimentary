@@ -21,7 +21,7 @@ export interface AgentSpec {
   /**
    * The handle of an earlier session of this runner: continue its
    * conversation, in its directory, with `prompt` as the next message.
-   * `cwd`, `worktree` and `repos` do not apply then.
+   * `profile`, `cwd`, `worktree` and `repos` do not apply then.
    */
   resume?: Json;
 }

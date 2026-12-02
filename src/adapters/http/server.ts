@@ -163,6 +163,8 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
 
   /** Body by kind: approval { decision, comment }, input { values }, review { decision, comment, threads }. */
   app.get<{ Params: { id: string } }>("/api/sessions/:id/transcript", (req) => d.engine.transcript(req.params.id));
+  /** Continue an ended session's conversation interactively (in tmux, for the ais runner); returns the new session. */
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/takeover", async (req) => ({ session: await d.engine.takeOver(req.params.id, by(req)) }));
 
   app.post<{ Params: { id: string } }>("/api/attention/:id/resolve", (req) => {
     d.engine.answer(req.params.id, req.body, by(req));

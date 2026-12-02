@@ -349,6 +349,50 @@ describe("http api", () => {
     await rt.stop();
   });
 
+  it("takes over an ended session: an interactive session resumes its conversation, one writer at a time", async () => {
+    const asks = defineWorkflow({
+      name: "asks",
+      input: z.object({}),
+      initial: "turn",
+      states: {
+        turn: {
+          next: ["done"],
+          async run(ctx) {
+            await ctx.agent.run({ profile: "p", mode: "batch", description: "implement", prompt: "go", cwd: "/repo" });
+            await ctx.wait.signal("turn");
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const runner = new FakeRunner();
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [asks] })], defaultRunner: "fake" }), { adapters: { runners: [runner] } });
+    rt.start();
+    const app = createHttpServer({ ...rt });
+    const { routine } = rt.engine.start("asks", { input: {} }, "test");
+    await until(() => runner.started.length === 1, "turn 1");
+    const first = rt.store.sessions.list({ routineId: routine.id })[0];
+    const take = () => app.inject({ method: "POST", url: `/api/sessions/${first?.id ?? ""}/takeover`, payload: {} });
+    expect((await take()).statusCode).toBe(400); // still running
+
+    runner.end("s1");
+    await until(() => rt.store.waits.pending({ routineId: routine.id, topic: "routine.signal" }).length === 1, "waiting for the turn signal");
+    const res = await take();
+    expect(res.statusCode).toBe(200);
+    const { session } = res.json<{ session: { id: string; routineId: string; mode: string; description: string } }>();
+    expect(session).toMatchObject({ routineId: routine.id, mode: "interactive", description: "take over: implement" });
+    expect(runner.resumed(2)).toBe("s1");
+    expect(runner.started[1]).toMatchObject({ mode: "interactive" });
+    expect((await take()).statusCode).toBe(400); // the take-over is running: no second writer
+    expect((await app.inject({ method: "POST", url: "/api/sessions/nope/takeover", payload: {} })).statusCode).toBe(404);
+
+    // The routine waited on as before; the human hands back with the signal.
+    rt.engine.signal(routine.id, "turn", null, "test");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    await rt.stop();
+  });
+
   it("refuses mismatching signals with 400, and shows and overrides pools", async () => {
     const typed = defineWorkflow({
       name: "typed",

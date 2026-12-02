@@ -558,6 +558,7 @@ function CapacityPage() {
 function RoutinePage({ id }: { id: string }) {
   const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
   const [run, actionError, busy] = useAction();
+  const [takeOver, takeError, takeBusy] = useAction();
   const [force, setForce] = useState("");
   const [doc, setDoc] = useState<{ name: string; version: number } | null>(null);
   const [transcriptOf, setTranscriptOf] = useState<string | null>(null);
@@ -719,6 +720,18 @@ function RoutinePage({ id }: { id: string }) {
                       transcript
                     </button>
                   </td>
+                  <td>
+                    {s.status === "ended" && (
+                      <button
+                        className="ghost"
+                        disabled={takeBusy || data.sessions.some((x) => x.status !== "ended")}
+                        title="continue this conversation in an interactive session (a tmux window), then send the turn signal to hand back"
+                        onClick={() => takeOver(() => api(`/api/sessions/${s.id}/takeover`, {}))}
+                      >
+                        take over
+                      </button>
+                    )}
+                  </td>
                   <td title={s.status === "ended" ? "take over: resume this conversation in a terminal" : "follow it in a terminal"}>
                     {s.attachHint && <Copy text={s.attachHint} />}
                   </td>
@@ -727,6 +740,7 @@ function RoutinePage({ id }: { id: string }) {
               ))}
             </tbody>
           </table>
+          {takeError && <p className="error">{takeError}</p>}
           {transcriptOf && <Transcript sessionId={transcriptOf} live={data.sessions.find((s) => s.id === transcriptOf)?.status !== "ended"} />}
         </Card>
       )}

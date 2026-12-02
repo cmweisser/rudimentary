@@ -280,6 +280,50 @@ export class Engine {
     return { session, text };
   }
 
+  /**
+   * Take over a session that ended: continue its conversation in an
+   * interactive session of the same runner, for the human to drive. The new
+   * session belongs to the same routine, so it shows (and notifies) where the
+   * old one did; the routine itself carries on as it was, e.g. waiting for
+   * the agent's `turn` signal. Refused while the routine has a session
+   * running, so one conversation never has two writers.
+   */
+  async takeOver(sessionId: string, by: string): Promise<SessionRecord> {
+    const prev = this.d.store.sessions.get(sessionId);
+    if (!prev) throw new NotFound(`no session ${sessionId}`);
+    if (prev.status !== "ended") throw new Invalid(`session ${sessionId} is still ${prev.status}; take it over once it has ended`);
+    const running = this.d.store.sessions.list({ routineId: prev.routineId, open: true });
+    if (running.length > 0) throw new Invalid(`routine ${prev.routineId} has a session running (${running.map((s) => s.description).join(", ")})`);
+    const runner = this.d.registry.runner(prev.runner);
+    const description = prev.description.startsWith("take over: ") ? prev.description : `take over: ${prev.description}`;
+    // The runner resumes the conversation where it ran, with its own profile: profile, cwd and worktree do not apply.
+    const ref = await runner.start({ profile: "", mode: "interactive", description, resume: prev.ref });
+    const now = this.d.clock.now();
+    const routine = this.d.store.routines.get(prev.routineId);
+    const s: SessionRecord = {
+      ...prev,
+      id: newId(),
+      visit: routine?.visit ?? prev.visit,
+      ref,
+      description,
+      mode: "interactive",
+      status: "starting",
+      exitCode: null,
+      attention: null,
+      attentionAt: null,
+      attachHint: null,
+      startedAt: now,
+      updatedAt: now,
+    };
+    this.d.store.tx(() => {
+      this.d.store.sessions.insert(s);
+      this.d.store.history.append({ routineId: s.routineId, at: now, kind: "log", from: null, to: null, message: `took over ${prev.description}`, by });
+    });
+    this.d.changes.emit({ kind: "session", id: s.id });
+    this.changed(s.routineId);
+    return s;
+  }
+
   /** A space's name, checked against the config (unknown names are refused). */
   space(name: string): string {
     const sp = this.d.registry.space(name);
