@@ -342,7 +342,9 @@ resumed one that is the whole conversation) and the command to take it
 over in a terminal (`ais restart <id>`) or follow it (`ais log <id> -f`).
 **Take over** on an ended session (`POST /api/sessions/:id/takeover`) does
 the same from the dashboard: the runner resumes the conversation in a new
-interactive session (a tmux window), recorded with the same routine. It is
+interactive session, recorded with the same routine. The ais runner opens
+it in the tmux session the work's runs named (`group`), even when they ran
+headless. It is
 refused while the routine has a session running, so a conversation never
 has two writers. The routine carries on as it was; the agent's signal (e.g.
 `turn`) moves it on when you are done.

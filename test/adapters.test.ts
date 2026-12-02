@@ -236,6 +236,35 @@ describe("ais runner", () => {
     expect(runs()[3]?.slice(-2)).toEqual(["--", "--remote-control"]);
   });
 
+  it("opens a take-over in the tmux session the work asked for, even when its turns ran headless", async () => {
+    const calls: string[][] = [];
+    const exec: Exec = {
+      run: (_cmd, args) => {
+        calls.push(args);
+        return Promise.resolve({ code: 0, stdout: args[0] === "state" ? '{"sessions":[]}' : "%9\n", stderr: "" });
+      },
+      spawnDetached: (_cmd, _args, o) => {
+        files.set(o.stdoutFile, "h1\n");
+        return Promise.resolve({ pid: 1, exited: new Promise<number | null>(() => undefined) });
+      },
+    };
+    const runner = new AisRunner({ exec, fs, clock: { now: () => 0 }, promptDir: "/p" });
+    const turn = await runner.start({ profile: "claude", mode: "batch", group: "soi", description: "implement", cwd: "/repo" });
+    expect(turn).toMatchObject({ id: "h1", headless: true, group: "soi" });
+
+    const next = await runner.start({ profile: "claude", mode: "batch", description: "implement, turn 2", resume: turn });
+    expect(next).toMatchObject({ group: "soi" }); // a resumed turn that names no group keeps it
+
+    const taken = await runner.start({ profile: "", mode: "interactive", description: "take over", resume: next });
+    const run = calls.find((a) => a[0] === "run") ?? [];
+    expect(run[run.indexOf("--tmux-session") + 1]).toBe("soi");
+    expect(taken).toMatchObject({ pane: "%9", group: "soi" });
+
+    await runner.start({ profile: "", mode: "interactive", description: "take over", resume: { pane: null, startedAt: 0, id: "old", headless: true } });
+    const old = calls.filter((a) => a[0] === "run")[1] ?? [];
+    expect(old[old.indexOf("--tmux-session") + 1]).toBe("rudimentary"); // from before groups were kept: the default
+  });
+
   it("does not take a session ais reaped right after launch as ended", async () => {
     let t = Date.parse("2026-11-29T12:00:00Z");
     const session = { id: "abc", status: "dead", exit_code: null as number | null, started_at: "2026-11-29T12:00:01Z", tmux: { pane_id: "%42" } };

@@ -24,8 +24,18 @@ const aisState = z.object({
 });
 type AisSession = z.infer<typeof aisState>["sessions"][number];
 
-/** A tmux session has a pane until ais reports its id; a headless one has its id from the start and no pane. */
-const refSchema = z.object({ pane: z.string().nullable(), startedAt: z.number(), id: z.string().nullable(), headless: z.boolean().default(false) });
+/**
+ * A tmux session has a pane until ais reports its id; a headless one has its id from the start and no pane.
+ * `group`: the tmux session it belongs to (asked for, even when it ran headless), which a resumed run
+ * inherits, so a take-over opens where the work's other windows are.
+ */
+const refSchema = z.object({
+  pane: z.string().nullable(),
+  startedAt: z.number(),
+  id: z.string().nullable(),
+  headless: z.boolean().default(false),
+  group: z.string().nullable().default(null),
+});
 type Ref = z.infer<typeof refSchema>;
 
 export interface AisRunnerOptions {
@@ -79,8 +89,10 @@ export class AisRunner implements AgentRunner {
     const headless = spec.mode === "batch" && this.o.headless !== false;
     const args = ["run"];
     let extra: string[] = [];
+    let group = spec.group;
     if (spec.resume !== undefined) {
       const prev = refSchema.parse(spec.resume);
+      group ??= prev.group ?? undefined;
       if (!prev.id) throw new Error("cannot resume a session ais has not reported yet");
       // ais takes extra harness arguments on a resume only after the session's own profile.
       const profile = spec.mode === "interactive" && this.o.interactiveArgs ? (await this.state()).find((s) => s.id === prev.id)?.profile : undefined;
@@ -97,7 +109,7 @@ export class AisRunner implements AgentRunner {
     }
     if (headless) args.push("--headless");
     else {
-      args.push("--tmux-session", spec.group ?? this.o.defaultGroup ?? "rudimentary");
+      args.push("--tmux-session", group ?? this.o.defaultGroup ?? "rudimentary");
       if (spec.mode === "batch") args.push("--batch");
     }
     const tag = `${String(startedAt)}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
@@ -108,17 +120,17 @@ export class AisRunner implements AgentRunner {
     }
     if (extra.length) args.push("--", ...extra);
     this.cache = undefined;
-    if (headless) return this.startHeadless(args, tag, startedAt);
+    if (headless) return this.startHeadless(args, tag, startedAt, group);
     const res = await exec.run(this.o.bin ?? "ais", args, { timeoutMs: 30_000 });
     if (res.code !== 0) throw new Error(`ais run failed (${res.code}): ${res.stderr.trim() || res.stdout.trim()}`);
     const pane = res.stdout.trim().split("\n").pop()?.trim() ?? "";
     if (!/^%\d+$/.test(pane)) throw new Error(`ais run printed no pane id: ${JSON.stringify(res.stdout)}`);
-    const ref: Ref = { pane, startedAt, id: null, headless: false };
+    const ref: Ref = { pane, startedAt, id: null, headless: false, group: group ?? null };
     return ref;
   }
 
   /** `ais run --headless` runs in the foreground until the agent is done, so it goes in the background; the first line it prints is the session id. */
-  private async startHeadless(args: string[], tag: string, startedAt: number): Promise<Json> {
+  private async startHeadless(args: string[], tag: string, startedAt: number, group: string | undefined): Promise<Json> {
     const { exec, fs } = this.o;
     if (!exec.spawnDetached) throw new Error("this Exec cannot start background processes; headless runs need spawnDetached");
     const dir = this.o.runDir ?? join(this.o.promptDir, "..", "runs");
@@ -132,7 +144,7 @@ export class AisRunner implements AgentRunner {
     for (;;) {
       const id = (await readOr(fs, out)).split("\n")[0]?.trim() ?? "";
       if (/^[a-z0-9]+$/.test(id)) {
-        const ref: Ref = { pane: null, startedAt, id, headless: true };
+        const ref: Ref = { pane: null, startedAt, id, headless: true, group: group ?? null };
         return ref;
       }
       if (code !== undefined || Date.now() > deadline) {
