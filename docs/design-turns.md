@@ -76,9 +76,10 @@ drop it.
 - **Take over** (the fallback): `ais restart <id>` in any terminal opens
   the conversation interactively. The dashboard shows the command with a
   copy button, and a "take over" button that does the same in a new tmux
-  window (`ais run --resume`), recorded with the routine; a claude profile
-  with `--remote-control` makes that window reachable from the Claude app
-  too. When you are done, tell the agent to send its `turn`
+  window (`ais run --resume`), recorded with the routine. With
+  `ais: { interactiveArgs: { claude: ["--remote-control"] } }` in the config,
+  that window (and every interactive session rudimentary starts) is
+  reachable from the Claude app too. When you are done, tell the agent to send its `turn`
   signal: the waiting states (`question`, `stalled`) also accept the
   signal, so the routine moves on from wherever it was waiting.
 

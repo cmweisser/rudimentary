@@ -502,6 +502,11 @@ export interface Config {
   /** Runner used when a workflow does not name one. Default "ais". */
   defaultRunner?: string;
   server?: { host?: string; port?: number };
+  /**
+   * The ais runner. `interactiveArgs`: extra harness arguments for interactive
+   * sessions (and take-overs), by ais profile, e.g. `{ claude: ["--remote-control"] }`.
+   */
+  ais?: { interactiveArgs?: Record<string, string[]> };
 }
 
 export function defineConfig(config: Config): Config {

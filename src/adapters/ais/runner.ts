@@ -10,6 +10,7 @@ const aisState = z.object({
     z.object({
       id: z.string(),
       status: z.string(),
+      profile: z.string().optional(),
       exit_code: z.number().nullable().optional(),
       started_at: z.string().nullable().optional(),
       pid: z.number().nullable().optional(),
@@ -46,6 +47,12 @@ export interface AisRunnerOptions {
   headless?: boolean;
   /** Where headless runs' launcher output goes (ais prints the session id there). Default: next to the prompts. */
   runDir?: string;
+  /**
+   * Extra harness arguments for interactive runs, by ais profile, e.g.
+   * `{ claude: ["--remote-control"] }`: sessions you drive (and take-overs)
+   * get them, batch turns and sessions started outside rudimentary do not.
+   */
+  interactiveArgs?: Record<string, string[]>;
 }
 
 /**
@@ -71,11 +78,17 @@ export class AisRunner implements AgentRunner {
     const startedAt = clock.now();
     const headless = spec.mode === "batch" && this.o.headless !== false;
     const args = ["run"];
+    let extra: string[] = [];
     if (spec.resume !== undefined) {
       const prev = refSchema.parse(spec.resume);
       if (!prev.id) throw new Error("cannot resume a session ais has not reported yet");
+      // ais takes extra harness arguments on a resume only after the session's own profile.
+      const profile = spec.mode === "interactive" && this.o.interactiveArgs ? (await this.state()).find((s) => s.id === prev.id)?.profile : undefined;
+      extra = (profile && this.o.interactiveArgs?.[profile]) || [];
+      if (profile && extra.length) args.push(profile);
       args.push("--resume", prev.id, "-d", spec.description);
     } else {
+      if (spec.mode === "interactive") extra = this.o.interactiveArgs?.[spec.profile] ?? [];
       args.push(spec.profile, "-d", spec.description);
       if (spec.cwd) args.push("--cwd", spec.cwd);
       if (spec.worktree === true) args.push("--worktree");
@@ -93,6 +106,7 @@ export class AisRunner implements AgentRunner {
       await fs.writeText(file, spec.prompt);
       args.push("--prompt-file", file);
     }
+    if (extra.length) args.push("--", ...extra);
     this.cache = undefined;
     if (headless) return this.startHeadless(args, tag, startedAt);
     const res = await exec.run(this.o.bin ?? "ais", args, { timeoutMs: 30_000 });

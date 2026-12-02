@@ -48,7 +48,7 @@ export function createRuntime(o: RuntimeOptions) {
   const logger = a.logger ?? consoleLogger;
   const notifier = a.notifier ?? (process.env["RUDIMENTARY_NOTIFY"] === "0" ? silentNotifier : aisNotifier(exec));
   const store = a.store ?? new SqliteStore(memory ? ":memory:" : join(o.dataDir, "rudimentary.db"));
-  const runners = a.runners ?? [new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts") })];
+  const runners = a.runners ?? [new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts"), ...o.config.ais })];
   const registry = new Registry(o.config, {
     runners,
     providers: [fileWaitProvider(fs), processWaitProvider(processProbe)],

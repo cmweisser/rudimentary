@@ -730,10 +730,15 @@ export default defineConfig({
   legacySpace: undefined,
   defaultRunner: "ais",
   server: { host: "127.0.0.1", port: 7317 },
+  // extra harness arguments for interactive ais sessions and take-overs, by profile
+  ais: { interactiveArgs: { claude: ["--remote-control"] } },
 });
 ```
 
-Top-level `jobs`, `triggers` and `pools` are global.
+Top-level `jobs`, `triggers` and `pools` are global. `ais.interactiveArgs`
+reaches only the sessions rudimentary starts interactively (and take-overs,
+by the profile of the session taken over); batch turns and the sessions you
+start with `ais` yourself keep the profile as it is.
 
 `rudimentary start` finds it at `--config FILE`, `$RUDIMENTARY_CONFIG`,
 `./rudimentary.config.ts` or `~/.rudimentary/config.ts`, imports it, and

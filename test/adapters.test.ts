@@ -209,6 +209,33 @@ describe("ais runner", () => {
     await expect(runner.start({ profile: "claude", mode: "batch", description: "x", resume: { pane: "%1", startedAt: t, id: null } })).rejects.toThrow(/not reported yet/);
   });
 
+  it("gives interactive runs and take-overs their profile's extra arguments, and batch runs none", async () => {
+    const calls: string[][] = [];
+    const sessions = [{ id: "h1", status: "dead", exit_code: 0, profile: "claude", headless: true }];
+    const exec: Exec = {
+      run: (_cmd, args) => {
+        calls.push(args);
+        if (args[0] === "state") return Promise.resolve({ code: 0, stdout: JSON.stringify({ sessions }), stderr: "" });
+        return Promise.resolve({ code: 0, stdout: "%7\n", stderr: "" });
+      },
+    };
+    const runner = new AisRunner({ exec, fs, clock: { now: () => 0 }, promptDir: "/p", headless: false, interactiveArgs: { claude: ["--remote-control"] } });
+    const runs = () => calls.filter((a) => a[0] === "run");
+
+    await runner.start({ profile: "claude", mode: "interactive", description: "drive", prompt: "hi", cwd: "/repo" });
+    expect(runs()[0]?.slice(-2)).toEqual(["--", "--remote-control"]);
+    expect(runs()[0]?.slice(0, 2)).toEqual(["run", "claude"]);
+
+    await runner.start({ profile: "pi", mode: "interactive", description: "drive", cwd: "/repo" });
+    await runner.start({ profile: "claude", mode: "batch", description: "turn", cwd: "/repo" });
+    expect(runs()[1]).not.toContain("--");
+    expect(runs()[2]).not.toContain("--");
+
+    await runner.start({ profile: "", mode: "interactive", description: "take over", resume: { pane: null, startedAt: 0, id: "h1", headless: true } });
+    expect(runs()[3]?.slice(0, 4)).toEqual(["run", "claude", "--resume", "h1"]);
+    expect(runs()[3]?.slice(-2)).toEqual(["--", "--remote-control"]);
+  });
+
   it("does not take a session ais reaped right after launch as ended", async () => {
     let t = Date.parse("2026-11-29T12:00:00Z");
     const session = { id: "abc", status: "dead", exit_code: null as number | null, started_at: "2026-11-29T12:00:01Z", tmux: { pane_id: "%42" } };
