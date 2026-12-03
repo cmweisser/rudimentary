@@ -149,11 +149,11 @@ on your own PR. Hence:
 
 - `ais log --full` finds Claude transcripts only. A pi session shows its
   plain log (the last answer) until ais learns pi's session files.
-- A take-over while the routine starts another turn on the same
-  conversation would run two writers on one transcript. The routine only
-  starts turns from `question` / `stalled` / `pr`, and from `pr` only on
-  your feedback, so do not leave feedback on GitHub while you are in a
-  take-over.
+- A turn the routine starts while a take-over from the dashboard is open
+  waits for the take-over to end (one writer per conversation). A take-over
+  with `ais restart <id>` in a terminal is not recorded with the routine, so
+  nothing waits for it: CI or GitHub feedback can start a turn on the same
+  conversation meanwhile. Prefer the button.
 - The Claude login on this machine says it can expire before 2026-12-04, and
   suggests `claude setup-token` for unattended jobs. Headless turns hit
   that too.

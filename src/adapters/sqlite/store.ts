@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS attention_status ON attention(status);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY, routine_id TEXT NOT NULL, visit INTEGER NOT NULL, runner TEXT NOT NULL, ref TEXT NOT NULL,
   description TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, exit_code INTEGER, attention TEXT,
-  attention_at INTEGER, attach_hint TEXT, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  attention_at INTEGER, attach_hint TEXT, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resumes TEXT);
 CREATE TABLE IF NOT EXISTS schedules (
   name TEXT PRIMARY KEY, next_at INTEGER, last_at INTEGER, last_error TEXT, last_duration_ms INTEGER, runs INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -65,6 +65,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["attention", "spec", "TEXT NOT NULL DEFAULT 'null'"],
   ["routines", "space", "TEXT"],
   ["events", "space", "TEXT"],
+  ["sessions", "resumes", "TEXT"],
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -211,6 +212,7 @@ export class SqliteStore implements Store {
     attachHint: strOrNull(r["attach_hint"]),
     startedAt: num(r["started_at"]),
     updatedAt: num(r["updated_at"]),
+    resumes: strOrNull(r["resumes"]),
   });
 
   private schedule = (r: Row): ScheduleRecord => ({
@@ -405,8 +407,8 @@ export class SqliteStore implements Store {
 
   sessions: Store["sessions"] = {
     insert: (s) => {
-      this.run(`INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        s.id, s.routineId, s.visit, s.runner, j(s.ref), s.description, s.mode, s.status, s.exitCode, s.attention, s.attentionAt, s.attachHint, s.startedAt, s.updatedAt);
+      this.run(`INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        s.id, s.routineId, s.visit, s.runner, j(s.ref), s.description, s.mode, s.status, s.exitCode, s.attention, s.attentionAt, s.attachHint, s.startedAt, s.updatedAt, s.resumes);
     },
     get: (id) => {
       const r = this.one(`SELECT * FROM sessions WHERE id = ?`, id);

@@ -314,6 +314,7 @@ export class Engine {
       attachHint: null,
       startedAt: now,
       updatedAt: now,
+      resumes: prev.id,
     };
     this.d.store.tx(() => {
       this.d.store.sessions.insert(s);
@@ -322,6 +323,33 @@ export class Engine {
     this.d.changes.emit({ kind: "session", id: s.id });
     this.changed(s.routineId);
     return s;
+  }
+
+  /**
+   * The sessions still running in `sessionId`'s conversation: those leading
+   * back to the same first session, starting or active. A session whose
+   * status the runner lost (`unknown`) does not count, so it cannot block
+   * the conversation for good.
+   */
+  runningInConversation(sessionId: string): SessionRecord[] {
+    const s = this.d.store.sessions.get(sessionId);
+    if (!s) return [];
+    const root = this.conversationRoot(s);
+    return this.d.store.sessions
+      .list({ routineId: s.routineId, open: true })
+      .filter((o) => (o.status === "starting" || o.status === "active") && this.conversationRoot(o) === root);
+  }
+
+  private conversationRoot(s: SessionRecord): string {
+    let cur = s;
+    const seen = new Set<string>();
+    while (cur.resumes && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const prev = this.d.store.sessions.get(cur.resumes);
+      if (!prev) return cur.resumes;
+      cur = prev;
+    }
+    return cur.id;
   }
 
   /** A space's name, checked against the config (unknown names are refused). */
@@ -993,6 +1021,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   }
 
   private async startAgent(spec: AgentStart): Promise<string> {
+    if (spec.resume !== undefined) await this.conversationFree(spec.resume, spec.description);
     return this.step(`agent:${spec.description}`, async () => {
       const { runner: runnerName, resume, ...rest } = spec;
       let runner = this.d.registry.runner(runnerName);
@@ -1021,11 +1050,41 @@ class Ctx implements StateContext<string, unknown, unknown> {
         attachHint: null,
         startedAt: now,
         updatedAt: now,
+        resumes: resume ?? null,
       };
       this.d.store.sessions.insert(s);
       this.d.changes.emit({ kind: "session", id: s.id });
       return s.id;
     });
+  }
+
+  /**
+   * One writer per conversation: before resuming `sessionId`, wait for every
+   * session still running in its conversation to end (a take-over you still
+   * have open, say). What is running is journaled, so a replay waits on the
+   * same sessions.
+   */
+  private async conversationFree(sessionId: string, description: string): Promise<void> {
+    for (;;) {
+      const busy = await this.step(`conversation free: ${description}`, () => {
+        const running = this.engine.runningInConversation(sessionId);
+        if (running.length > 0) {
+          this.d.store.history.append({
+            routineId: this.record.id,
+            at: this.d.clock.now(),
+            kind: "log",
+            from: null,
+            to: null,
+            message: `${description} waits for ${running.map((s) => s.description).join(", ")} to end: one writer per conversation`,
+            by: this.record.state,
+          });
+          this.engine.changed(this.record.id);
+        }
+        return running.map((s) => s.id);
+      });
+      if (busy.length === 0) return;
+      for (const id of busy) await this.wait.session(id);
+    }
   }
 
   private makeWaits(): Waits {

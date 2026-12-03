@@ -449,6 +449,53 @@ describe("http api", () => {
     await rt.stop();
   });
 
+  it("a resume waits while a take-over of the same conversation is still open", async () => {
+    const turns = defineWorkflow({
+      name: "turns",
+      input: z.object({}),
+      initial: "turn",
+      states: {
+        turn: {
+          next: ["done"],
+          async run(ctx) {
+            const first = await ctx.agent.start({ profile: "p", mode: "batch", description: "turn 1", prompt: "go", cwd: "/repo" });
+            await ctx.wait.session(first);
+            await ctx.wait.signal("again");
+            // e.g. failing CI while you still talk to the agent in a take-over
+            await ctx.agent.run({ profile: "p", mode: "batch", description: "turn 2", resume: first, prompt: "fix CI" });
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const runner = new FakeRunner();
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [turns] })], defaultRunner: "fake" }), { adapters: { runners: [runner] } });
+    rt.start();
+    const { routine } = rt.engine.start("turns", { input: {} }, "test");
+    await until(() => runner.started.length === 1, "turn 1");
+    runner.end("s1");
+    await until(() => rt.store.waits.pending({ routineId: routine.id, topic: "routine.signal" }).length === 1, "waiting for the signal");
+    const [first] = rt.store.sessions.list({ routineId: routine.id });
+    const took = await rt.engine.takeOver(first?.id ?? "", "me");
+    expect(took.resumes).toBe(first?.id);
+    await until(() => rt.store.sessions.get(took.id)?.status === "active", "take-over running");
+
+    rt.engine.signal(routine.id, "again", null, "test");
+    await until(() => rt.store.history.list(routine.id).some((h) => /turn 2 waits for take over: turn 1 to end/.test(h.message)), "turn 2 waits");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(runner.started.length).toBe(2); // turn 1 and the take-over, no turn 2 yet
+
+    runner.end("s2");
+    await until(() => runner.started.length === 3, "turn 2 after the take-over");
+    expect(runner.resumed(3)).toBe("s1");
+    const turn2 = rt.store.sessions.list({ routineId: routine.id }).find((s) => s.description === "turn 2");
+    expect(turn2?.resumes).toBe(first?.id);
+    runner.end("s3");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    await rt.stop();
+  });
+
   it("refuses mismatching signals with 400, and shows and overrides pools", async () => {
     const typed = defineWorkflow({
       name: "typed",

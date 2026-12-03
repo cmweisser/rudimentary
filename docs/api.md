@@ -335,6 +335,11 @@ const first = await ctx.agent.start({ profile: "claude", mode: "batch", descript
 const next = await ctx.agent.start({ profile: "claude", mode: "batch", description: "implement, turn 2", prompt: answers, resume: first });
 ```
 
+A conversation has one writer at a time: a resume first waits for every
+session still running in the same conversation (sessions that lead back,
+`resume` by `resume`, to the same first one: a take-over you have open, say)
+to end. The routine's history says what it waits for.
+
 With the ais runner, batch sessions run headless (`ais run --headless`,
 in the background, no tmux pane) and interactive ones open a tmux window.
 The dashboard shows each session's transcript (`ais log --full`; for a
@@ -345,8 +350,9 @@ the same from the dashboard: the runner resumes the conversation in a new
 interactive session, recorded with the same routine. The ais runner opens
 it in the tmux session the work's runs named (`group`), even when they ran
 headless. It is
-refused while the routine has a session running, so a conversation never
-has two writers. The routine carries on as it was; the agent's signal (e.g.
+refused while the routine has a session running, and a turn the routine
+starts on that conversation meanwhile waits for the take-over to end, so a
+conversation never has two writers. The routine carries on as it was; the agent's signal (e.g.
 `turn`) moves it on when you are done.
 
 The session is recorded with the routine. The scheduler asks each runner for

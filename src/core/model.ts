@@ -119,6 +119,12 @@ export interface SessionRecord {
   attachHint: string | null;
   startedAt: number;
   updatedAt: number;
+  /**
+   * The session whose conversation this one continues (a resumed turn, a
+   * take-over), null for a new conversation. Sessions that lead back to the
+   * same first one are one conversation, which has one writer at a time.
+   */
+  resumes: string | null;
 }
 
 /** Durable timing and state for jobs and schedule triggers. */
