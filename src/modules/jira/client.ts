@@ -34,6 +34,8 @@ export type JiraIssue = JiraRef & {
   links: JiraLink[];
   comments: JiraComment[];
 };
+/** What `search` returns per issue. */
+export type JiraFound = JiraRef & { url: string; assignee: string; labels: string[]; updated: string; parent: JiraRef | null; links: JiraLink[] };
 export type JiraTransition = { id: string; name: string; to: string; toCategory: string };
 
 const status = z.object({ name: z.string(), statusCategory: z.object({ key: z.string() }).optional() });
@@ -80,6 +82,14 @@ function toRef(r: z.infer<typeof ref>): JiraRef {
   };
 }
 
+function linksOf(issuelinks: z.infer<typeof issueSchema>["fields"]["issuelinks"]): JiraLink[] {
+  return issuelinks.flatMap((l) => {
+    if (l.outwardIssue) return [{ ...toRef(l.outwardIssue), relation: l.type.outward }];
+    if (l.inwardIssue) return [{ ...toRef(l.inwardIssue), relation: l.type.inward }];
+    return [];
+  });
+}
+
 export function baseUrl(site: string): string {
   return (site.startsWith("http") ? site : `https://${site}`).replace(/\/+$/, "");
 }
@@ -115,11 +125,7 @@ export function jira(auth: JiraAuth) {
     async issue(key: string): Promise<JiraIssue> {
       const raw = issueSchema.parse(await call("GET", `/rest/api/2/issue/${encodeURIComponent(key)}?fields=${FIELDS}`));
       const f = raw.fields;
-      const links: JiraLink[] = f.issuelinks.flatMap((l) => {
-        if (l.outwardIssue) return [{ ...toRef(l.outwardIssue), relation: l.type.outward }];
-        if (l.inwardIssue) return [{ ...toRef(l.inwardIssue), relation: l.type.inward }];
-        return [];
-      });
+      const links = linksOf(f.issuelinks);
       return {
         ...toRef({ key: raw.key, fields: f }),
         url: client.url(raw.key),
@@ -135,19 +141,36 @@ export function jira(auth: JiraAuth) {
       };
     },
 
-    /** Issues matching `jql`, up to `limit`, with the fields a poller compares. */
-    async search(jql: string, limit = 50): Promise<(JiraRef & { url: string; assignee: string; labels: string[]; updated: string })[]> {
-      const out: (JiraRef & { url: string; assignee: string; labels: string[]; updated: string })[] = [];
+    /** Issues matching `jql`, up to `limit`, with the fields a poller compares, their parent and their links (with the linked issues' status). */
+    async search(jql: string, limit = 50): Promise<JiraFound[]> {
+      const out: JiraFound[] = [];
       const page = z.object({
-        issues: z.array(issueSchema.pick({ key: true }).extend({ fields: issueSchema.shape.fields.pick({ summary: true, status: true, issuetype: true, assignee: true, labels: true, updated: true }) })),
+        issues: z.array(
+          issueSchema.pick({ key: true }).extend({
+            fields: issueSchema.shape.fields.pick({ summary: true, status: true, issuetype: true, assignee: true, labels: true, updated: true, parent: true, issuelinks: true }),
+          }),
+        ),
         nextPageToken: z.string().optional(),
       });
       let token: string | undefined;
       do {
-        const body = { jql, fields: ["summary", "status", "issuetype", "assignee", "labels", "updated"], maxResults: Math.min(100, limit - out.length), ...(token ? { nextPageToken: token } : {}) };
+        const body = {
+          jql,
+          fields: ["summary", "status", "issuetype", "assignee", "labels", "updated", "parent", "issuelinks"],
+          maxResults: Math.min(100, limit - out.length),
+          ...(token ? { nextPageToken: token } : {}),
+        };
         const p = page.parse(await call("POST", "/rest/api/2/search/jql", body));
         for (const i of p.issues) {
-          out.push({ ...toRef(i), url: client.url(i.key), assignee: i.fields.assignee?.displayName ?? "", labels: i.fields.labels, updated: i.fields.updated });
+          out.push({
+            ...toRef(i),
+            url: client.url(i.key),
+            assignee: i.fields.assignee?.displayName ?? "",
+            labels: i.fields.labels,
+            updated: i.fields.updated,
+            parent: i.fields.parent ? toRef(i.fields.parent) : null,
+            links: linksOf(i.fields.issuelinks),
+          });
         }
         token = p.nextPageToken;
       } while (token && out.length < limit);

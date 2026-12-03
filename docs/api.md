@@ -522,6 +522,7 @@ Built-in topics:
 | `routine.transition` | `{ routineId, workflow, from, to, reason, by }` | |
 | `routine.finished` | `{ routineId, workflow, status }` | `done`, `failed` or `cancelled` |
 | `routine.signal` | `{ routineId, name, data? }` | external; what `wait.signal` listens to |
+| `routine.session` | `{ routineId, sessionId, change, mode, takeover, exitCode, description }` | one of a routine's agent sessions `started` or `ended`; `takeover` for the dashboard's take over. A flow can notice a take-over that ended without the agent's signal |
 | `routine.published` | any JSON | free-form events from routines |
 | `job.failed` | `{ job, error }` | |
 | `trigger.failed` | `{ trigger, seq, error }` | |
@@ -684,6 +685,8 @@ await ctx.step("start", () => j.transition("QT-7", "In Progress")); // a transit
 await ctx.step("hand-off", () => j.comment("QT-7", markdown));  // converted to wiki markup
 const key = await ctx.step("follow-up", () => j.create({ project: "QT", type: "Task", summary, description }));
 await ctx.step("link", () => j.link("Relates", key, "QT-7"));
+
+const hits = await ctx.step("search", () => j.search("parent = QT-1", 50)); // key, status, assignee, updated, parent, links (with status)
 
 // a poller: one JQL, jira.issue events (appeared, status, updated, gone)
 jobs: [job("my-tickets", jiraIssues, { config: { site: "acme.atlassian.net", jql: "assignee = currentUser() AND updated >= -30d" }, schedule: { every: "5m" } })],

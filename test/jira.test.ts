@@ -66,6 +66,25 @@ describe("jira client", () => {
     expect(f.calls.map((c) => c.method)).toEqual(["POST", "POST"]);
   });
 
+  it("returns each search hit's parent and links, with the linked issues' status", async () => {
+    const f = fakeFetch(() => ({
+      issues: [
+        {
+          key: "QT-3",
+          fields: {
+            summary: "child",
+            status: st("To Do", "new"),
+            parent: { key: "QT-1", fields: { summary: "epic", status: st("Backlog", "new"), issuetype: { name: "Epic" } } },
+            issuelinks: [{ type: { inward: "is blocked by", outward: "blocks" }, inwardIssue: { key: "QT-2", fields: { summary: "blocker", status: st("Done", "done") } } }],
+          },
+        },
+      ],
+    }));
+    const [hit] = await jira({ ...auth, fetch: f.fetch }).search("parent = QT-1");
+    expect(hit).toMatchObject({ parent: { key: "QT-1", type: "Epic" }, links: [{ key: "QT-2", relation: "is blocked by", statusCategory: "done" }] });
+    expect((f.calls[0]?.body as { fields: string[] }).fields).toEqual(expect.arrayContaining(["parent", "issuelinks"]));
+  });
+
   it("transitions by name or target status, and says what exists otherwise", async () => {
     const f = fakeFetch((c) => (c.method === "GET" ? { transitions: [{ id: "31", name: "Start", to: st("In Progress", "indeterminate") }] } : null));
     const j = jira({ ...auth, fetch: f.fetch });
