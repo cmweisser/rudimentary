@@ -27,6 +27,9 @@ import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
 
+/** Prefix of the description of a session started by `takeOver`. */
+const TAKE_OVER = "take over: ";
+
 export interface EngineDeps {
   store: Store;
   registry: Registry;
@@ -295,7 +298,7 @@ export class Engine {
     const running = this.d.store.sessions.list({ routineId: prev.routineId, open: true });
     if (running.length > 0) throw new Invalid(`routine ${prev.routineId} has a session running (${running.map((s) => s.description).join(", ")})`);
     const runner = this.d.registry.runner(prev.runner);
-    const description = prev.description.startsWith("take over: ") ? prev.description : `take over: ${prev.description}`;
+    const description = prev.description.startsWith(TAKE_OVER) ? prev.description : `${TAKE_OVER}${prev.description}`;
     // The runner resumes the conversation where it ran, with its own profile: profile, cwd and worktree do not apply.
     const ref = await runner.start({ profile: "", mode: "interactive", description, resume: prev.ref });
     const now = this.d.clock.now();
@@ -321,8 +324,16 @@ export class Engine {
       this.d.store.history.append({ routineId: s.routineId, at: now, kind: "log", from: null, to: null, message: `took over ${prev.description}`, by });
     });
     this.d.changes.emit({ kind: "session", id: s.id });
+    this.sessionChanged(s, "started");
     this.changed(s.routineId);
     return s;
+  }
+
+  /** Publish `routine.session` for one of a routine's agent sessions, in the routine's space. */
+  sessionChanged(s: SessionRecord, change: "started" | "ended"): void {
+    const space = this.d.store.routines.get(s.routineId)?.space ?? null;
+    const payload = { routineId: s.routineId, sessionId: s.id, change, mode: s.mode, takeover: s.description.startsWith(TAKE_OVER), exitCode: s.exitCode, description: s.description };
+    this.d.bus.publish("routine.session", payload, "engine", { space });
   }
 
   /**
@@ -1054,6 +1065,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
       };
       this.d.store.sessions.insert(s);
       this.d.changes.emit({ kind: "session", id: s.id });
+      this.engine.sessionChanged(s, "started");
       return s.id;
     });
   }
