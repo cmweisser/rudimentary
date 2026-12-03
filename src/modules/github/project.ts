@@ -253,6 +253,80 @@ const ticketView = z.object({
   comments: z.array(z.object({ author: z.object({ login: z.string() }).nullable(), body: z.string(), createdAt: z.string() })),
 });
 
+const CHILDREN_QUERY = `
+query($url: URI!, $field: String!) {
+  resource(url: $url) {
+    ... on Issue {
+      id
+      subIssues(first: 100) {
+        nodes {
+          id url title state
+          labels(first: 30) { nodes { name } }
+          subIssuesSummary { total completed }
+          issueDependenciesSummary { blockedBy }
+          projectItems(first: 20) {
+            nodes {
+              id
+              project { id }
+              fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const childrenResponse = z.object({
+  data: z.object({
+    resource: z
+      .object({
+        id: z.string().optional(),
+        subIssues: z
+          .object({
+            nodes: z.array(
+              z.object({
+                id: z.string(),
+                url: z.string(),
+                title: z.string(),
+                state: z.string(),
+                labels: z.object({ nodes: z.array(z.object({ name: z.string() })) }),
+                subIssuesSummary: z.object({ total: z.number(), completed: z.number() }),
+                issueDependenciesSummary: z.object({ blockedBy: z.number() }),
+                projectItems: z.object({
+                  nodes: z.array(z.object({ id: z.string(), project: z.object({ id: z.string() }), fieldValueByName: z.object({ name: z.string().optional() }).nullable() })),
+                }),
+              }),
+            ),
+          })
+          .optional(),
+      })
+      .nullable(),
+  }),
+});
+
+/** A sub-issue as its parent's workflow sees it: live from GitHub, with its item on this board if it has one. */
+export interface Child {
+  /** GraphQL node id of the issue. */
+  id: string;
+  url: string;
+  title: string;
+  state: "open" | "closed";
+  labels: string[];
+  subIssues: { total: number; completed: number };
+  blockedBy: number;
+  /** Its item on this board, null when it is not on the board. */
+  itemId: string | null;
+  status: string | null;
+}
+
+const nodeId = (x: Runs, url: string) =>
+  graphql(x, `query($url: URI!) { resource(url: $url) { ... on Issue { id } } }`, { url }).then((raw) => {
+    const id = z.object({ data: z.object({ resource: z.object({ id: z.string() }).nullable() }) }).parse(raw).data.resource?.id;
+    if (!id) throw new Error(`${url} is not an issue`);
+    return id;
+  });
+
 /** The writes a workflow does on a board's tickets. Each call is one `gh` invocation (plus a cached id lookup). */
 export function board(input: BoardConfigInput) {
   const config = boardConfig.parse(input);
@@ -286,6 +360,44 @@ export function board(input: BoardConfigInput) {
     async setBody(x: Runs, url: string, body: string): Promise<null> {
       await gh(x, ["issue", "edit", url, "--body-file", "-"], body);
       return null;
+    },
+    /** An issue's sub-issues, read live (not from the last poll), with their status on this board. */
+    async children(x: Runs, url: string): Promise<Child[]> {
+      const { projectId } = await lookup(x);
+      const raw = await graphql(x, CHILDREN_QUERY, { url, field: config.statusField });
+      const nodes = childrenResponse.parse(raw).data.resource?.subIssues?.nodes ?? [];
+      return nodes.map((n) => {
+        const item = n.projectItems.nodes.find((i) => i.project.id === projectId);
+        return {
+          id: n.id,
+          url: n.url,
+          title: n.title,
+          state: n.state === "OPEN" ? "open" : "closed",
+          labels: n.labels.nodes.map((l) => l.name),
+          subIssues: n.subIssuesSummary,
+          blockedBy: n.issueDependenciesSummary.blockedBy,
+          itemId: item?.id ?? null,
+          status: item?.fieldValueByName?.name ?? null,
+        };
+      });
+    },
+    /** Put an issue (by its GraphQL node id) on this board; returns its item id. Adding one already there returns its item. */
+    async add(x: Runs, contentId: string): Promise<string> {
+      const { projectId } = await lookup(x);
+      const raw = await graphql(x, `mutation($project: ID!, $content: ID!) { addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } } }`, {
+        project: projectId,
+        content: contentId,
+      });
+      return z.object({ data: z.object({ addProjectV2ItemById: z.object({ item: z.object({ id: z.string() }) }) }) }).parse(raw).data.addProjectV2ItemById.item.id;
+    },
+    /** Create an issue in the parent's repo as its sub-issue; returns the new issue's URL. */
+    async createSubIssue(x: Runs, parentUrl: string, issue: { title: string; body: string }): Promise<string> {
+      const repo = /github\.com\/([^/]+\/[^/]+)\/issues\//.exec(parentUrl)?.[1];
+      if (!repo) throw new Error(`not an issue URL: ${parentUrl}`);
+      const url = (await gh(x, ["issue", "create", "--repo", repo, "--title", issue.title, "--body-file", "-"], issue.body)).trim().split("\n").pop() ?? "";
+      const [parent, child] = [await nodeId(x, parentUrl), await nodeId(x, url)];
+      await graphql(x, `mutation($parent: ID!, $child: ID!) { addSubIssue(input: { issueId: $parent, subIssueId: $child }) { issue { id } } }`, { parent, child });
+      return url;
     },
     async read(x: Runs, url: string): Promise<TicketView> {
       const raw = JSON.parse(await gh(x, ["issue", "view", url, "--json", "title,body,state,url,comments"])) as unknown;

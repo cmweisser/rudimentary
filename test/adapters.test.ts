@@ -635,6 +635,34 @@ describe("github projects", () => {
     await expect(b.setStatus({ exec: (c, a, o) => exec.run(c, a, o) }, "item1", "Nope")).rejects.toThrow(/not an option/);
     await rt.stop();
   });
+  it("reads an issue's children live, with their item and status on this board", async () => {
+    const child = (n: number, items: unknown[], state = "OPEN") => ({
+      id: `I${String(n)}`, url: `https://github.com/o/r/issues/${String(n)}`, title: `c${String(n)}`, state,
+      labels: { nodes: [{ name: "x" }] }, subIssuesSummary: { total: 0, completed: 0 }, issueDependenciesSummary: { blockedBy: n === 3 ? 1 : 0 },
+      projectItems: { nodes: items },
+    });
+    const exec: Exec = {
+      run: (_cmd, args) => {
+        if (args.some((a) => a.includes("subIssues(first"))) {
+          const nodes = [
+            child(2, [{ id: "item2", project: { id: "P1" }, fieldValueByName: { name: "Todo" } }]),
+            child(3, [{ id: "other", project: { id: "P9" }, fieldValueByName: { name: "ready" } }]),
+            child(4, [], "CLOSED"),
+          ];
+          return Promise.resolve({ code: 0, stdout: JSON.stringify({ data: { resource: { id: "E", subIssues: { nodes } } } }), stderr: "" });
+        }
+        const field = { id: "F1", options: [{ id: "o-ready", name: "ready" }] };
+        return Promise.resolve({ code: 0, stdout: JSON.stringify({ data: { owner: { projectV2: { id: "P1", field } } } }), stderr: "" });
+      },
+    };
+    const kids = await board({ owner: "o", number: 7 }).children({ exec: (c, a, o) => exec.run(c, a, o) }, "https://github.com/o/r/issues/1");
+    expect(kids.map((k) => [k.url.slice(-1), k.state, k.itemId, k.status, k.blockedBy])).toEqual([
+      ["2", "open", "item2", "Todo", 0],
+      ["3", "open", null, null, 1], // on another board only
+      ["4", "closed", null, null, 0],
+    ]);
+  });
+
   it("re-announces open tickets in the `present` statuses every poll when nothing else changed", () => {
     const t = (n: number, status: string, over: Record<string, unknown> = {}) => ({
       itemId: `i${String(n)}`, url: `u${String(n)}`, repo: "o/r", number: n, title: "t", state: "open" as const, status, labels: [], parent: null,
