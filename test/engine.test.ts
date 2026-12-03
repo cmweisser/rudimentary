@@ -55,6 +55,23 @@ describe("engine", () => {
     expect(moves).toEqual(["draft>review", "review>draft", "draft>review", "review>done"]);
   });
 
+  it("replaceFailed cancels a failed routine with the same key and starts afresh; without it the failed one is returned", async () => {
+    const breaks = defineWorkflow({
+      name: "breaks",
+      input: z.object({}),
+      initial: "go",
+      states: { go: { next: ["done"], run: () => { throw new Error("boom"); } }, done: { terminal: true } },
+    });
+    const rt = track(runtime(config(breaks)));
+    rt.start();
+    const first = rt.engine.start("breaks", { input: {}, key: "k" }, "test").routine;
+    await until(() => rt.store.routines.get(first.id)?.status === "failed", "failed");
+    expect(rt.engine.start("breaks", { input: {}, key: "k" }, "test")).toMatchObject({ created: false, routine: { id: first.id } });
+    const second = rt.engine.start("breaks", { input: {}, key: "k", replaceFailed: true }, "test");
+    expect(second.created).toBe(true);
+    expect(rt.store.routines.get(first.id)?.status).toBe("cancelled");
+  });
+
   it("rejects input that does not match the workflow schema", () => {
     const rt = track(runtime(config(approvalFlow)));
     expect(() => rt.engine.start("approve", { input: { what: 3 } }, "test")).toThrow(/invalid input/);

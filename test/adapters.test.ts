@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AisRunner } from "../src/adapters/ais/runner.ts";
 import { createHttpServer } from "../src/adapters/http/server.ts";
-import { board, checksResult, diff, diffPr, githubIssues, githubProject, githubPulls } from "../src/modules/github/index.ts";
+import { board, checksResult, diff, diffBoard, diffPr, githubIssues, githubProject, githubPulls } from "../src/modules/github/index.ts";
 import github from "../src/modules/github/index.ts";
 import { defineConfig, defineModule, defineWorkflow, job, pool, z } from "../src/sdk/index.ts";
 import type { Exec, FileSystem } from "../src/ports/system.ts";
@@ -634,5 +634,16 @@ describe("github projects", () => {
     expect(calls.at(-1)).toEqual(["project", "item-edit", "--id", "item1", "--project-id", "P1", "--field-id", "F1", "--single-select-option-id", "o-prog"]);
     await expect(b.setStatus({ exec: (c, a, o) => exec.run(c, a, o) }, "item1", "Nope")).rejects.toThrow(/not an option/);
     await rt.stop();
+  });
+  it("re-announces open tickets in the `present` statuses every poll when nothing else changed", () => {
+    const t = (n: number, status: string, over: Record<string, unknown> = {}) => ({
+      itemId: `i${String(n)}`, url: `u${String(n)}`, repo: "o/r", number: n, title: "t", state: "open" as const, status, labels: [], parent: null,
+      subIssues: { total: 0, completed: 0 }, blockedBy: 0, updatedAt: "x", ...over,
+    });
+    const before = { u1: t(1, "ready"), u2: t(2, "Todo"), u3: t(3, "ready"), u4: t(4, "scheduled", { state: "closed" }) };
+    const now = [t(1, "ready"), t(2, "Todo"), t(3, "ready", { updatedAt: "y" }), t(4, "scheduled", { state: "closed" })];
+    const events = diffBoard("o/7", before, now, ["ready", "scheduled"]).map((e) => `${e.url}:${e.change}`);
+    expect(events).toEqual(["u1:present", "u3:edited"]); // one event per ticket; closed ones are not announced
+    expect(diffBoard("o/7", before, now)).toHaveLength(1);
   });
 });

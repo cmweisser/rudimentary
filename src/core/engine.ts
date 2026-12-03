@@ -170,6 +170,10 @@ export class Engine {
     const input = parseWith(def.input, req.input, `input for ${workflow}`);
     const data = def.data ? parseWith(def.data, {}, `initial data for ${workflow}`) : {};
     const key = req.key ?? null;
+    if (key !== null && req.replaceFailed) {
+      const old = store.routines.findOpenByKey(space, workflow, key);
+      if (old?.status === "failed") this.cancelNow(old, by, "replaced by a new start");
+    }
     const now = clock.now();
     const result = store.tx(() => {
       if (key !== null) {

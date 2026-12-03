@@ -360,6 +360,12 @@ export interface StartRequest {
   /** Higher goes first when routines queue for pool slots. Default 0. */
   priority?: number;
   /**
+   * With a key: if the open routine with that key has failed, cancel it and
+   * start a new one, instead of returning it. For starts that mean "do this
+   * again" (a card moved back to ready), not for ones that repeat on their own.
+   */
+  replaceFailed?: boolean;
+  /**
    * The space to start the routine in. Only global triggers and the API may
    * choose; a trigger declared in a space starts routines in that space, and
    * a routine's children run in its space. Omitted: global (or the trigger's space).

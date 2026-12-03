@@ -537,11 +537,13 @@ scheduleTrigger({
 });
 ```
 
-`start` returns a `StartRequest` `{ input, key?, title?, priority?, space? }`,
+`start` returns a `StartRequest` `{ input, key?, title?, priority?, space?, replaceFailed? }`,
 or `null` to skip the event. **`key` deduplicates:** while a routine of that
 workflow with that key is open in the same space, starting another returns the
 existing one. Use the thing the routine is about (a ticket URL, a date) as the
-key.
+key. A failed routine counts as open; with `replaceFailed: true` it is
+cancelled and a new one starts instead (for an event that means "do it
+again", like a card moved back to ready).
 
 A trigger declared in a space sees that space's events and global ones and
 starts routines in its space; returning another `space` fails it. A global
@@ -603,6 +605,10 @@ The built-in `github-issues` job (`rudimentary/modules/github`) is an example.
 status, open/closed state, open blockers, sub-issue progress and parent, and
 each change becomes a `github.ticket` event (`TicketEvent`): `appeared`,
 `status` (with `previousStatus`), `edited`, `closed`, `reopened` or `gone`.
+With `present: ["ready", …]` in its config, an open ticket in one of those
+statuses that did not change is announced as `present` on every poll: a level
+signal, so triggers that match it (deduplicated by key) start what is missing
+however the routines got out of step with the board.
 
 ```ts
 import github, { board, githubProject, type TicketEvent } from "rudimentary/modules/github";

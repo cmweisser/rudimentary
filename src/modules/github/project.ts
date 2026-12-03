@@ -33,8 +33,10 @@ export const ticketEvent = z.object({
   /**
    * appeared: first seen on the board (open tickets only). status: moved to another status.
    * edited: title, body, labels or comments changed. gone: removed from the board.
+   * present: nothing changed, but its status is one the job re-announces every
+   * poll (`present` in its config), so triggers converge on the board as it is.
    */
-  change: z.enum(["appeared", "status", "edited", "closed", "reopened", "gone"]),
+  change: z.enum(["appeared", "status", "edited", "closed", "reopened", "gone", "present"]),
   updatedAt: z.string(),
 });
 export type TicketEvent = z.infer<typeof ticketEvent>;
@@ -52,6 +54,13 @@ export const boardConfig = z.object({
   /** The single-select field that holds the status. */
   statusField: z.string().default("Status"),
   maxItems: z.number().int().positive().default(2000),
+  /**
+   * Statuses whose open tickets are announced on every poll (change
+   * "present") when nothing else changed: a level signal, so a routine missed
+   * while triggers were off, or one that ended, is started again by its
+   * trigger (deduplicated by key) without anyone moving the card.
+   */
+  present: z.array(z.string()).default([]),
 });
 export type BoardConfig = z.infer<typeof boardConfig>;
 export type BoardConfigInput = z.input<typeof boardConfig>;
@@ -164,7 +173,7 @@ export async function readBoard(x: Runs, c: BoardConfig): Promise<Ticket[]> {
 }
 
 /** What changed between two polls, as events (pure; exported for tests). */
-export function diffBoard(project: string, before: Record<string, Ticket> | undefined, now: Ticket[]): TicketEvent[] {
+export function diffBoard(project: string, before: Record<string, Ticket> | undefined, now: Ticket[], present: string[] = []): TicketEvent[] {
   const events: TicketEvent[] = [];
   const seen = new Set<string>();
   const ev = (t: Ticket, change: TicketEvent["change"], previousStatus: string | null): TicketEvent => ({ ...t, project, change, previousStatus });
@@ -179,6 +188,8 @@ export function diffBoard(project: string, before: Record<string, Ticket> | unde
     else if (prev.status !== t.status) events.push(ev(t, "status", prev.status));
     else if (prev.updatedAt !== t.updatedAt || prev.title !== t.title || prev.blockedBy !== t.blockedBy || prev.subIssues.completed !== t.subIssues.completed) {
       events.push(ev(t, "edited", prev.status));
+    } else if (t.state === "open" && t.status !== null && present.includes(t.status)) {
+      events.push(ev(t, "present", prev.status));
     }
   }
   for (const [url, prev] of Object.entries(before ?? {})) if (!seen.has(url)) events.push(ev(prev, "gone", prev.status));
@@ -195,10 +206,11 @@ export const githubProject = defineJob({
   async run(ctx: JobContext<BoardState>, c) {
     const tickets = await readBoard(ctx, c);
     const project = `${c.owner}/${String(c.number)}`;
-    const events = diffBoard(project, ctx.state?.tickets, tickets);
+    const events = diffBoard(project, ctx.state?.tickets, tickets, c.present);
     for (const e of events) ctx.publish(ticketTopic.name, e);
     ctx.setState({ tickets: Object.fromEntries(tickets.map((t) => [t.url, t])) });
-    if (events.length) ctx.log(`${project}: ${String(events.length)} change(s)`);
+    const changes = events.filter((e) => e.change !== "present").length;
+    if (changes) ctx.log(`${project}: ${String(changes)} change(s)`);
   },
 });
 
