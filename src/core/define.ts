@@ -231,12 +231,18 @@ export type Uses<I, D> = readonly string[] | ((ctx: { input: I; data: D }) => re
  */
 export interface EventHandler<S extends string, I, D> {
   event: string;
-  where?: Where | ((ctx: { input: I; data: D }) => Where);
+  /** A `Where`, or a function of the routine (`routineId` for events about it, like `session.ended`). */
+  where?: Where | ((ctx: { input: I; data: D; routineId: string }) => Where);
   /** States in which the handler is active. Default: every state but terminal ones. */
   in?: readonly S[];
   goto?: S;
   cancel?: boolean;
   reason?: string;
+  /**
+   * Data to merge in before moving on, from the event that fired the handler:
+   * how the state it goes to learns what happened (e.g. which session ended).
+   */
+  patch?: (event: EventRecord, ctx: { input: I; data: D }) => Partial<D>;
 }
 
 export interface WorkflowDef<S extends string, I, D> {

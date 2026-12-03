@@ -439,11 +439,20 @@ on: [
 ```
 
 An `EventHandler` names an `event` (topic), an optional `where` (a `Where`, or
-a function of `{ input, data }`), the states it is active `in` (default: all
+a function of `{ input, data, routineId }`), the states it is active `in` (default: all
 but terminal ones), and exactly one of `goto` or `cancel`. When it fires, the
 current state is abandoned the way a manual move abandons it: its coroutine
 is cancelled and `onExit` does not run. Events published since the visit
 began count, so nothing slips through between two states.
+
+With `goto`, an optional `patch: (event, { input, data }) => Partial<data>`
+is merged into the routine's data before it moves, so the state it goes to
+knows what happened, e.g. which session ended:
+
+```ts
+{ event: "session.ended", where: (ctx) => ({ routineId: ctx.routineId, takeover: true }), in: ["pr"], goto: "wrap-up",
+  patch: (e) => ({ tookOver: (e.payload as { sessionId: string }).sessionId }) },
+```
 
 ## Child routines
 

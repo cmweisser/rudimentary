@@ -283,6 +283,29 @@ describe("event handlers, child routines and stopping sessions", () => {
     expect(runner.stopped).toEqual(["s2"]);
   });
 
+  it("a handler's patch carries the event into data, for the state it goes to", async () => {
+    const wf = defineWorkflow({
+      name: "tp",
+      input: z.object({ url: z.string() }),
+      data: z.object({ seen: z.string().default(""), went: z.string().default("") }),
+      initial: "wait",
+      on: [{ event: "ticket", where: (ctx) => ({ url: ctx.input.url }), in: ["wait"], goto: "after", patch: (e) => ({ seen: (e.payload as { status: string }).status }) }],
+      states: {
+        wait: { next: ["after"], run: async (ctx) => (await ctx.wait.signal("never"), "after" as const) },
+        after: { next: ["done"], run: async (ctx) => (await ctx.patch({ went: `after ${ctx.data.seen}` }), "done" as const) },
+        done: { terminal: true },
+      },
+    });
+    const config = defineConfig({ modules: [defineModule({ name: "t", topics: [ticket], workflows: [wf] })] });
+    const rt = track(runtime(config));
+    rt.start();
+    const id = rt.engine.start("tp", { input: { url: "u1" } }, "test").routine.id;
+    await until(() => rt.store.waits.pending({ routineId: id, topic: "routine.signal" }).length === 1, "waiting");
+    rt.bus.publish("ticket", { url: "u1", status: "review" }, "test");
+    await until(() => state(rt, id)?.status === "done", "done");
+    expect(state(rt, id)?.data).toEqual({ seen: "review", went: "after review" });
+  });
+
   it("starts child routines and waits for them", async () => {
     const child = defineWorkflow({
       name: "child",

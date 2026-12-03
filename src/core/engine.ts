@@ -51,6 +51,11 @@ export class Cancelled extends Error {
 type Resolver = { routineId: string; resolve: (v: Json) => void; reject: (e: unknown) => void };
 type Driver = { controller: AbortController; done: Promise<void> };
 type AnyHandler = EventHandler<string, unknown, unknown>;
+/** A handler whose wait resolved, with what it resolved with. */
+interface Fired {
+  h: AnyHandler;
+  result: Json;
+}
 type ParkOptions = {
   topic?: string;
   dueAt?: number | null;
@@ -567,15 +572,15 @@ export class Engine {
           return;
         }
         const handlers = this.watch(ctx, def, r);
-        let outcome: { kind: "move"; t: Transition<string> } | { kind: "handler"; h: AnyHandler };
+        let outcome: { kind: "move"; t: Transition<string> } | ({ kind: "handler" } & Fired);
         if (handlers.fired) {
-          outcome = { kind: "handler", h: handlers.fired };
+          outcome = { kind: "handler", ...handlers.fired };
         } else {
           const body = this.runVisit(ctx, def, st, r);
           body.catch(() => undefined); // if a handler wins, the abandoned body rejects with Cancelled
           outcome = await Promise.race([
             body.then((t) => ({ kind: "move" as const, t })),
-            handlers.next.then((h) => ({ kind: "handler" as const, h })),
+            handlers.next.then((f) => ({ kind: "handler" as const, ...f })),
           ]);
         }
         if (isAborted(signal)) return;
@@ -588,6 +593,7 @@ export class Engine {
             this.cancelNow(this.mustGet(id), "workflow", reason);
             return;
           }
+          if (h.patch) this.patchFromEvent(def, id, h, outcome.result);
           this.commit(this.mustGet(id), h.goto ?? r.state, reason, "workflow");
           continue;
         }
@@ -647,23 +653,36 @@ export class Engine {
    * handler whose wait already resolved (on a replay), so it wins without
    * running the state again.
    */
-  private watch(ctx: Ctx, def: AnyWorkflow, r: RoutineRecord): { fired: AnyHandler | null; next: Promise<AnyHandler> } {
+  private watch(ctx: Ctx, def: AnyWorkflow, r: RoutineRecord): { fired: Fired | null; next: Promise<Fired> } {
     const active = (def.on ?? []).map((h, i) => ({ h, i })).filter(({ h }) => (h.in ? h.in.includes(r.state) : !def.states[r.state]?.terminal));
     if (active.length === 0) return { fired: null, next: new Promise<never>(() => undefined) };
     for (const { h, i } of active) {
-      if (this.d.store.waits.byKey(r.id, r.visit, `__on/${String(i)}`)?.status === "resolved") return { fired: h, next: new Promise<never>(() => undefined) };
+      const w = this.d.store.waits.byKey(r.id, r.visit, `__on/${String(i)}`);
+      if (w?.status === "resolved") return { fired: { h, result: w.result }, next: new Promise<never>(() => undefined) };
     }
     const since = this.d.store.journal.get(r.id, r.visit, "__seq")?.result;
-    const view = { input: ctx.input, data: ctx.data };
+    const view = { input: ctx.input, data: ctx.data, routineId: r.id };
     const next = Promise.race(
       active.map(({ h, i }) => {
         const where = typeof h.where === "function" ? h.where(view) : (h.where ?? null);
         const spec = toJson({ topic: h.event, where });
-        return this.park(ctx, `__on/${String(i)}`, "event", spec, { topic: h.event, ...(typeof since === "number" ? { sinceSeq: since } : {}) }).then(() => h);
+        return this.park(ctx, `__on/${String(i)}`, "event", spec, { topic: h.event, ...(typeof since === "number" ? { sinceSeq: since } : {}) }).then((result) => ({ h, result }));
       }),
     );
     next.catch(() => undefined);
     return { fired: null, next };
+  }
+
+  /** A handler's `patch`, from the event its wait resolved with. Deterministic, so a replay that repeats it changes nothing. */
+  private patchFromEvent(def: AnyWorkflow, id: string, h: AnyHandler, result: Json): void {
+    const value = isRecord(result) ? result["value"] : undefined;
+    if (!h.patch || !isRecord(value)) return;
+    const current = this.mustGet(id).data;
+    const data = isRecord(current) ? current : {};
+    const update = h.patch(value as unknown as EventRecord, { input: this.mustGet(id).input, data });
+    const merged = { ...data, ...(update as object) };
+    const json = toJson(def.data ? parseWith(def.data, merged, "data") : merged);
+    this.d.store.routines.update(id, { data: json, updatedAt: this.d.clock.now() });
   }
 
   /** Returns true when the loop should try again. */
