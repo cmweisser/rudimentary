@@ -897,7 +897,11 @@ class Ctx implements StateContext<string, unknown, unknown> {
     this.def = def;
     this.signal = signal;
     this.routine = { id: record.id, workflow: record.workflow, key: record.key, state: record.state, visit: record.visit, space: record.space };
-    this.space = { name: record.space, settings: record.space === null ? undefined : d.registry.spaces.get(record.space)?.settings };
+    this.space = {
+      name: record.space,
+      settings: record.space === null ? undefined : d.registry.spaces.get(record.space)?.settings,
+      waitingOnYou: () => d.store.attention.list({ status: "open" }).filter((a) => (a.routineId === null ? null : (d.store.routines.get(a.routineId)?.space ?? null)) === record.space).length,
+    };
     this.input = record.input;
     // Replays must see data as it was when the visit began, not as it is now.
     const snap = d.store.journal.get(record.id, record.visit, "__data");

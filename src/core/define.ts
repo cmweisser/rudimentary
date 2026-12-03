@@ -489,6 +489,12 @@ export interface SpaceInfo {
   /** null: the routine is global. */
   name: string | null;
   settings: unknown;
+  /**
+   * How many items are open in "Needs you" for routines in this space (global
+   * routines: global ones), read now. Wrap it in `ctx.step` to keep a replay
+   * deciding the same way.
+   */
+  waitingOnYou(): number;
 }
 
 export function space(name: string, def: Omit<SpaceDef, "name"> = {}): SpaceDef {

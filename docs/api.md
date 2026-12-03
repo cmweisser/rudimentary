@@ -741,6 +741,9 @@ as the same user, with the same files, credentials and API token. Use a
 separate instance (its own `--data` directory, port and token) for that.
 
 `SpaceDef` is what `space(name, def)` returns; `SpaceInfo` is `ctx.space`.
+`ctx.space.waitingOnYou()` counts the items open in "Needs you" for the
+space's routines right now (e.g. to hold back new work while the review queue
+is full); wrap it in `ctx.step` so a replay decides the same way.
 `legacySpace: "whatnow"` in the config moves routines started before spaces
 existed into that space, once.
 

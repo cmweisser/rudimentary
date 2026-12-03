@@ -72,6 +72,23 @@ describe("engine", () => {
     expect(rt.store.routines.get(first.id)?.status).toBe("cancelled");
   });
 
+  it("space.waitingOnYou counts what is open in Needs you", async () => {
+    const counts = defineWorkflow({
+      name: "counts",
+      input: z.object({}),
+      data: z.object({ n: z.number().default(-1) }),
+      initial: "go",
+      states: { go: { next: ["done"], run: async (ctx) => (await ctx.patch({ n: await ctx.step("count", () => ctx.space.waitingOnYou()) }), "done" as const) }, done: { terminal: true } },
+    });
+    const rt = track(runtime(config(approvalFlow, counts)));
+    rt.start();
+    rt.engine.start("approve", { input: { what: "x" } }, "test");
+    await until(() => rt.store.attention.list({ status: "open" })[0], "approval item");
+    const { routine } = rt.engine.start("counts", { input: {} }, "test");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    expect(rt.store.routines.get(routine.id)?.data).toEqual({ n: 1 });
+  });
+
   it("rejects input that does not match the workflow schema", () => {
     const rt = track(runtime(config(approvalFlow)));
     expect(() => rt.engine.start("approve", { input: { what: 3 } }, "test")).toThrow(/invalid input/);
