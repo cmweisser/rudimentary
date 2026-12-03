@@ -511,7 +511,7 @@ Built-in topics:
 | `routine.finished` | `{ routineId, workflow, status }` | `done`, `failed` or `cancelled` |
 | `routine.signal` | `{ routineId, name, data? }` | external; what `wait.signal` listens to |
 | `routine.published` | any JSON | free-form events from routines |
-| `session.ended` | `{ routineId, sessionId, mode, takeover, resumes, exitCode }` | published in the routine's space when the runner reports a session ended; `takeover` marks one started by **Take over** |
+| `session.ended` | `{ routineId, sessionId, mode, takeover, resumes, exitCode, startedAt }` | published in the routine's space when the runner reports a session ended; `takeover` marks one started by **Take over** |
 | `job.failed` | `{ job, error }` | |
 | `trigger.failed` | `{ trigger, seq, error }` | |
 

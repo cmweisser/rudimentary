@@ -43,6 +43,8 @@ export const builtinTopics = [
       takeover: z.boolean(),
       resumes: z.string().nullable(),
       exitCode: z.number().nullable(),
+      /** When the session started (ms), e.g. to tell whether a signal came from it. */
+      startedAt: z.number(),
     }),
   }),
   defineTopic({ name: "job.failed", schema: z.object({ job: z.string(), error: z.string() }) }),

@@ -484,14 +484,14 @@ describe("http api", () => {
     await until(() => rt.store.routines.get(routine.id)?.state === "wait", "waiting for a take-over to end");
     const [first] = rt.store.sessions.list({ routineId: routine.id });
     const ownEnd = rt.store.events.after(0, { topic: "session.ended" }).map((e) => e.payload);
-    expect(ownEnd).toEqual([{ routineId: routine.id, sessionId: first?.id, mode: "batch", takeover: false, resumes: null, exitCode: 0 }]);
+    expect(ownEnd).toEqual([{ routineId: routine.id, sessionId: first?.id, mode: "batch", takeover: false, resumes: null, exitCode: 0, startedAt: first?.startedAt }]);
 
     const took = await rt.engine.takeOver(first?.id ?? "", "me");
     await until(() => rt.store.sessions.get(took.id)?.status === "active", "take-over running");
     runner.end("s2");
     await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
     expect(rt.store.routines.get(routine.id)?.data).toEqual({
-      ended: [{ routineId: routine.id, sessionId: took.id, mode: "interactive", takeover: true, resumes: first?.id, exitCode: 0 }],
+      ended: [{ routineId: routine.id, sessionId: took.id, mode: "interactive", takeover: true, resumes: first?.id, exitCode: 0, startedAt: took.startedAt }],
     });
     await rt.stop();
   });

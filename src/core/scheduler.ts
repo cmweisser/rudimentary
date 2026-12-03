@@ -187,7 +187,7 @@ export class Scheduler {
   /** Tell the routine's space that one of its sessions ended, so a workflow can notice a take-over it did not start. */
   private sessionEnded(s: SessionRecord): void {
     const space = this.d.store.routines.get(s.routineId)?.space ?? null;
-    const payload = { routineId: s.routineId, sessionId: s.id, mode: s.mode, takeover: s.takeover, resumes: s.resumes, exitCode: s.exitCode };
+    const payload = { routineId: s.routineId, sessionId: s.id, mode: s.mode, takeover: s.takeover, resumes: s.resumes, exitCode: s.exitCode, startedAt: s.startedAt };
     try {
       this.d.bus.publish("session.ended", payload, "scheduler", { space });
     } catch (e) {
