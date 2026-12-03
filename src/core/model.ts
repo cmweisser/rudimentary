@@ -125,6 +125,8 @@ export interface SessionRecord {
    * same first one are one conversation, which has one writer at a time.
    */
   resumes: string | null;
+  /** Started by a take-over (`POST /api/sessions/:id/takeover`), not by the routine's own code. */
+  takeover: boolean;
 }
 
 /** Durable timing and state for jobs and schedule triggers. */

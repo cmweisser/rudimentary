@@ -353,7 +353,9 @@ headless. It is
 refused while the routine has a session running, and a turn the routine
 starts on that conversation meanwhile waits for the take-over to end, so a
 conversation never has two writers. The routine carries on as it was; the agent's signal (e.g.
-`turn`) moves it on when you are done.
+`turn`) moves it on when you are done. When the take-over ends, `session.ended` (with `takeover: true`)
+is published, so a workflow can notice one that ended without its signal and
+resume the conversation to ask for it.
 
 The session is recorded with the routine. The scheduler asks each runner for
 the status of all its open sessions in one call (for ais: one `ais state`),
@@ -500,6 +502,7 @@ Built-in topics:
 | `routine.finished` | `{ routineId, workflow, status }` | `done`, `failed` or `cancelled` |
 | `routine.signal` | `{ routineId, name, data? }` | external; what `wait.signal` listens to |
 | `routine.published` | any JSON | free-form events from routines |
+| `session.ended` | `{ routineId, sessionId, mode, takeover, resumes, exitCode }` | published in the routine's space when the runner reports a session ended; `takeover` marks one started by **Take over** |
 | `job.failed` | `{ job, error }` | |
 | `trigger.failed` | `{ trigger, seq, error }` | |
 

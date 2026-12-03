@@ -6,7 +6,7 @@ import { parseDuration } from "./duration.ts";
 import { errorText, type Engine } from "./engine.ts";
 import { field, toJson } from "./json.ts";
 import { matches } from "./match.ts";
-import type { EventRecord, ScheduleRecord } from "./model.ts";
+import type { EventRecord, ScheduleRecord, SessionRecord } from "./model.ts";
 import { visibleIn, type RegisteredJob, type RegisteredTrigger, type Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, Logger } from "../ports/system.ts";
@@ -174,12 +174,24 @@ export class Scheduler {
           const changed = (Object.keys(patch) as (keyof typeof patch)[]).some((k) => patch[k] !== s[k]);
           if (!changed && st.ref === undefined) return;
           this.d.store.sessions.update(s.id, { ...patch, ...(st.ref === undefined ? {} : { ref: st.ref }), updatedAt: now });
+          if (st.status === "ended" && s.status !== "ended") this.sessionEnded({ ...s, exitCode: st.exitCode });
           this.d.changes.emit({ kind: "session", id: s.id });
           this.d.engine.changed(s.routineId);
         });
       } catch (e) {
         this.d.logger.warn("session status failed", { runner: name, error: errorText(e) });
       }
+    }
+  }
+
+  /** Tell the routine's space that one of its sessions ended, so a workflow can notice a take-over it did not start. */
+  private sessionEnded(s: SessionRecord): void {
+    const space = this.d.store.routines.get(s.routineId)?.space ?? null;
+    const payload = { routineId: s.routineId, sessionId: s.id, mode: s.mode, takeover: s.takeover, resumes: s.resumes, exitCode: s.exitCode };
+    try {
+      this.d.bus.publish("session.ended", payload, "scheduler", { space });
+    } catch (e) {
+      this.d.logger.warn("session.ended not published", { session: s.id, error: errorText(e) });
     }
   }
 

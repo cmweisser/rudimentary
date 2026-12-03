@@ -33,6 +33,18 @@ export const builtinTopics = [
     description: "Free-form events routines publish for others to consume.",
     schema: z.json(),
   }),
+  defineTopic({
+    name: "session.ended",
+    description: "An agent session of a routine ended (its own runs and take-overs alike), as the runner's status reported it.",
+    schema: z.object({
+      routineId: z.string(),
+      sessionId: z.string(),
+      mode: z.enum(["interactive", "batch"]),
+      takeover: z.boolean(),
+      resumes: z.string().nullable(),
+      exitCode: z.number().nullable(),
+    }),
+  }),
   defineTopic({ name: "job.failed", schema: z.object({ job: z.string(), error: z.string() }) }),
   defineTopic({ name: "trigger.failed", schema: z.object({ trigger: z.string(), seq: z.number().nullable(), error: z.string() }) }),
 ];

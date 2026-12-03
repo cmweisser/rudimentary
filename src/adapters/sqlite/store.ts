@@ -44,7 +44,8 @@ CREATE INDEX IF NOT EXISTS attention_status ON attention(status);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY, routine_id TEXT NOT NULL, visit INTEGER NOT NULL, runner TEXT NOT NULL, ref TEXT NOT NULL,
   description TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, exit_code INTEGER, attention TEXT,
-  attention_at INTEGER, attach_hint TEXT, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resumes TEXT);
+  attention_at INTEGER, attach_hint TEXT, started_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resumes TEXT,
+  takeover INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS schedules (
   name TEXT PRIMARY KEY, next_at INTEGER, last_at INTEGER, last_error TEXT, last_duration_ms INTEGER, runs INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -66,7 +67,13 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["routines", "space", "TEXT"],
   ["events", "space", "TEXT"],
   ["sessions", "resumes", "TEXT"],
+  ["sessions", "takeover", "INTEGER NOT NULL DEFAULT 0"],
 ];
+
+/** Filled in once, when the column is added, for rows from before it. */
+const BACKFILL: Record<string, string> = {
+  "sessions.takeover": `UPDATE sessions SET takeover = 1 WHERE description LIKE 'take over: %'`,
+};
 
 type Row = Record<string, SQLInputValue>;
 
@@ -90,7 +97,10 @@ export class SqliteStore implements Store {
     this.db.exec(SCHEMA);
     for (const [table, column, definition] of ADDED_COLUMNS) {
       const cols = this.all(`PRAGMA table_info(${table})`).map((c) => str(c["name"]));
-      if (!cols.includes(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      if (cols.includes(column)) continue;
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      const backfill = BACKFILL[`${table}.${column}`];
+      if (backfill) this.db.exec(backfill);
     }
   }
 
@@ -213,6 +223,7 @@ export class SqliteStore implements Store {
     startedAt: num(r["started_at"]),
     updatedAt: num(r["updated_at"]),
     resumes: strOrNull(r["resumes"]),
+    takeover: num(r["takeover"]) === 1,
   });
 
   private schedule = (r: Row): ScheduleRecord => ({
@@ -407,8 +418,8 @@ export class SqliteStore implements Store {
 
   sessions: Store["sessions"] = {
     insert: (s) => {
-      this.run(`INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        s.id, s.routineId, s.visit, s.runner, j(s.ref), s.description, s.mode, s.status, s.exitCode, s.attention, s.attentionAt, s.attachHint, s.startedAt, s.updatedAt, s.resumes);
+      this.run(`INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        s.id, s.routineId, s.visit, s.runner, j(s.ref), s.description, s.mode, s.status, s.exitCode, s.attention, s.attentionAt, s.attachHint, s.startedAt, s.updatedAt, s.resumes, s.takeover ? 1 : 0);
     },
     get: (id) => {
       const r = this.one(`SELECT * FROM sessions WHERE id = ?`, id);

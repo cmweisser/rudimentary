@@ -155,7 +155,7 @@ export class Queries {
       if (!list.some((x) => x.kind === p.kind && x.name === p.name)) list.push(p);
       m.set(topic, list);
     };
-    for (const t of ["routine.started", "routine.transition", "routine.finished"]) add(emitters, t, { kind: "engine", name: "engine" });
+    for (const t of ["routine.started", "routine.transition", "routine.finished", "session.ended"]) add(emitters, t, { kind: "engine", name: "engine" });
     add(emitters, "routine.signal", { kind: "engine", name: "agents, CLI and dashboard" });
     for (const j of this.registry.jobs.values()) {
       for (const t of j.job.emits ?? []) add(emitters, t, { kind: "job", name: j.name });

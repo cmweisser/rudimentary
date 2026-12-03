@@ -449,6 +449,53 @@ describe("http api", () => {
     await rt.stop();
   });
 
+  it("publishes session.ended when a session ends, marking take-overs, so a workflow can notice one ending", async () => {
+    const watches = defineWorkflow({
+      name: "watches",
+      input: z.object({}),
+      data: z.object({ ended: z.array(z.json()).default([]) }),
+      initial: "turn",
+      states: {
+        turn: {
+          next: ["wait"],
+          async run(ctx) {
+            await ctx.agent.run({ profile: "p", mode: "batch", description: "implement", prompt: "go", cwd: "/repo" });
+            return "wait";
+          },
+        },
+        wait: {
+          next: ["done"],
+          async run(ctx) {
+            const ended = await ctx.wait.event("session.ended", { where: { routineId: ctx.routine.id, takeover: true } });
+            if (ended.timedOut) throw new Error("unreachable");
+            await ctx.patch({ ended: [ended.value.payload] });
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const runner = new FakeRunner();
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [watches] })], defaultRunner: "fake" }), { adapters: { runners: [runner] } });
+    rt.start();
+    const { routine } = rt.engine.start("watches", { input: {} }, "test");
+    await until(() => runner.started.length === 1, "turn 1");
+    runner.end("s1");
+    await until(() => rt.store.routines.get(routine.id)?.state === "wait", "waiting for a take-over to end");
+    const [first] = rt.store.sessions.list({ routineId: routine.id });
+    const ownEnd = rt.store.events.after(0, { topic: "session.ended" }).map((e) => e.payload);
+    expect(ownEnd).toEqual([{ routineId: routine.id, sessionId: first?.id, mode: "batch", takeover: false, resumes: null, exitCode: 0 }]);
+
+    const took = await rt.engine.takeOver(first?.id ?? "", "me");
+    await until(() => rt.store.sessions.get(took.id)?.status === "active", "take-over running");
+    runner.end("s2");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    expect(rt.store.routines.get(routine.id)?.data).toEqual({
+      ended: [{ routineId: routine.id, sessionId: took.id, mode: "interactive", takeover: true, resumes: first?.id, exitCode: 0 }],
+    });
+    await rt.stop();
+  });
+
   it("a resume waits while a take-over of the same conversation is still open", async () => {
     const turns = defineWorkflow({
       name: "turns",
@@ -479,6 +526,8 @@ describe("http api", () => {
     const [first] = rt.store.sessions.list({ routineId: routine.id });
     const took = await rt.engine.takeOver(first?.id ?? "", "me");
     expect(took.resumes).toBe(first?.id);
+    expect(took.takeover).toBe(true);
+    expect(rt.store.sessions.get(first?.id ?? "")?.takeover).toBe(false);
     await until(() => rt.store.sessions.get(took.id)?.status === "active", "take-over running");
 
     rt.engine.signal(routine.id, "again", null, "test");

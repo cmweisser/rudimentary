@@ -315,6 +315,7 @@ export class Engine {
       startedAt: now,
       updatedAt: now,
       resumes: prev.id,
+      takeover: true,
     };
     this.d.store.tx(() => {
       this.d.store.sessions.insert(s);
@@ -1051,6 +1052,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
         startedAt: now,
         updatedAt: now,
         resumes: resume ?? null,
+        takeover: false,
       };
       this.d.store.sessions.insert(s);
       this.d.changes.emit({ kind: "session", id: s.id });
