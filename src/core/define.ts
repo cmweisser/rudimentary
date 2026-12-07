@@ -141,6 +141,37 @@ export interface Artifacts {
   list(filter?: { prefix?: string }): Promise<ArtifactRef[]>;
 }
 
+/** A session of this routine, as `ctx.sessions` shows it. */
+export interface SessionInfo {
+  id: string;
+  description: string;
+  mode: "interactive" | "batch";
+  status: SessionRecord["status"];
+  exitCode: number | null;
+  /** The visit of the routine that started it. */
+  visit: number;
+  /** The harness profile and the model that ran ("default": the harness's own; null: not reported yet). */
+  profile: string;
+  model: string | null;
+  modelRequested: string | null;
+  /** The session whose conversation it continues, or branched from. */
+  resumes: string | null;
+  forkOf: string | null;
+  takeover: boolean;
+  cwd: string | null;
+  tags: Record<string, string>;
+  startedAt: number;
+}
+
+export interface Sessions {
+  /** This routine's sessions, oldest first; filtered by tags (all must match), visit or status. */
+  list(filter?: { tags?: Record<string, string>; visit?: number; status?: SessionRecord["status"] }): Promise<SessionInfo[]>;
+  /** One of this routine's sessions; null if there is no such session. */
+  get(sessionId: string): Promise<SessionInfo | null>;
+  /** A session's conversation as text, from its runner (null: it has none). Read once, then journaled. */
+  transcript(sessionId: string): Promise<string | null>;
+}
+
 export type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 
 export interface SessionResult {
@@ -226,6 +257,8 @@ export interface StateContext<S extends string, I, D> {
   document(name: string, version?: number): Promise<{ version: number; body: string } | null>;
   /** This routine's artifacts: immutable, versioned outputs of its states and agents. */
   readonly artifacts: Artifacts;
+  /** This routine's agent sessions: to look back at, fork or resume. */
+  readonly sessions: Sessions;
   /** Run `fn` once per visit; after a restart the recorded result is returned instead. */
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
   step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T>;

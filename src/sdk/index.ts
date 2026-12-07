@@ -18,6 +18,8 @@ export {
 } from "../core/define.ts";
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
 export { agentTurn } from "../core/turns.ts";
+export { renderPrompt } from "../core/prompt.ts";
+export type { PromptValue } from "../core/prompt.ts";
 export type { TurnResult, TurnSpec } from "../core/turns.ts";
 export type {
   AgentStart,
@@ -43,7 +45,9 @@ export type {
   RoutineResult,
   Schedule,
   ScheduleTrigger,
+  SessionInfo,
   SessionResult,
+  Sessions,
   SpaceDef,
   SpaceInfo,
   StartRequest,

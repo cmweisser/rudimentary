@@ -127,6 +127,7 @@ reason in the routine's history.
 | `routines.start(workflow, request)` | yes | start a child routine; see [Child routines](#child-routines) |
 | `document(name, version?)` | yes | a version of a document stored on this routine (by `wait.review`): `{ version, body }` or `null` |
 | `artifacts.put`, `.putFile`, `.get`, `.list` | yes | immutable, versioned outputs kept with the routine; see [Artifacts](#artifacts) |
+| `sessions.list(filter?)`, `.get(id)`, `.transcript(id)` | yes | this routine's agent sessions and what they said; see [Looking back at sessions](#looking-back-at-sessions) |
 | `exec(cmd, args, {cwd, input})` | **no** | runs a process, returns `{ code, stdout, stderr }`. Wrap it in `step` |
 | `readFile(path)`, `writeFile(path, text)` | **no** | wrap in `step` when the result decides what happens next |
 | `signalCommand(name)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>` |
@@ -349,6 +350,31 @@ resume. Harnesses do not mix: a fork or resume runs in its source's harness.
 
 **Tags.** `tags: { loop: "cheap", role: "maker" }` labels a session for
 finding it later.
+
+### Looking back at sessions
+
+```ts
+const makers = await ctx.sessions.list({ tags: { loop: "cheap", role: "maker" } }); // also { visit, status }
+const text   = await ctx.sessions.transcript(makers[0].id);   // null when the runner has none
+const one    = await ctx.sessions.get(id);                    // null when it is not this routine's
+```
+
+`SessionInfo` is `{ id, description, mode, status, exitCode, visit, profile,
+model, modelRequested, resumes, forkOf, takeover, cwd, tags, startedAt }`,
+oldest first. Each call is journaled, so a replay sees the list and the
+transcript as they were. Only the routine's own sessions are listed.
+
+### Prompts
+
+`renderPrompt(template, vars)` fills `{{name}}` and keeps
+`{{#name}}…{{/name}}` when `name` is truthy (`{{^name}}…{{/name}}` when it is
+not). A placeholder with no entry in `vars` throws, so a typo shows at once
+instead of reaching the agent. Values are strings, numbers, booleans or
+`null` (empty).
+
+```ts
+renderPrompt("Round {{round}} of {{max}}.{{#final}} Decide now: approve or reject.{{/final}}", { round: 3, max: 3, final: true });
+```
 
 **Turns.** `resume` is the id of an earlier session (what `agent.start`
 returned): the new session continues that conversation, in its directory
@@ -930,6 +956,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `EventHandler` | [Event handlers](#event-handlers) |
 | `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
+| `Sessions`, `SessionInfo`, `PromptValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
 | `JobDef`, `JobContext`, `JobInstance` | [Jobs](#jobs) |
@@ -940,5 +967,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, `ModelUnavailableError` (a class), and `z` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `renderPrompt`, `ModelUnavailableError` (a class), and `z` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

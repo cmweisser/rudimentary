@@ -7,6 +7,8 @@ import type {
   Artifact,
   ArtifactRef,
   Artifacts,
+  SessionInfo,
+  Sessions,
   ApprovalResponse,
   EventHandler,
   ReviewResponse,
@@ -891,6 +893,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   readonly agent: StateContext<string, unknown, unknown>["agent"];
   readonly routines: StateContext<string, unknown, unknown>["routines"];
   readonly artifacts: Artifacts;
+  readonly sessions: Sessions;
   readonly record: RoutineRecord;
   readonly signal: AbortSignal;
   private readonly engine: Engine;
@@ -963,6 +966,47 @@ class Ctx implements StateContext<string, unknown, unknown> {
           return doc ? { ...ref(doc), body: doc.body } : null;
         }),
       list: (filter) => this.typedStep(`artifact list:${filter?.prefix ?? ""}`, () => this.d.store.documents.list(record.id, filter ?? {}).map(ref)),
+    };
+    const info = (s: SessionRecord): SessionInfo => ({
+      id: s.id,
+      description: s.description,
+      mode: s.mode,
+      status: s.status,
+      exitCode: s.exitCode,
+      visit: s.visit,
+      profile: s.profile,
+      model: s.model,
+      modelRequested: s.modelRequested,
+      resumes: s.resumes,
+      forkOf: s.forkOf,
+      takeover: s.takeover,
+      cwd: s.cwd,
+      tags: s.tags,
+      startedAt: s.startedAt,
+    });
+    const own = (id: string) => {
+      const s = this.d.store.sessions.get(id);
+      return s?.routineId === record.id ? s : undefined;
+    };
+    this.sessions = {
+      list: (f = {}) =>
+        this.typedStep("sessions", () =>
+          this.d.store.sessions
+            .list({ routineId: record.id })
+            .filter((s) => (f.visit === undefined || s.visit === f.visit) && (f.status === undefined || s.status === f.status))
+            .filter((s) => Object.entries(f.tags ?? {}).every(([k, v]) => s.tags[k] === v))
+            .sort((a, b) => a.startedAt - b.startedAt)
+            .map(info),
+        ),
+      get: (id) => this.typedStep(`session:${id}`, () => {
+        const s = own(id);
+        return s ? info(s) : null;
+      }),
+      transcript: (id) =>
+        this.typedStep(`transcript:${id}`, async () => {
+          if (!own(id)) throw new Error(`session ${id} is not one of this routine's`);
+          return (await this.engine.transcript(id)).text;
+        }),
     };
     this.routines = {
       start: (workflow, req) =>
