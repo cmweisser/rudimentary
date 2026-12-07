@@ -127,6 +127,18 @@ export interface SessionRecord {
   resumes: string | null;
   /** Started by a take-over (`POST /api/sessions/:id/takeover`), not by the routine's own code. */
   takeover: boolean;
+  /** The session whose conversation this one branched from, if it is a fork. */
+  forkOf: string | null;
+  /** The harness profile it runs with (a resume or fork: its source's). Empty for sessions from before this was kept. */
+  profile: string;
+  /** The model it runs ("default": the harness's own); null until the runner reports it. */
+  model: string | null;
+  /** The model asked for, before any fallback; null when none was. */
+  modelRequested: string | null;
+  /** The directory it runs in, once the runner reports it. */
+  cwd: string | null;
+  /** Labels given at start, for finding it later. */
+  tags: Record<string, string>;
 }
 
 /** Durable timing and state for jobs and schedule triggers. */

@@ -328,6 +328,7 @@ export class Engine {
       updatedAt: now,
       resumes: prev.id,
       takeover: true,
+      forkOf: null,
     };
     this.d.store.tx(() => {
       this.d.store.sessions.insert(s);
@@ -700,7 +701,8 @@ export class Engine {
     e: unknown,
     signal: AbortSignal,
   ): Promise<boolean> {
-    const policy = st.retry ?? def.retry ?? { max: 0 };
+    // No retry policy makes a model appear: fail now, with Retry in "Needs you" for when it is back.
+    const policy = isModelUnavailable(e) ? { max: 0 } : (st.retry ?? def.retry ?? { max: 0 });
     const attempts = r.attempts + 1;
     const message = errorText(e);
     const now = this.d.clock.now();
@@ -1052,20 +1054,23 @@ class Ctx implements StateContext<string, unknown, unknown> {
   }
 
   private async startAgent(spec: AgentStart): Promise<string> {
-    if (spec.resume !== undefined) await this.conversationFree(spec.resume, spec.description);
+    if (spec.resume !== undefined && spec.fork !== undefined) throw new Error(`${spec.description}: resume or fork, not both`);
+    const source = spec.resume ?? spec.fork;
+    // A fork reads the conversation, so it waits for its writers too; forks themselves are not writers of it.
+    if (source !== undefined) await this.conversationFree(source, spec.description);
     return this.step(`agent:${spec.description}`, async () => {
-      const { runner: runnerName, resume, ...rest } = spec;
+      const { runner: runnerName, resume, fork, tags, ...rest } = spec;
       let runner = this.d.registry.runner(runnerName);
-      let resumeRef: Json | undefined;
-      if (resume !== undefined) {
-        const prev = this.d.store.sessions.get(resume);
-        if (!prev) throw new Error(`cannot resume unknown session ${resume}`);
-        if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${resume} ran on ${prev.runner}, not ${runnerName}`);
+      let prev: SessionRecord | undefined;
+      if (source !== undefined) {
+        prev = this.d.store.sessions.get(source);
+        if (!prev) throw new Error(`cannot ${resume === undefined ? "fork" : "resume"} unknown session ${source}`);
+        if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${source} ran on ${prev.runner}, not ${runnerName}`);
         runner = this.d.registry.runner(prev.runner);
-        resumeRef = prev.ref;
       }
-      const ref = await runner.start(resumeRef === undefined ? rest : { ...rest, resume: resumeRef });
+      const ref = await runner.start(prev === undefined ? rest : resume !== undefined ? { ...rest, resume: prev.ref } : { ...rest, fork: prev.ref });
       const now = this.d.clock.now();
+      const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
       const s: SessionRecord = {
         id: newId(),
         routineId: this.record.id,
@@ -1083,6 +1088,12 @@ class Ctx implements StateContext<string, unknown, unknown> {
         updatedAt: now,
         resumes: resume ?? null,
         takeover: false,
+        forkOf: fork ?? null,
+        profile: prev?.profile || spec.profile,
+        model: asked === null ? (prev?.model ?? null) : null,
+        modelRequested: asked ?? prev?.modelRequested ?? null,
+        cwd: prev?.cwd ?? null,
+        tags: tags ?? {},
       };
       this.d.store.sessions.insert(s);
       this.d.changes.emit({ kind: "session", id: s.id });
@@ -1267,4 +1278,9 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
       { once: true },
     );
   });
+}
+
+/** The runner's `ModelUnavailableError`, told by name so core needs no runtime import from the ports. */
+function isModelUnavailable(e: unknown): boolean {
+  return e instanceof Error && e.name === "ModelUnavailableError";
 }

@@ -710,7 +710,13 @@ function RoutinePage({ id }: { id: string }) {
             <tbody>
               {data.sessions.map((s) => (
                 <tr key={s.id} className={transcriptOf === s.id ? "selected" : ""}>
-                  <td>{s.description}</td>
+                  <td>
+                    {s.description}
+                    {s.forkOf && <span className="muted small"> · fork</span>}
+                  </td>
+                  <td className="small">
+                    <ModelLabel s={s} />
+                  </td>
                   <td>
                     <Badge status={s.status} /> {s.exitCode !== null && <span className="muted">exit {s.exitCode}</span>}
                   </td>
@@ -852,5 +858,17 @@ if (root) {
     <StrictMode>
       <App />
     </StrictMode>,
+  );
+}
+
+/** The harness and model a session runs, with the one asked for when a fallback was used. */
+function ModelLabel({ s }: { s: Session }) {
+  const fellBack = s.modelRequested !== null && s.model !== null && s.model !== s.modelRequested;
+  return (
+    <span title={fellBack ? `asked for ${s.modelRequested ?? ""}, which was not available` : undefined}>
+      {s.profile || <span className="muted">?</span>}
+      {s.model !== null && <span className="muted"> · {s.model}</span>}
+      {fellBack && <span className="warn"> (not {s.modelRequested})</span>}
+    </span>
   );
 }

@@ -14,6 +14,13 @@ export interface Session {
   attentionAt: number | null;
   attachHint: string | null;
   startedAt: number;
+  profile: string;
+  /** What ran ("default": the harness's own); null until the runner says. */
+  model: string | null;
+  modelRequested: string | null;
+  forkOf: string | null;
+  resumes: string | null;
+  tags: Record<string, string>;
 }
 
 export interface Routine {

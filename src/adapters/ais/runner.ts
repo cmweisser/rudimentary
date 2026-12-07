@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { Json } from "../../core/json.ts";
-import type { AgentRunner, AgentSpec, SessionStatus } from "../../ports/runner.ts";
+import { ModelUnavailableError, type AgentRunner, type AgentSpec, type SessionStatus } from "../../ports/runner.ts";
 import type { Clock, Exec, FileSystem, Notifier } from "../../ports/system.ts";
 
 /** The slice of `ais state` this adapter reads. Unknown fields are ignored. */
@@ -11,6 +11,9 @@ const aisState = z.object({
       id: z.string(),
       status: z.string(),
       profile: z.string().optional(),
+      cwd: z.string().optional(),
+      model: z.string().optional(),
+      model_requested: z.string().optional(),
       exit_code: z.number().nullable().optional(),
       started_at: z.string().nullable().optional(),
       pid: z.number().nullable().optional(),
@@ -90,15 +93,17 @@ export class AisRunner implements AgentRunner {
     const args = ["run"];
     let extra: string[] = [];
     let group = spec.group;
-    if (spec.resume !== undefined) {
-      const prev = refSchema.parse(spec.resume);
+    const from = spec.resume ?? spec.fork;
+    if (from !== undefined) {
+      const how = spec.resume !== undefined ? "--resume" : "--fork";
+      const prev = refSchema.parse(from);
       group ??= prev.group ?? undefined;
-      if (!prev.id) throw new Error("cannot resume a session ais has not reported yet");
+      if (!prev.id) throw new Error(`cannot ${how.slice(2)} a session ais has not reported yet`);
       // ais takes extra harness arguments on a resume only after the session's own profile.
       const profile = spec.mode === "interactive" && this.o.interactiveArgs ? (await this.state()).find((s) => s.id === prev.id)?.profile : undefined;
       extra = (profile && this.o.interactiveArgs?.[profile]) || [];
       if (profile && extra.length) args.push(profile);
-      args.push("--resume", prev.id, "-d", spec.description);
+      args.push(how, prev.id, "-d", spec.description);
     } else {
       if (spec.mode === "interactive") extra = this.o.interactiveArgs?.[spec.profile] ?? [];
       args.push(spec.profile, "-d", spec.description);
@@ -106,6 +111,11 @@ export class AisRunner implements AgentRunner {
       if (spec.worktree === true) args.push("--worktree");
       if (spec.worktree === false) args.push("--no-worktree");
       if (spec.repos?.length) args.push("--repos", spec.repos.join(","));
+    }
+    if (spec.model !== undefined) {
+      const m = typeof spec.model === "string" ? { id: spec.model, fallback: [] } : spec.model;
+      args.push("--model", m.id);
+      if (m.fallback?.length) args.push("--model-fallback", m.fallback.join(","));
     }
     if (headless) args.push("--headless");
     else {
@@ -121,7 +131,9 @@ export class AisRunner implements AgentRunner {
     if (extra.length) args.push("--", ...extra);
     this.cache = undefined;
     if (headless) return this.startHeadless(args, tag, startedAt, group);
-    const res = await exec.run(this.o.bin ?? "ais", args, { timeoutMs: 30_000 });
+    // Long enough for the model check (ais runs it before it opens the window).
+    const res = await exec.run(this.o.bin ?? "ais", args, { timeoutMs: 180_000 });
+    if (res.code === MODEL_UNAVAILABLE) throw new ModelUnavailableError(res.stderr.trim() || "model unavailable");
     if (res.code !== 0) throw new Error(`ais run failed (${res.code}): ${res.stderr.trim() || res.stdout.trim()}`);
     const pane = res.stdout.trim().split("\n").pop()?.trim() ?? "";
     if (!/^%\d+$/.test(pane)) throw new Error(`ais run printed no pane id: ${JSON.stringify(res.stdout)}`);
@@ -140,7 +152,8 @@ export class AisRunner implements AgentRunner {
     const child = await exec.spawnDetached(this.o.bin ?? "ais", args, { stdoutFile: out, stderrFile: err, env: { AIS_SESSION: "" } });
     let code: number | null | undefined;
     void child.exited.then((c) => (code = c));
-    const deadline = Date.now() + 30_000;
+    // Long enough for the model check, which ais runs before it prints the id.
+    const deadline = Date.now() + 180_000;
     for (;;) {
       const id = (await readOr(fs, out)).split("\n")[0]?.trim() ?? "";
       if (/^[a-z0-9]+$/.test(id)) {
@@ -149,6 +162,7 @@ export class AisRunner implements AgentRunner {
       }
       if (code !== undefined || Date.now() > deadline) {
         const why = (await readOr(fs, err)).trim() || `exit ${String(code)}`;
+        if (code === MODEL_UNAVAILABLE) throw new ModelUnavailableError(why);
         throw new Error(`ais run --headless printed no session id: ${why}`);
       }
       await new Promise((r) => setTimeout(r, 100));
@@ -179,6 +193,9 @@ export class AisRunner implements AgentRunner {
         exitCode: s.exit_code ?? null,
         attention: unseen ? { message: unseen.message, at: Date.parse(unseen.at) } : null,
         attachHint: s.status === "active" ? (s.headless ? `ais log ${s.id} -f` : `ais select ${s.id}`) : `ais restart ${s.id}`,
+        model: s.model || "default",
+        modelRequested: s.model_requested || null,
+        cwd: s.cwd ?? null,
       };
       if (!ref.id) out.ref = { ...ref, id: s.id };
       return out;
@@ -235,6 +252,9 @@ export class AisRunner implements AgentRunner {
     return sessions;
   }
 }
+
+/** What `ais run` exits with when none of the models it was allowed is available. */
+const MODEL_UNAVAILABLE = 4;
 
 async function readOr(fs: FileSystem, path: string): Promise<string> {
   try {

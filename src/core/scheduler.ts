@@ -171,9 +171,14 @@ export class Scheduler {
             attentionAt: st.attention?.at ?? null,
             attachHint: st.attachHint,
           };
-          const changed = (Object.keys(patch) as (keyof typeof patch)[]).some((k) => patch[k] !== s[k]);
+          const learned = {
+            ...(st.model === undefined || st.model === s.model ? {} : { model: st.model }),
+            ...(st.modelRequested === undefined || s.modelRequested !== null ? {} : { modelRequested: st.modelRequested }),
+            ...(st.cwd === undefined || st.cwd === null || st.cwd === s.cwd ? {} : { cwd: st.cwd }),
+          };
+          const changed = (Object.keys(patch) as (keyof typeof patch)[]).some((k) => patch[k] !== s[k]) || Object.keys(learned).length > 0;
           if (!changed && st.ref === undefined) return;
-          this.d.store.sessions.update(s.id, { ...patch, ...(st.ref === undefined ? {} : { ref: st.ref }), updatedAt: now });
+          this.d.store.sessions.update(s.id, { ...patch, ...learned, ...(st.ref === undefined ? {} : { ref: st.ref }), updatedAt: now });
           if (st.status === "ended" && s.status !== "ended") this.sessionEnded({ ...s, exitCode: st.exitCode });
           this.d.changes.emit({ kind: "session", id: s.id });
           this.d.engine.changed(s.routineId);

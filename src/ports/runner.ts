@@ -1,5 +1,20 @@
 import type { Json } from "../core/json.ts";
 
+/**
+ * Which model a session uses. A string is strict: if that model is not
+ * available, the start fails. `fallback` is tried in order instead;
+ * `"default"` is the harness's own default model.
+ */
+export type ModelChoice = string | { id: string; fallback?: string[] };
+
+/**
+ * The runner could start none of the models a spec allowed. Not worth a
+ * retry: the engine fails the routine at once, so it shows in "Needs you".
+ */
+export class ModelUnavailableError extends Error {
+  override readonly name = "ModelUnavailableError";
+}
+
 /** What a workflow asks for when it wants an agent session. */
 export interface AgentSpec {
   /** Harness profile, e.g. "claude" or "pi". */
@@ -18,12 +33,20 @@ export interface AgentSpec {
   mode: "interactive" | "batch";
   /** Runner-specific grouping, e.g. the tmux session to open a window in. */
   group?: string;
+  /** The model to run. A resume or fork keeps its source's model unless given one. */
+  model?: ModelChoice;
   /**
    * The handle of an earlier session of this runner: continue its
    * conversation, in its directory, with `prompt` as the next message.
    * `profile`, `cwd`, `worktree` and `repos` do not apply then.
    */
   resume?: Json;
+  /**
+   * The handle of an earlier, ended session of this runner: start a new
+   * conversation branched from its conversation, in its directory, with
+   * `prompt` as the next message. The source is left as it was.
+   */
+  fork?: Json;
 }
 
 export interface SessionStatus {
@@ -35,6 +58,12 @@ export interface SessionStatus {
   attachHint: string | null;
   /** A refined handle to persist, e.g. once the runner learned the session id. */
   ref?: Json;
+  /** The model it runs ("default": the harness's own), once the runner knows. */
+  model?: string;
+  /** The model the start asked for, before any fallback. */
+  modelRequested?: string | null;
+  /** The directory it runs in (its worktree, if it has one). */
+  cwd?: string | null;
 }
 
 /**

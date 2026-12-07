@@ -1,7 +1,7 @@
 import { silentNotifier } from "../adapters/system/index.ts";
 import type { Config } from "../core/define.ts";
 import type { Json } from "../core/json.ts";
-import type { AgentRunner, AgentSpec, SessionStatus } from "../ports/runner.ts";
+import { ModelUnavailableError, type AgentRunner, type AgentSpec, type SessionStatus } from "../ports/runner.ts";
 import type { Exec, ExecResult, Logger } from "../ports/system.ts";
 import { createRuntime, type RuntimeOptions } from "./runtime.ts";
 
@@ -45,19 +45,45 @@ export class FakeRunner implements AgentRunner {
   readonly stopped: string[] = [];
   /** Transcripts by session id; `say` appends to one. */
   readonly transcripts = new Map<string, string>();
+  /**
+   * Models that count as available; every model when unset. A start whose
+   * model and fallbacks are all missing throws `ModelUnavailableError`, as
+   * the ais runner does.
+   */
+  available: Set<string> | undefined;
+  /** Per session: the model it runs, what was asked for, and its directory. */
+  private readonly info = new Map<string, { model: string; modelRequested: string | null; cwd: string }>();
 
   constructor(name = "fake") {
     this.name = name;
   }
 
   start(spec: AgentSpec): Promise<Json> {
+    const from = (spec.resume ?? spec.fork) as { id: string } | undefined;
+    const source = from && this.info.get(from.id);
+    let model = source?.model ?? "default";
+    let modelRequested = source?.modelRequested ?? null;
+    if (spec.model !== undefined) {
+      const m = typeof spec.model === "string" ? { id: spec.model, fallback: [] } : spec.model;
+      const pick = [m.id, ...(m.fallback ?? [])].find((x) => x === "default" || !this.available || this.available.has(x));
+      if (pick === undefined) return Promise.reject(new ModelUnavailableError(`model unavailable: ${[m.id, ...(m.fallback ?? [])].join(", ")}`));
+      model = pick;
+      modelRequested = m.id;
+    }
     const id = `s${String(this.started.length + 1)}`;
     this.started.push(spec);
+    this.info.set(id, { model, modelRequested, cwd: source?.cwd ?? spec.cwd ?? `/fake/${id}` });
     this.sessions.set(id, { status: "active", exitCode: null, attention: null, attachHint: `fake attach ${id}` });
-    // A resumed session continues its conversation: the transcript carries on.
-    const before = spec.resume === undefined ? "" : (this.transcripts.get((spec.resume as { id: string }).id) ?? "");
+    // A resumed or forked session continues its source's conversation: the transcript carries on.
+    const before = from === undefined ? "" : (this.transcripts.get(from.id) ?? "");
     this.transcripts.set(id, `${before}${spec.prompt === undefined ? "" : `> ${spec.prompt}\n`}`);
     return Promise.resolve({ id });
+  }
+
+  /** The session a started session forked, if any (by id, e.g. "s1"). */
+  forked(n: number): string | undefined {
+    const r = this.started[n - 1]?.fork as { id: string } | undefined;
+    return r?.id;
   }
 
   transcript(ref: Json): Promise<string | null> {
@@ -77,7 +103,12 @@ export class FakeRunner implements AgentRunner {
 
   status(refs: Json[]): Promise<SessionStatus[]> {
     return Promise.resolve(
-      refs.map((r) => this.sessions.get((r as { id: string }).id) ?? { status: "unknown", exitCode: null, attention: null, attachHint: null }),
+      refs.map((r) => {
+        const id = (r as { id: string }).id;
+        const s = this.sessions.get(id);
+        if (!s) return { status: "unknown", exitCode: null, attention: null, attachHint: null };
+        return { ...s, ...this.info.get(id) };
+      }),
     );
   }
 

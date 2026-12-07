@@ -155,7 +155,18 @@ export interface Waits {
  * its directory, with `prompt` as the next message. A resumed session runs
  * on the same runner as the one it continues.
  */
-export type AgentStart = Omit<AgentSpec, "resume"> & { runner?: string; resume?: string };
+export type AgentStart = Omit<AgentSpec, "resume" | "fork"> & {
+  runner?: string;
+  resume?: string;
+  /**
+   * The id of an earlier, ended session to fork: a new conversation that
+   * starts from that one's, in its directory, on its runner, with `prompt`
+   * as the next message. Any number of forks of one session may run at once.
+   */
+  fork?: string;
+  /** Labels to find the session by later (`ctx.sessions.list({ tags })`), e.g. `{ loop: "cheap", role: "maker" }`. */
+  tags?: Record<string, string>;
+};
 
 export interface StateContext<S extends string, I, D> {
   readonly routine: { id: string; workflow: string; key: string | null; state: S; visit: number; space: string | null };
