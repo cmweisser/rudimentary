@@ -40,6 +40,10 @@ open http://127.0.0.1:7317
 | triggers | events (`eventTrigger`), schedules (`scheduleTrigger`, cron or interval), API/UI and CLI; deduplicated by key |
 | jobs | scheduled background work with state kept on disk, e.g. the GitHub issues poller that turns issue changes into `github.issue` events |
 | agent turns | `ctx.agent.start({ resume })` continues a session's conversation; batch runs are headless; transcripts in the dashboard; `agentTurn` runs one turn, batch or as an interactive take-over in tmux |
+| models | each agent session names its harness (ais profile) and model; strict, or with fallbacks (`"default"`: the harness's own). ais checks availability before it starts anything; a missing strict model fails the routine at once. The dashboard shows what ran |
+| critique loops | `critiqueLoop`: a maker and a checker, each its own harness, model and conversation, in rounds; the checker's critique is the maker's next prompt; the final round must approve or reject; the workflow routes `approve`, `reject` and `stalled`. Round and phase show on the dashboard |
+| artifacts | `ctx.artifacts`: immutable, versioned outputs (critiques, summaries, loop records) kept with the routine, with who wrote them |
+| looking back | `ctx.sessions` lists a routine's sessions by tag and reads their transcripts; `fork` branches a conversation without touching it; `agentTurns` runs several turns side by side, replay-safe; `renderPrompt` fills templates. See [docs/design-loops.md](docs/design-loops.md) and `examples/critique.ts` |
 | Jira | `rudimentary/modules/jira`: a REST client (read, transition, comment, create, link) and a `jira-issues` poller |
 | "Needs you" | one queue for documents to review (comments on lines, approve / rework), forms to fill in, failed routines (retry / cancel) and agent sessions that sent an unseen notification |
 | pools | concurrency and rate limits (`limit`, `perHour`, `perDay`, per-workspace families) that states hold while they run; queued routines show why they wait |
@@ -103,7 +107,8 @@ Rules for `run`, the price of durability:
 - A state without `run` waits for a human (or the API) to move it.
 
 `examples/workflows.ts` has a complete demo (no agents) and the plan →
-review → implement workflow.
+review → implement workflow; `examples/critique.ts` codes and critiques in a
+cheap loop, escalates to a stronger one, and learns from both after the merge.
 
 ## Configuration
 
