@@ -21,10 +21,10 @@ const LANE = 7;
 const R = 6;
 /**
  * A state with more ways out than this is a hub (a "took over" that goes
- * back to wherever the routine was): its moves would cross the whole map, so
- * they are drawn only when the routine took them, or while the state is
- * hovered or highlighted. They are routed after all the others, so showing
- * them moves nothing else.
+ * back to wherever the routine was): its moves back would loop under the
+ * whole map, so they are drawn only when the routine took them, or while the
+ * state is hovered or highlighted. They are routed after all the others, so
+ * showing them moves nothing else. Its moves forward are always drawn.
  */
 const HUB = 5;
 
@@ -241,7 +241,8 @@ export function StateMap({
       const to = nodes.get(n);
       if (!to) continue;
       declared.add(moveKey(from.s.name, n));
-      if (isHub(from) && !traversed?.has(moveKey(from.s.name, n))) {
+      // A hub's moves back loop under the whole map: on demand. Its moves forward stay.
+      if (isHub(from) && to.col <= from.col && !traversed?.has(moveKey(from.s.name, n))) {
         if (open(from.s.name)) later.push([from, to]);
         continue;
       }
@@ -307,7 +308,7 @@ export function StateMap({
               }}
             >
               <title>
-                {(n.s.description ? `${n.s.title}: ${n.s.description}` : n.s.title) + (isHub(n) ? `\n${String(n.s.next.length)} ways out, shown while you point at it: ${n.s.next.join(", ")}` : "")}
+                {(n.s.description ? `${n.s.title}: ${n.s.description}` : n.s.title) + (isHub(n) ? `\n${String(n.s.next.length)} ways out; the ones back are shown while you point at it: ${n.s.next.join(", ")}` : "")}
               </title>
               <rect width={n.w} height={H} rx={8} />
               <text x={10} y={20} className="node-title">
