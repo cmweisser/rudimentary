@@ -17,12 +17,12 @@ export {
   space,
 } from "../core/define.ts";
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
-export { agentTurn, agentTurns } from "../core/turns.ts";
+export { agentTurn, agentTurns, DEFAULT_CRASH_RETRY } from "../core/turns.ts";
 export { renderPrompt } from "../core/prompt.ts";
 export { critiqueLoop, loopRecord, LOOP_OUTCOMES } from "../core/loop.ts";
 export type { CritiqueLoopDef, LoopOutcome, LoopOutput, LoopStateDef, LoopRecord, LoopRole, LoopRound, LoopTurn, Verdict } from "../core/loop.ts";
 export type { PromptValue } from "../core/prompt.ts";
-export type { TurnResult, TurnSpec } from "../core/turns.ts";
+export type { CrashRetry, TurnResult, TurnSpec } from "../core/turns.ts";
 export type {
   AgentStart,
   ApprovalRequest,

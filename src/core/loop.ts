@@ -3,7 +3,7 @@ import type { AgentStart, ArtifactRef, StateContext, StateDef, Uses, RetryPolicy
 import type { Duration } from "./duration.ts";
 import type { Json } from "./json.ts";
 import { renderPrompt } from "./prompt.ts";
-import { agentTurn } from "./turns.ts";
+import { agentTurn, type CrashRetry } from "./turns.ts";
 import type { ModelChoice } from "../ports/runner.ts";
 
 /** How a critique loop ends. A workflow says where each one goes. */
@@ -120,6 +120,8 @@ export interface CritiqueLoopDef<S extends string, I, D> {
    * keeps two routines' loops from naming theirs alike.
    */
   label?: (ctx: StateContext<S, I, D>) => string;
+  /** A turn whose session crashes (exits non-zero without its signal) is run again, with backoff. Default: agentTurn's. */
+  crashRetry?: CrashRetry | false;
 }
 
 /**
@@ -272,7 +274,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       ...(round === 1 && !maker.from ? place(maker) : {}),
     };
     const mSchema: z.ZodType = maker.output ? maker.output.schema : makerSignal;
-    const m = await turnWithNudge(ctx, mStart, mSignal, mSchema, mProtocol, maker.settle);
+    const m = await turnWithNudge(ctx, mStart, mSignal, mSchema, mProtocol, maker.settle, def.crashRetry);
     makerSession = m.session;
     makerCwd = (await ctx.sessions.get(m.session))?.cwd ?? makerCwd;
     if (m.value === null) {
@@ -309,7 +311,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),
     };
     const schema: z.ZodType<{ verdict: Verdict; summary: string }> = final ? finalSignal : checkerSignal;
-    const c = await turnWithNudge(ctx, cStart, cSignal, schema, cProtocol, checker.settle);
+    const c = await turnWithNudge(ctx, cStart, cSignal, schema, cProtocol, checker.settle, def.crashRetry);
     checkerSession = c.session;
     if (c.value === null) return finish(record("stalled", `the checker did not signal in round ${String(round)}`, makerCwd));
     const meta: Record<string, Json> = { round, session: c.session, verdict: c.value.verdict };
@@ -332,8 +334,9 @@ async function turnWithNudge<S extends string, I, D, T>(
   schema: z.ZodType<T>,
   protocol: string,
   settle: Duration | undefined,
+  crashRetry: CrashRetry | false | undefined,
 ): Promise<{ session: string; value: T | null }> {
-  const s = settle === undefined ? {} : { settle };
+  const s = { ...(settle === undefined ? {} : { settle }), ...(crashRetry === undefined ? {} : { crashRetry }) };
   const first = await agentTurn(ctx, { ...start, signal, schema, ...s });
   if (first.value !== null) return { session: first.session, value: first.value };
   // The same conversation again: where it runs and what it branched from come with it.

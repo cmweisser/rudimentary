@@ -436,6 +436,18 @@ const r = await agentTurn(ctx, {
 // TurnResult<T>: { session, value: T | null, exitCode }; value null: it ended without signalling
 ```
 
+**Crashed sessions are run again.** A session that exits non-zero without
+its signal crashed: the harness hit a usage limit, could not reach its API,
+failed to start. That is not an agent that ended its turn and forgot the
+signal (exit 0), so `agentTurn` waits and runs the same turn again (same
+prompt, resuming or forking the same source), `backoff` doubling each time,
+at most `max` times; then it gives `value: null` as before. `crashRetry`
+(`CrashRetry`: `{ max, backoff }`) on the spec changes it, `false` turns it
+off; the default is `DEFAULT_CRASH_RETRY`, 5 times from 5m (5, 10, 20, 40,
+80 minutes). The waits are durable, and a signal sent by hand meanwhile
+still counts. Critique loops use `agentTurn` for every turn (`crashRetry` on
+the loop), so a usage limit pauses a loop instead of stalling it.
+
 **`agentTurns(ctx, specs)`** runs several turns at once, the agents side by
 side: the same question to several models, or several prompts to one
 conversation's forks. Each spec needs its own `signal`; the results come back
@@ -1090,7 +1102,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `InputRequest`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
 | `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
 | `EventHandler` | [Event handlers](#event-handlers) |
-| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
+| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult`, `CrashRetry`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
 | `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
@@ -1104,5 +1116,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `critiqueLoop`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `critiqueLoop`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

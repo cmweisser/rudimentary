@@ -12,14 +12,14 @@ const turn = z.object({ outcome: z.enum(["done", "question"]), note: z.string().
 
 const wf = defineWorkflow({
   name: "turned",
-  input: z.object({ mode: z.enum(["batch", "interactive"]) }),
+  input: z.object({ mode: z.enum(["batch", "interactive"]), retries: z.number().default(2) }),
   data: z.object({ outcome: z.string().default(""), exitCode: z.number().nullable().default(null) }),
   initial: "work",
   states: {
     work: {
       next: ["done"],
       async run(ctx) {
-        const r = await agentTurn(ctx, { profile: "p", mode: ctx.input.mode, description: "work", prompt: "go", schema: turn, ...(ctx.input.mode === "batch" ? { settle: "200ms" } : {}) });
+        const r = await agentTurn(ctx, { profile: "p", mode: ctx.input.mode, description: "work", prompt: "go", schema: turn, crashRetry: { max: ctx.input.retries, backoff: "30ms" }, ...(ctx.input.mode === "batch" ? { settle: "200ms" } : {}) });
         await ctx.patch({ outcome: r.value?.outcome ?? "none", exitCode: r.exitCode });
         return "done";
       },
@@ -28,12 +28,12 @@ const wf = defineWorkflow({
   },
 });
 
-function start(mode: "batch" | "interactive") {
+function start(mode: "batch" | "interactive", retries = 2) {
   const runner = new FakeRunner();
   const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [wf] })], defaultRunner: "fake" }), { adapters: { runners: [runner] } });
   open.push(rt);
   rt.start();
-  const { routine } = rt.engine.start("turned", { input: { mode } }, "test");
+  const { routine } = rt.engine.start("turned", { input: { mode, retries } }, "test");
   const get = () => rt.store.routines.get(routine.id);
   return { rt, runner, id: routine.id, get };
 }
@@ -55,9 +55,35 @@ describe("agentTurn", () => {
   it("gives null when the session ends without the signal", async () => {
     const { runner, get } = start("batch");
     await until(() => runner.started.length === 1, "started");
-    runner.end("s1", 2);
+    runner.end("s1", 0);
     await until(() => get()?.status === "done", "done");
-    expect(get()?.data).toMatchObject({ outcome: "none", exitCode: 2 });
+    expect(get()?.data).toMatchObject({ outcome: "none", exitCode: 0 });
+    expect(runner.started).toHaveLength(1); // exit 0: the agent ended its turn; nothing crashed
+  });
+
+  it("runs a crashed turn again, with backoff, the same way; the signal from a later attempt counts", async () => {
+    const { rt, runner, id, get } = start("batch");
+    await until(() => runner.started.length === 1, "started");
+    runner.end("s1", 1); // e.g. a usage limit: exits at once, no signal
+    await until(() => runner.started.length === 2, "second attempt");
+    expect(runner.started[1]?.prompt).toBe("go");
+    runner.end("s2", 1);
+    await until(() => runner.started.length === 3, "third attempt");
+    rt.engine.signal(id, "turn", { outcome: "done" }, "test");
+    await until(() => get()?.status === "done", "done");
+    expect(get()?.data).toMatchObject({ outcome: "done" });
+    expect(rt.store.history.list(id).filter((h) => /exited 1 without its signal; trying again/.test(h.message))).toHaveLength(2);
+  });
+
+  it("gives up after max crashes", async () => {
+    const { runner, get } = start("batch", 1);
+    await until(() => runner.started.length === 1, "started");
+    runner.end("s1", 1);
+    await until(() => runner.started.length === 2, "retry");
+    runner.end("s2", 7);
+    await until(() => get()?.status === "done", "done");
+    expect(get()?.data).toMatchObject({ outcome: "none", exitCode: 7 });
+    expect(runner.started).toHaveLength(2);
   });
 
   it("stops a batch session that lingers after its signal", async () => {

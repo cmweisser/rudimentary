@@ -1,6 +1,15 @@
 import type { z } from "zod";
 import type { AgentStart, StateContext } from "./define.ts";
-import type { Duration } from "./duration.ts";
+import { parseDuration, type Duration } from "./duration.ts";
+
+/**
+ * A session that exits non-zero without its signal crashed (the harness
+ * failed to start, a usage limit, a network error), as opposed to an agent
+ * that finished its turn and forgot the signal. Such a turn is run again
+ * after `backoff`, doubling each time, at most `max` times.
+ */
+export type CrashRetry = { max: number; backoff: Duration };
+export const DEFAULT_CRASH_RETRY: CrashRetry = { max: 5, backoff: "5m" };
 
 export type TurnSpec<T> = AgentStart & {
   /** The signal that ends the turn. Default "turn". */
@@ -13,20 +22,35 @@ export type TurnSpec<T> = AgentStart & {
    * closes the pane).
    */
   settle?: Duration;
+  /** Run the turn again when its session crashes; `false` turns it off. Default 5 times, from 5m, doubling. */
+  crashRetry?: CrashRetry | false;
 };
 
 /** `value` is null when the session ended without sending the signal. */
 export type TurnResult<T> = { session: string; value: T; exitCode: number | null } | { session: string; value: null; exitCode: number | null };
 
 export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, I, D>, spec: TurnSpec<T>): Promise<TurnResult<T>> {
-  const { signal = "turn", schema, settle, ...start } = spec;
+  const { signal = "turn", schema, settle, crashRetry = DEFAULT_CRASH_RETRY, ...start } = spec;
   const sent = ctx.wait.signal(signal, { schema });
-  const session = await ctx.agent.start(start);
-  const ended = ctx.wait.session(session);
-  const first = await Promise.race([sent.then((s) => ({ signal: s })), ended.then((e) => ({ ended: e }))]);
-  if ("ended" in first) {
+  sent.catch(() => undefined); // awaited below; a crashed attempt leaves it pending for the next one
+  let session: string;
+  let first: { signal: Awaited<typeof sent> } | { ended: Awaited<ReturnType<typeof ctx.wait.session>> };
+  for (let attempt = 0; ; attempt++) {
+    session = await ctx.agent.start(start);
+    const ended = ctx.wait.session(session);
+    first = await Promise.race([sent.then((s) => ({ signal: s })), ended.then((e) => ({ ended: e }))]);
+    if (!("ended" in first)) break;
     const exitCode = first.ended.timedOut ? null : first.ended.value.exitCode;
-    return { session, value: null, exitCode };
+    const crashed = exitCode !== null && exitCode !== 0;
+    if (!crashed || crashRetry === false || attempt >= crashRetry.max) return { session, value: null, exitCode };
+    const wait = parseDuration(crashRetry.backoff) * 2 ** attempt;
+    await ctx.log(`${start.description}: the session exited ${String(exitCode)} without its signal; trying again in ${String(Math.round(wait / 1000))}s (${String(attempt + 1)} of ${String(crashRetry.max)})`);
+    // The signal may still come (by hand) while it waits.
+    const again = await Promise.race([sent.then((s) => ({ signal: s })), ctx.wait.sleep(wait).then(() => null)]);
+    if (again) {
+      first = again;
+      break;
+    }
   }
   if (first.signal.timedOut) return { session, value: null, exitCode: null };
   const limit = settle ?? (start.mode === "batch" ? "10m" : undefined);
@@ -89,6 +113,6 @@ export async function agentTurns<S extends string, I, D, T>(ctx: StateContext<S,
 }
 
 /** The agent start in a turn spec: everything but what the turn itself waits for. */
-function startOf<T>({ signal: _signal, schema: _schema, settle: _settle, ...start }: TurnSpec<T>): AgentStart {
+function startOf<T>({ signal: _signal, schema: _schema, settle: _settle, crashRetry: _crashRetry, ...start }: TurnSpec<T>): AgentStart {
   return start;
 }
