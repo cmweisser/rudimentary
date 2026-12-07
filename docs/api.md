@@ -436,6 +436,22 @@ const r = await agentTurn(ctx, {
 // TurnResult<T>: { session, value: T | null, exitCode }; value null: it ended without signalling
 ```
 
+**`agentTurns(ctx, specs)`** runs several turns at once, the agents side by
+side: the same question to several models, or several prompts to one
+conversation's forks. Each spec needs its own `signal`; the results come back
+in the order of `specs`. Use it instead of `Promise.all` over `agentTurn`:
+journal keys follow the order of calls and agents finish in any order, so a
+replay after a restart could hand a result to the wrong turn. `agentTurns`
+registers the signals, starts the sessions one after the other (each start
+returns at once) and collects the results in order.
+
+```ts
+const rs = await agentTurns(ctx, ["opus", "gpt-6.2-sol"].map((m) => ({
+  profile: m === "opus" ? "claude" : "pi", model: m, mode: "batch", description: `learn ${m}`,
+  fork: makerSession, prompt: "…", signal: `learn-${m}`, schema,
+})));
+```
+
 The same call with `mode: "interactive"` and `resume` is a **take-over**:
 the conversation so far opens in a tmux window (ais), you talk to the agent,
 and the routine moves on when it sends the signal and you close the pane.
@@ -1055,5 +1071,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, `renderPrompt`, `critiqueLoop`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `critiqueLoop`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

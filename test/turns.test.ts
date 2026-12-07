@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { agentTurn, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
-import { FakeRunner, runtime, until } from "./helpers.ts";
+import { agentTurn, agentTurns, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
+import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
 type Rt = ReturnType<typeof runtime>;
 const open: Rt[] = [];
@@ -67,5 +67,61 @@ describe("agentTurn", () => {
     await until(() => get()?.status === "done", "done");
     expect(runner.stopped).toEqual(["s1"]);
     expect(get()?.data).toMatchObject({ outcome: "done", exitCode: null });
+  });
+});
+
+describe("agentTurns", () => {
+  const answer = z.object({ idea: z.string() });
+  const fan = defineWorkflow({
+    name: "fan",
+    input: z.object({}),
+    data: z.object({ ideas: z.array(z.string()).default([]) }),
+    initial: "ask",
+    states: {
+      ask: {
+        next: ["done"],
+        async run(ctx) {
+          const models = ["opus", "sonnet", "haiku"];
+          const rs = await agentTurns(
+            ctx,
+            models.map((m) => ({ profile: "p", model: m, mode: "batch" as const, description: `ask ${m}`, prompt: m, signal: `idea-${m}`, schema: answer, settle: "1s" })),
+          );
+          await ctx.patch({ ideas: rs.map((r, i) => `${models[i] ?? ""}:${r.value?.idea ?? "none"}`) });
+          return "done";
+        },
+      },
+      done: { terminal: true },
+    },
+  });
+
+  it("runs the agents side by side and returns each result to its own turn, across a restart", async () => {
+    const dataDir = tempDir();
+    const runner = new FakeRunner();
+    const boot = () => {
+      const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [fan] })], defaultRunner: "fake" }), { dataDir, adapters: { runners: [runner] } });
+      open.push(rt);
+      rt.start();
+      return rt;
+    };
+    const rt = boot();
+    const { routine } = rt.engine.start("fan", { input: {} }, "test");
+    await until(() => runner.started.length === 3, "all three started before any finished");
+    // They finish in reverse order, and the server restarts in between.
+    rt.engine.signal(routine.id, "idea-haiku", { idea: "small" }, "test");
+    runner.end("s3");
+    await new Promise((r) => setTimeout(r, 100));
+    await rt.stop();
+    const again = boot();
+    again.engine.signal(routine.id, "idea-sonnet", { idea: "medium" }, "test");
+    runner.end("s2");
+    runner.end("s1"); // ended without its signal
+    await until(() => again.store.routines.get(routine.id)?.status === "done", "done");
+    expect(runner.started).toHaveLength(3);
+    expect(again.store.routines.get(routine.id)?.data).toEqual({ ideas: ["opus:none", "sonnet:medium", "haiku:small"] });
+  });
+
+  it("refuses two turns on one signal", async () => {
+    const ctx = { wait: { signal: () => Promise.resolve() } } as never;
+    await expect(agentTurns(ctx, [{ profile: "p", mode: "batch", description: "a", schema: answer }, { profile: "p", mode: "batch", description: "b", schema: answer }])).rejects.toThrow(/its own/);
   });
 });

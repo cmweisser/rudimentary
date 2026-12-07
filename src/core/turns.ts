@@ -34,3 +34,61 @@ export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, 
   if (closed.timedOut) await ctx.agent.stop(session);
   return { session, value: first.signal.value, exitCode: closed.timedOut ? null : closed.value.exitCode };
 }
+
+/**
+ * Several turns at once: the agents run side by side, e.g. the same question
+ * to several models, or several prompts to one. Each spec needs its own
+ * signal. Results come back in the order of `specs`.
+ *
+ * Why not `Promise.all(specs.map((s) => agentTurn(ctx, s)))`: journal keys
+ * follow the order of calls, and agents finish in whatever order they like,
+ * so a replay would match results to the wrong turns. Here every journaled
+ * call happens in a fixed order: the signals are registered, the sessions
+ * started one after the other (each start returns at once; the agents then
+ * run in parallel), and the results collected in order.
+ */
+export async function agentTurns<S extends string, I, D, T>(ctx: StateContext<S, I, D>, specs: readonly TurnSpec<T>[]): Promise<TurnResult<T>[]> {
+  const names = specs.map((s) => s.signal ?? "turn");
+  const dup = names.find((n, i) => names.indexOf(n) !== i);
+  if (dup !== undefined) throw new Error(`agentTurns: two turns wait for the signal "${dup}"; give each its own`);
+  const sent = specs.map((s, i) => {
+    const p = ctx.wait.signal(names[i] ?? "turn", { schema: s.schema });
+    p.catch(() => undefined); // awaited below, in order; until then a cancelled visit must not count as unhandled
+    return p;
+  });
+  const sessions: string[] = [];
+  for (const s of specs) {
+    sessions.push(await ctx.agent.start(startOf(s)));
+  }
+  const ended = sessions.map((id) => {
+    const p = ctx.wait.session(id);
+    p.catch(() => undefined);
+    return p;
+  });
+  const out: TurnResult<T>[] = [];
+  for (const [i, s] of specs.entries()) {
+    const session = sessions[i] ?? "";
+    const signalled = sent[i];
+    const end = ended[i];
+    if (!signalled || !end) throw new Error("unreachable: a turn without its waits");
+    const first = await Promise.race([signalled.then((v) => ({ signal: v })), end.then((e) => ({ ended: e }))]);
+    if ("ended" in first) {
+      out.push({ session, value: null, exitCode: first.ended.timedOut ? null : first.ended.value.exitCode });
+      continue;
+    }
+    if (first.signal.timedOut) {
+      out.push({ session, value: null, exitCode: null });
+      continue;
+    }
+    const limit = s.settle ?? (s.mode === "batch" ? "10m" : undefined);
+    const closed = await ctx.wait.session(session, limit === undefined ? {} : { timeout: limit });
+    if (closed.timedOut) await ctx.agent.stop(session);
+    out.push({ session, value: first.signal.value, exitCode: closed.timedOut ? null : closed.value.exitCode });
+  }
+  return out;
+}
+
+/** The agent start in a turn spec: everything but what the turn itself waits for. */
+function startOf<T>({ signal: _signal, schema: _schema, settle: _settle, ...start }: TurnSpec<T>): AgentStart {
+  return start;
+}
