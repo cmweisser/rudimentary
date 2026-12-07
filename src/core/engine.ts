@@ -198,6 +198,7 @@ export class Engine {
         visit: 1,
         input: toJson(input),
         data: toJson(data),
+        progress: null,
         attempts: 0,
         error: null,
         priority: req.priority ?? 0,
@@ -267,7 +268,7 @@ export class Engine {
       this.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
       this.d.store.leases.release(r.id, now);
-      this.d.store.routines.update(r.id, { status: "cancelled", updatedAt: now });
+      this.d.store.routines.update(r.id, { status: "cancelled", progress: null, updatedAt: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "cancel", from: r.state, to: null, message: reason, by });
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "cancelled" }, "engine", { space: r.space });
@@ -737,7 +738,7 @@ export class Engine {
       this.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
       this.d.store.leases.release(r.id, now, { scope: "visit" });
-      this.d.store.routines.update(r.id, { state: to, visit: r.visit + 1, attempts: 0, error: null, updatedAt: now });
+      this.d.store.routines.update(r.id, { state: to, visit: r.visit + 1, attempts: 0, error: null, progress: null, updatedAt: now });
       this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: "__seq", result: this.d.store.events.lastSeq(), at: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by });
     });
@@ -749,7 +750,7 @@ export class Engine {
   private finish(r: RoutineRecord, status: "done"): void {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
-      this.d.store.routines.update(r.id, { status, updatedAt: now });
+      this.d.store.routines.update(r.id, { status, progress: null, updatedAt: now });
       this.d.store.leases.release(r.id, now);
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine", { space: r.space });
@@ -1055,6 +1056,19 @@ class Ctx implements StateContext<string, unknown, unknown> {
     this.throwIfAborted();
     this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result, at: this.d.clock.now() });
     return result as T;
+  }
+
+  /**
+   * Say where the state is, for the dashboard. Not journaled: a replay says
+   * it again, which leaves it as it was. Ignored once the visit is over.
+   */
+  progress(value: Json): Promise<void> {
+    this.throwIfAborted();
+    const now = this.d.store.routines.get(this.record.id);
+    if (now?.visit !== this.record.visit || now.status !== "active") return Promise.resolve();
+    this.d.store.routines.update(this.record.id, { progress: value, updatedAt: this.d.clock.now() });
+    this.engine.changed(this.record.id);
+    return Promise.resolve();
   }
 
   /** `step` for a result that is JSON in fact but not by its type (records with known fields). */

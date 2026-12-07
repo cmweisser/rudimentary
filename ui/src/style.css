@@ -159,6 +159,8 @@ textarea { width: 100%; resize: vertical; }
 .state-graph .node.current-failed rect { stroke: var(--bad); fill: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
 .state-graph .node.current-done rect { stroke: var(--ok); fill: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
 .state-graph .node-title { font-size: 13px; font-weight: 500; fill: var(--text); }
+.state-graph .node-progress { font-size: 11px; fill: var(--accent); font-weight: 600; }
+.progress-tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--chip); color: var(--accent); font-weight: 600; }
 .state-graph .node-name { font-size: 11px; fill: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .state-graph .node { transition: opacity 120ms; }
 .state-graph .edge { transition: opacity 120ms, stroke 120ms; }

@@ -259,6 +259,13 @@ export interface StateContext<S extends string, I, D> {
   readonly artifacts: Artifacts;
   /** This routine's agent sessions: to look back at, fork or resume. */
   readonly sessions: Sessions;
+  /**
+   * Say where this state is, for the dashboard: shown on the routine page and
+   * on the state's node, until the routine moves on. `{ label, round, of,
+   * phase }` reads as "label · round 2/3 · checking"; anything else is shown
+   * as JSON. Not journaled; call it as often as it changes.
+   */
+  progress(value: Json): Promise<void>;
   /** Run `fn` once per visit; after a restart the recorded result is returned instead. */
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
   step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T>;

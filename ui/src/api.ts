@@ -40,6 +40,8 @@ export interface Routine {
   parentId: string | null;
   /** null: global. */
   space: string | null;
+  /** What the current state said about where it is (ctx.progress); null: nothing. */
+  progress: Json;
   createdAt: number;
   updatedAt: number;
   waiting: { id: string; kind: string; spec: Json; dueAt: number | null; progress: Json; since: number }[];
@@ -91,6 +93,19 @@ export interface ReviewSpec {
   format?: "markdown" | "diff";
   description?: string;
   previous: { version: number | null; review: { decision: string; comment: string; threads: ReviewThread[] } | null; replies: ThreadReply[] } | null;
+}
+
+/** `ctx.progress` as one line: "label · round 2/3 · phase" for that shape, JSON otherwise; null for nothing. */
+export function progressText(p: Json): string | null {
+  if (p === null) return null;
+  if (typeof p !== "object" || Array.isArray(p)) return JSON.stringify(p);
+  const { label, round, of, phase, ...rest } = p;
+  const parts: string[] = [];
+  if (typeof label === "string") parts.push(label);
+  if (typeof round === "number") parts.push(typeof of === "number" ? `round ${String(round)}/${String(of)}` : `round ${String(round)}`);
+  if (typeof phase === "string") parts.push(phase);
+  for (const [k, v] of Object.entries(rest)) parts.push(`${k} ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  return parts.length ? parts.join(" · ") : null;
 }
 
 /** An artifact version (documents under review are artifacts too). */

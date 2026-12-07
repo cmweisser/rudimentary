@@ -27,6 +27,8 @@ export interface RoutineRecord {
   parentId: string | null;
   /** The space it runs in; null: global. */
   space: string | null;
+  /** Where the current state says it is (`ctx.progress`); null when it said nothing. Cleared on every move. */
+  progress: Json;
   createdAt: number;
   updatedAt: number;
 }

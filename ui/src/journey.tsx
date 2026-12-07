@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { RoutineDetail, Workflow } from "./api.ts";
+import { progressText, type RoutineDetail, type Workflow } from "./api.ts";
 import { type Highlight, moveKey, StateMap } from "./statemap.tsx";
 import { ago, Card } from "./ui.tsx";
 
@@ -148,6 +148,7 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
               wf={wf}
               current={routine.state}
               status={routine.status}
+              progress={progressText(routine.progress)}
               traversed={traversed}
               highlight={hl}
               onHoverState={(name) => setHl(name ? { kind: "state", name } : null)}

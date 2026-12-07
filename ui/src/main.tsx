@@ -13,6 +13,7 @@ import {
   type Routine,
   type RoutineDetail,
   type DocumentVersion,
+  progressText,
   type Session,
   type SpacesView,
 } from "./api.ts";
@@ -582,6 +583,7 @@ function RoutinePage({ id }: { id: string }) {
           <span>
             <a href={to(`/workflows/${encodeURIComponent(r.workflow)}`)}>{r.workflow}</a> · in <strong>{r.stateTitle}</strong> (visit {r.visit})
           </span>
+          {progressText(r.progress) && <span className="progress-tag">{progressText(r.progress)}</span>}
           <span className="muted mono small">{r.id}</span>
           {r.key && <span className="muted mono small">key {r.key}</span>}
           {data.parent && (

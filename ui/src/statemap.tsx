@@ -146,10 +146,13 @@ export function StateMap({
   traversed,
   highlight = null,
   onHoverState,
+  progress = null,
 }: {
   wf: Workflow;
   current: string;
   status: string;
+  /** What the current state says about where it is, shown under its node. */
+  progress?: string | null;
   detailed?: boolean;
   /** Moves this routine made, by `moveKey`, with how often. Drawn heavier; undeclared ones are added. */
   traversed?: Map<string, number>;
@@ -286,6 +289,11 @@ export function StateMap({
                 {n.s.name}
                 {n.s.manual ? " · manual" : ""}
               </text>
+              {progress && n.s.name === current && (
+                <text x={n.w / 2} y={H + 14} textAnchor="middle" className="node-progress">
+                  {progress}
+                </text>
+              )}
             </g>
           );
         })}

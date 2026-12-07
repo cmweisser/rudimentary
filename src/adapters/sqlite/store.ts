@@ -75,6 +75,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["sessions", "model_requested", "TEXT"],
   ["sessions", "cwd", "TEXT"],
   ["sessions", "tags", "TEXT NOT NULL DEFAULT '{}'"],
+  ["routines", "progress", "TEXT NOT NULL DEFAULT 'null'"],
   ["documents", "sha256", "TEXT NOT NULL DEFAULT ''"],
   ["documents", "state", "TEXT"],
   ["documents", "visit", "INTEGER"],
@@ -175,6 +176,7 @@ export class SqliteStore implements Store {
     priority: num(r["priority"] ?? 0),
     parentId: strOrNull(r["parent_id"]),
     space: strOrNull(r["space"]),
+    progress: pj(r["progress"] ?? "null"),
     createdAt: num(r["created_at"]),
     updatedAt: num(r["updated_at"]),
   });
@@ -269,7 +271,7 @@ export class SqliteStore implements Store {
       return r && this.routine(r);
     },
     update: (id, p) => {
-      this.patch("routines", "id", id, p, ["input", "data"]);
+      this.patch("routines", "id", id, p, ["input", "data", "progress"]);
     },
     list: (f = {}) => {
       const where: string[] = [];

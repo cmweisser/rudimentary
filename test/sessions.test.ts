@@ -65,3 +65,33 @@ describe("ctx.sessions", () => {
     expect((r.data as { text: string }).text).toBe("2|> build it\ndone, but the tests are slow\n");
   });
 });
+
+describe("ctx.progress", () => {
+  it("shows where a state is, and is cleared when the routine moves", async () => {
+    const steps = defineWorkflow({
+      name: "progressing",
+      input: z.object({}),
+      initial: "loop",
+      states: {
+        loop: {
+          next: ["done"],
+          async run(ctx) {
+            await ctx.progress({ label: "cheap", round: 1, of: 3, phase: "coding" });
+            await ctx.wait.signal("go");
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [steps] })] }));
+    open.push(rt);
+    rt.start();
+    const { routine } = rt.engine.start("progressing", { input: {} }, "test");
+    await until(() => rt.store.routines.get(routine.id)?.progress !== null, "progress");
+    expect(rt.store.routines.get(routine.id)?.progress).toEqual({ label: "cheap", round: 1, of: 3, phase: "coding" });
+    rt.engine.signal(routine.id, "go", {}, "test");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    expect(rt.store.routines.get(routine.id)?.progress).toBeNull();
+  });
+});

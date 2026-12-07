@@ -122,6 +122,7 @@ reason in the routine's history.
 | `publish(topic, payload)` | yes | publishes on the bus (validated against the topic's schema), in the routine's space |
 | `notify(message)` | yes | a desktop notification (`ais notify`) |
 | `log(message)` | yes | a line in the routine's history in the UI |
+| `progress(value)` | no | where the state is, for the dashboard: on the routine page and under the state's node, until the routine moves. `{ label, round, of, phase }` reads "label · round 2/3 · phase"; anything else shows as JSON. Call it whenever it changes; a replay just says it again |
 | `wait.*` | yes | see [Waits](#waits) |
 | `agent.start(spec)`, `agent.run(spec)`, `agent.stop(id)` | yes | see [Agents](#agents) |
 | `routines.start(workflow, request)` | yes | start a child routine; see [Child routines](#child-routines) |
