@@ -78,6 +78,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font-sans); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
+a.title-link { color: inherit; }
 nav { display: flex; gap: 4px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; overflow-x: auto; }
 nav a { color: var(--muted); padding: 4px 10px; border-radius: 6px; white-space: nowrap; }
 nav a.active { color: var(--text); background: var(--chip); }
@@ -160,7 +161,7 @@ textarea { width: 100%; resize: vertical; }
 .state-graph .node.current-done rect { stroke: var(--ok); fill: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
 .state-graph .node-title { font-size: 13px; font-weight: 500; fill: var(--text); }
 .state-graph .node-progress { font-size: 11px; fill: var(--accent); font-weight: 600; }
-.progress-tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--chip); color: var(--accent); font-weight: 600; }
+.progress-tag { display: inline-block; white-space: nowrap; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--chip); color: var(--accent); font-weight: 600; }
 .state-graph .node-hub { font-size: 11px; fill: var(--muted); }
 .state-graph .node.hub rect { stroke-dasharray: 5 3; }
 .state-graph .node-name { font-size: 11px; fill: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }

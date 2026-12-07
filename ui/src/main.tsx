@@ -82,6 +82,11 @@ function waitLabel(w: Routine["waiting"][number]): string {
   }
 }
 
+/** An attention item's title: a link to its routine when it has one. */
+function Title({ text, routineId }: { text: string; routineId: string | undefined }) {
+  return <strong>{routineId ? <a className="title-link" href={to(`/routines/${routineId}`)}>{text}</a> : text}</strong>;
+}
+
 function ApprovalItem({ item }: { item: Attention }) {
   const [comment, setComment] = useState("");
   const [run, error, busy] = useAction();
@@ -90,7 +95,7 @@ function ApprovalItem({ item }: { item: Attention }) {
       <div className="attention-head">
         <span className="kind kind-approval">review</span>
         <SpaceTag space={item.routine?.space} />
-        <strong>{item.title}</strong>
+        <Title text={item.title} routineId={item.routine?.id} />
         {item.routine && (
           <a className="muted" href={to(`/routines/${item.routine.id}`)}>
             {item.routine.workflow} · {ago(item.createdAt)}
@@ -120,7 +125,7 @@ function Head({ item, kind, label }: { item: Attention; kind: string; label: str
     <div className="attention-head">
       <span className={`kind kind-${kind}`}>{label}</span>
       <SpaceTag space={item.routine?.space} />
-      <strong>{item.title}</strong>
+      <Title text={item.title} routineId={item.routine?.id} />
       {item.routine && (
         <a className="muted" href={to(`/routines/${item.routine.id}`)}>
           {item.routine.title} · {ago(item.createdAt)}
@@ -308,7 +313,7 @@ function FailureItem({ item }: { item: Attention }) {
       <div className="attention-head">
         <span className="kind kind-failure">failed</span>
         <SpaceTag space={item.routine?.space} />
-        <strong>{item.title}</strong>
+        <Title text={item.title} routineId={item.routineId ?? undefined} />
         <a className="muted" href={to(`/routines/${id}`)}>
           open · {ago(item.createdAt)}
         </a>
@@ -365,7 +370,7 @@ function SessionItem({ s }: { s: Session & { routine: Routine | null } }) {
       <div className="attention-head">
         <span className="kind kind-session">agent</span>
         <SpaceTag space={s.routine?.space} />
-        <strong>{s.attention}</strong>
+        <Title text={s.attention ?? ""} routineId={s.routine?.id} />
         {s.routine && (
           <a className="muted" href={to(`/routines/${s.routine.id}`)}>
             {s.routine.title} · {ago(s.attentionAt)}
@@ -408,6 +413,7 @@ function RoutineTable({ routines }: { routines: Routine[] }) {
             <td data-label="workflow">{r.workflow}</td>
             <td>
               <Badge status={r.status} /> {r.stateTitle}
+              {progressText(r.progress) && <div><span className="progress-tag">{progressText(r.progress)}</span></div>}
               {r.error && <div className="error small">{r.error}</div>}
             </td>
             <td className="small" data-label="waiting on">
