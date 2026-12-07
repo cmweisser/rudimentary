@@ -93,6 +93,17 @@ describe("jira client", () => {
     await expect(j.transition("QT-7", "Done")).rejects.toThrow(/available: Start/);
   });
 
+  it("adds and removes labels in one edit, and skips an empty one", async () => {
+    const f = fakeFetch(() => null);
+    const j = jira({ ...auth, fetch: f.fetch });
+    await j.labels("QT-7", { add: ["auto", "repo:nubank/mstctl"], remove: ["later"] });
+    expect(f.calls[0]?.method).toBe("PUT");
+    expect(f.calls[0]?.url).toBe("https://acme.atlassian.net/rest/api/2/issue/QT-7");
+    expect(f.calls[0]?.body).toEqual({ update: { labels: [{ add: "auto" }, { add: "repo:nubank/mstctl" }, { remove: "later" }] } });
+    await j.labels("QT-7", {});
+    expect(f.calls).toHaveLength(1);
+  });
+
   it("fails with Jira's answer, and without credentials", async () => {
     const f = fakeFetch(() => new Error('{"errorMessages":["Issue does not exist"]}'));
     await expect(jira({ ...auth, fetch: f.fetch }).issue("NOPE-1")).rejects.toThrow(/400.*does not exist/);

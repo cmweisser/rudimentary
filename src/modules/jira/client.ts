@@ -210,6 +210,14 @@ export function jira(auth: JiraAuth) {
       return res.key;
     },
 
+    /** Add and remove labels in one edit; the others stay. Jira treats adding a label it has, or removing one it lacks, as a no-op. */
+    async labels(key: string, change: { add?: string[]; remove?: string[] }): Promise<null> {
+      const ops = [...(change.add ?? []).map((l) => ({ add: l })), ...(change.remove ?? []).map((l) => ({ remove: l }))];
+      if (ops.length === 0) return null;
+      await call("PUT", `/rest/api/2/issue/${encodeURIComponent(key)}`, { update: { labels: ops } });
+      return null;
+    },
+
     /** Link two issues with a link type's name ("Relates", "Blocks", …): `from` is the outward side ("from blocks to"). */
     async link(type: string, from: string, to: string): Promise<null> {
       await call("POST", "/rest/api/2/issueLink", { type: { name: type }, outwardIssue: { key: from }, inwardIssue: { key: to } });

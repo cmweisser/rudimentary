@@ -935,6 +935,7 @@ await ctx.step("start", () => j.transition("QT-7", "In Progress")); // a transit
 await ctx.step("hand-off", () => j.comment("QT-7", markdown));  // converted to wiki markup
 const key = await ctx.step("follow-up", () => j.create({ project: "QT", type: "Task", summary, description }));
 await ctx.step("link", () => j.link("Relates", key, "QT-7"));
+await ctx.step("label", () => j.labels("QT-7", { add: ["auto"], remove: ["later"] })); // the other labels stay
 
 const hits = await ctx.step("search", () => j.search("parent = QT-1", 50)); // key, status, assignee, updated, parent, links (with status)
 
