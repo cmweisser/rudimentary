@@ -198,3 +198,89 @@ describe("critiqueLoop", () => {
     ).toThrow(/on.stalled is missing/);
   });
 });
+
+describe("critiqueLoop with an output schema", () => {
+  const Plan = z.object({ plan: z.string().min(1), repos: z.array(z.string()).min(1) });
+  const PData = z.object({ plan: z.string().default(""), visits: z.number().default(0) });
+  type PData = z.infer<typeof PData>;
+  const planning = defineWorkflow({
+    name: "planning",
+    input: Input,
+    data: PData,
+    initial: "plan",
+    states: {
+      plan: critiqueLoop<Input, PData>({
+        name: "plan",
+        maxRounds: 1,
+        // A second visit forks the last visit's conversations: the originals stay as they were.
+        maker: async (ctx) => {
+          const prev = await loopRecord(ctx, "plan");
+          return {
+            profile: "claude",
+            model: "sonnet",
+            ...(prev?.maker ? { from: { fork: prev.maker } } : { cwd: ctx.input.repo, worktree: false }),
+            output: { schema: Plan, format: '```json\n{"plan": "…", "repos": ["…"]}\n```', summary: (v: z.infer<typeof Plan>) => v.plan },
+            prompt: () => (prev ? "The human reviewed it: rework" : "Plan it"),
+          };
+        },
+        checker: async (ctx) => {
+          const prev = await loopRecord(ctx, "plan");
+          return { profile: "claude", model: "opus", ...(prev?.checker ? { from: { fork: prev.checker } } : {}), prompt: (t) => `Judge this plan:\n${t.summary ?? ""}` };
+        },
+        on: { approve: "review", reject: "review", stalled: "review" },
+        onFinish: async (ctx, r) => {
+          await ctx.patch({ plan: r.output ? Plan.parse(r.output).plan : "", visits: ctx.data.visits + 1 });
+        },
+      }),
+      review: {
+        next: ["plan", "done"],
+        run(ctx) {
+          return Promise.resolve(ctx.data.visits < 2 ? "plan" : "done");
+        },
+      },
+      done: { terminal: true },
+    },
+  });
+
+  it("the maker sends the output the workflow asks for; the checker sees its summary; onFinish carries it into data; a revisit forks", async () => {
+    const runner = new FakeRunner();
+    runner.available = new Set(["sonnet", "opus"]);
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [planning] })], defaultRunner: "fake" }), {
+      adapters: {
+        runners: [runner],
+        fs: {
+          exists: (p) => Promise.resolve(files.has(p)),
+          readText: (p) => (files.has(p) ? Promise.resolve(files.get(p) ?? "") : Promise.reject(new Error(`no ${p}`))),
+          writeText: (p, t) => {
+            files.set(p, t);
+            return Promise.resolve();
+          },
+        },
+      },
+    });
+    open.push(rt);
+    rt.start();
+    const { routine } = rt.engine.start("planning", { input: { repo: "/repo", task: "x" } }, "test");
+    const get = () => rt.store.routines.get(routine.id);
+
+    await until(() => runner.started.length >= 1, "maker");
+    expect(runner.started[0]?.prompt).toContain('{"plan": "…", "repos": ["…"]}');
+    expect(() => rt.engine.signal(routine.id, "plan-maker-1", { summary: "no plan" }, "test")).toThrow(/refused/);
+    await act(rt, runner, routine.id, 1, { plan: "1. do it", repos: ["backend"] } as unknown as Record<string, string>);
+    await until(() => runner.started.length >= 2, "checker");
+    expect(runner.started[1]?.prompt).toContain("Judge this plan:\n1. do it");
+    await act(rt, runner, routine.id, 2, { verdict: "approve", summary: "fine" });
+
+    // The review sends it back: the maker and checker are forks of the first visit's.
+    await until(() => runner.started.length >= 3, "second maker");
+    expect(runner.forked(3)).toBe(runner.id(1));
+    await act(rt, runner, routine.id, 3, { plan: "2. do it better", repos: ["backend"] } as unknown as Record<string, string>);
+    await until(() => runner.started.length >= 4, "second checker");
+    expect(runner.forked(4)).toBe(runner.id(2));
+    await act(rt, runner, routine.id, 4, { verdict: "reject", summary: "still not" });
+    await until(() => get()?.status === "done", "done");
+    expect(get()?.data).toMatchObject({ plan: "2. do it better", visits: 2 });
+    const rec = await loopRecord({ artifacts: { get: (n: string) => Promise.resolve(rt.store.documents.get(routine.id, n)) } } as never, "plan");
+    expect(rec?.output).toEqual({ plan: "2. do it better", repos: ["backend"] });
+  });
+});

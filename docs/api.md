@@ -533,10 +533,38 @@ A role (`LoopRole`) takes `profile`, `model`, `mode`, `cwd`, `worktree`,
 `repos`, `group`, `runner`, `from`, `prompt`, `next` and `settle`, or is a
 function of `ctx` (sync or async) that returns one.
 
+**Output: what the maker sends.** By default the maker ends a turn with
+`{ summary }`. To get more out of it (a plan and the repos it touches), give
+the maker an `output` (`LoopOutput`): `{ schema, format, summary }`. The
+agent is told `format` (Markdown: show it the JSON), its signal is checked
+against `schema`, and `summary(value)` is what the checker is told about
+the round. Each round's value is in `LoopRound.maker.output`, the last one in
+`LoopRecord.output`; parse it with the same schema.
+
+**Plugging it in.** `onFinish(ctx, record)` runs when the loop has decided,
+before the routine moves on: patch the routine's data from the record (the
+maker's output, its sessions). On the way in, a role function reads
+whatever it needs from `ctx`: data, artifacts, an earlier loop's record. A
+state that runs the loop again (a rework) can fork the last visit's
+conversations, `from: { fork: (await loopRecord(ctx, name)).maker }`, so each
+visit has conversations of its own and the earlier ones stay as they were.
+
+```ts
+plan: critiqueLoop<Input, Data>({
+  name: "plan",
+  maxRounds: 2,
+  maker: { profile: "claude", model: "sonnet", prompt: …,
+           output: { schema: Plan, format: "```json\n{\"plan\": \"…\", \"repos\": [\"…\"]}\n```", summary: (p) => p.plan } },
+  checker: { profile: "claude", model: "opus", prompt: (t) => `Judge this plan:\n\n${t.summary}` },
+  on: { approve: "review", reject: "review", stalled: "review" },
+  onFinish: (ctx, r) => ctx.patch({ plan: r.output ? Plan.parse(r.output).plan : ctx.data.plan }),
+}),
+```
+
 **What it leaves behind.** Every critique is a version of the artifact
 `<name>/critique` (meta: round, session, verdict), every maker summary of
 `<name>/summary`, and at the end `<name>/record` holds the `LoopRecord`:
-`{ name, outcome, maxRounds, rounds, maker, checker, makerCwd, stalled }`,
+`{ name, outcome, maxRounds, rounds, maker, checker, makerCwd, stalled, output }`,
 where `maker` and `checker` are the last sessions of each side (resume or
 fork them to carry on) and each `LoopRound` has both sides' sessions,
 summary, verdict and the critique's ref. `loopRecord(ctx, name)` reads the
@@ -1059,7 +1087,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `EventHandler` | [Event handlers](#event-handlers) |
 | `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
-| `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
+| `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |

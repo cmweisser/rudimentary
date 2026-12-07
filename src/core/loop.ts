@@ -15,7 +15,8 @@ export type Verdict = "approve" | "revise" | "reject";
 /** One round: the maker's turn and the checker's verdict on it. */
 export interface LoopRound {
   round: number;
-  maker: { session: string; summary: string | null; summaryRef: ArtifactRef | null };
+  /** `output`: what the maker sent, when the loop gives the maker an output schema. */
+  maker: { session: string; summary: string | null; summaryRef: ArtifactRef | null; output?: Json };
   /** Absent when the round stalled before the checker decided. */
   checker?: { session: string; verdict: Verdict; summary: string; critique: ArtifactRef | null };
 }
@@ -33,6 +34,20 @@ export interface LoopRecord {
   makerCwd: string | null;
   /** Why it stalled, when it did. */
   stalled: string | null;
+  /** The maker's last output (with an output schema), or null. Parse it with the same schema. */
+  output: Json | null;
+}
+
+/**
+ * What the maker sends instead of `{ summary }`: anything the workflow needs
+ * from it (a plan and the repos it touches, a PR title…). `format` tells the
+ * agent what to write (Markdown, shown as is); `summary` is what the checker
+ * is told about the round, from what the maker sent.
+ */
+export interface LoopOutput<T> {
+  schema: z.ZodType<T>;
+  format: string;
+  summary: (value: T) => string;
 }
 
 /** What the prompt functions get: where the loop is and what has happened so far. */
@@ -75,6 +90,9 @@ export interface LoopRole<S extends string, I, D> {
   next?: (t: LoopTurn<S, I, D>) => string;
   /** After its signal, how long a batch turn may take to exit. Default 10m. */
   settle?: Duration;
+  /** Maker only: what it sends at the end of each turn, instead of `{ summary }`. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  output?: LoopOutput<any>;
 }
 
 export interface CritiqueLoopDef<S extends string, I, D> {
@@ -91,6 +109,11 @@ export interface CritiqueLoopDef<S extends string, I, D> {
   guard?: StateDef<S, I, D>["guard"];
   retry?: RetryPolicy;
   uses?: Uses<I, D>;
+  /**
+   * Runs when the loop has decided, before the routine moves on: carry the
+   * record (the maker's output, its sessions) into the routine's data.
+   */
+  onFinish?: (ctx: StateContext<S, I, D>, record: LoopRecord) => Promise<void> | void;
 }
 
 /**
@@ -123,7 +146,7 @@ const MAKER_PROTOCOL = `
 ---
 When you are done with this turn:
 
-1. Write \`{"summary": "<what you did, and anything the reviewer should know>"}\` to \`{{file}}\`.
+1. {{write}}
 2. Run \`{{signal}} --data-file {{file}}\`. If it fails, the message says why: fix the file and run it again.
 
 Then stop.`;
@@ -169,6 +192,7 @@ export function critiqueLoop<I = unknown, D = unknown>(def: CritiqueLoopDef<stri
     next,
     run: async (ctx) => {
       const r = await runLoop(ctx, def);
+      if (def.onFinish) await def.onFinish(ctx, r);
       return ctx.go(def.on[r.outcome], `${def.name}: ${r.outcome}`);
     },
   };
@@ -204,6 +228,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     checker: rounds.findLast((r) => r.checker)?.checker?.session ?? null,
     makerCwd,
     stalled,
+    output: rounds.findLast((r) => r.maker.output !== undefined)?.maker.output ?? null,
   });
   const finish = async (r: LoopRecord) => {
     await ctx.artifacts.put(`${name}/record`, JSON.stringify(r, null, 2), { outcome: r.outcome, rounds: r.rounds.length });
@@ -225,7 +250,10 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     await ctx.progress({ label: name, round, of: def.maxRounds, phase: "coding" });
     const mFile = file(`r${String(round)}-maker.json`);
     const mSignal = `${name}-maker-${String(round)}`;
-    const mProtocol = renderPrompt(MAKER_PROTOCOL, { file: mFile, signal: ctx.signalCommand(mSignal) });
+    const write = maker.output
+      ? `Write this JSON to \`${mFile}\`:\n\n${maker.output.format.trim()}\n`
+      : `Write \`{"summary": "<what you did, and anything the reviewer should know>"}\` to \`${mFile}\`.`;
+    const mProtocol = renderPrompt(MAKER_PROTOCOL, { file: mFile, signal: ctx.signalCommand(mSignal), write });
     const mText =
       round === 1 ? maker.prompt(turn()) : maker.next ? maker.next(turn()) : renderPrompt(DEFAULT_REVISE, { previous: round - 1, critique: critique ?? "" });
     const mStart: AgentStart = {
@@ -236,16 +264,18 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       ...(round === 1 ? fromOf(maker) : { resume: required(makerSession) }),
       ...(round === 1 && !maker.from ? place(maker) : {}),
     };
-    const m = await turnWithNudge(ctx, mStart, mSignal, makerSignal, mProtocol, maker.settle);
+    const mSchema: z.ZodType = maker.output ? maker.output.schema : makerSignal;
+    const m = await turnWithNudge(ctx, mStart, mSignal, mSchema, mProtocol, maker.settle);
     makerSession = m.session;
     makerCwd = (await ctx.sessions.get(m.session))?.cwd ?? makerCwd;
     if (m.value === null) {
       rounds.push({ round, maker: { session: m.session, summary: null, summaryRef: null } });
       return finish(record("stalled", `the maker did not signal in round ${String(round)}`, makerCwd));
     }
-    summary = m.value.summary;
+    const output = maker.output ? (m.value as Json) : undefined;
+    summary = maker.output ? maker.output.summary(m.value) : (m.value as { summary: string }).summary;
     const summaryRef = await ctx.artifacts.put(`${name}/summary`, summary, { round, session: m.session });
-    const thisRound: LoopRound = { round, maker: { session: m.session, summary, summaryRef } };
+    const thisRound: LoopRound = { round, maker: { session: m.session, summary, summaryRef, ...(output === undefined ? {} : { output }) } };
     rounds.push(thisRound);
 
     // The checker judges, where the maker worked.
