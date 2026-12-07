@@ -1,4 +1,5 @@
 import { defineModule, defineWorkflow, renderReview, threadRepliesSchema, z } from "../src/sdk/index.ts";
+import { codeCritique } from "./critique.ts";
 
 /**
  * A workflow with no agents, to see the engine and dashboard work:
@@ -170,4 +171,4 @@ export const planImplement = defineWorkflow({
   },
 });
 
-export default defineModule({ name: "examples", workflows: [demo, planImplement] });
+export default defineModule({ name: "examples", workflows: [demo, planImplement, codeCritique] });

@@ -72,7 +72,9 @@ export class FakeRunner implements AgentRunner {
     }
     const id = `s${String(this.started.length + 1)}`;
     this.started.push(spec);
-    this.info.set(id, { model, modelRequested, cwd: source?.cwd ?? spec.cwd ?? `/fake/${id}` });
+    // A worktree gets a directory of its own, as with ais: `<cwd>.wt/<id>`.
+    const cwd = source?.cwd ?? (spec.worktree === true ? `${spec.cwd ?? "/fake"}.wt/${id}` : (spec.cwd ?? `/fake/${id}`));
+    this.info.set(id, { model, modelRequested, cwd });
     this.sessions.set(id, { status: "active", exitCode: null, attention: null, attachHint: `fake attach ${id}` });
     // A resumed or forked session continues its source's conversation: the transcript carries on.
     const before = from === undefined ? "" : (this.transcripts.get(from.id) ?? "");

@@ -146,8 +146,9 @@ describe("critiqueLoop", () => {
     const sessions = rt.store.sessions.list({ routineId: id });
     const s = (n: number) => sessions.find((x) => (x.ref as { id: string }).id === `s${String(n)}`);
     expect(s(1)).toMatchObject({ profile: "pi", model: "terra", tags: { loop: "cheap", role: "maker", round: "1" } });
-    expect(s(2)).toMatchObject({ profile: "claude", model: "default", modelRequested: "sonnet", cwd: "/repo" });
-    expect(runner.started[1]).toMatchObject({ cwd: "/repo", worktree: false }); // the checker works where the maker did
+    expect(s(1)?.cwd).toBe("/repo.wt/s1"); // the maker's worktree
+    expect(s(2)).toMatchObject({ profile: "claude", model: "default", modelRequested: "sonnet", cwd: "/repo.wt/s1" });
+    expect(runner.started[1]).toMatchObject({ cwd: "/repo.wt/s1", worktree: false }); // the checker works where the maker did
     const critiques = rt.store.documents.list(id, { prefix: "cheap/critique" });
     expect(critiques.map((d) => [d.version, d.body, d.meta["verdict"]])).toEqual([
       [1, "Use exponential backoff.", "revise"],
