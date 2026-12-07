@@ -724,6 +724,9 @@ function RoutinePage({ id }: { id: string }) {
                   <td className="small">
                     <ModelLabel s={s} />
                   </td>
+                  <td className="small">
+                    <UsageLabel s={s} />
+                  </td>
                   <td>
                     <Badge status={s.status} /> {s.exitCode !== null && <span className="muted">exit {s.exitCode}</span>}
                   </td>
@@ -876,6 +879,30 @@ function ModelLabel({ s }: { s: Session }) {
       {s.profile || <span className="muted">?</span>}
       {s.model !== null && <span className="muted"> · {s.model}</span>}
       {fellBack && <span className="warn"> (not {s.modelRequested})</span>}
+    </span>
+  );
+}
+
+/** 133437 → "133k". */
+function tokens(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${String(Math.round(n / 1000))}k` : String(n);
+}
+
+/** What a session used: its last context, what it wrote, and a cost where the harness records one. */
+function UsageLabel({ s }: { s: Session }) {
+  const u = s.usage;
+  if (!u) return null;
+  const detail = [
+    `${String(u.messages)} messages`,
+    `context at the end: ${u.context.toLocaleString()} tokens`,
+    `input ${u.input.toLocaleString()}, cache read ${u.cacheRead.toLocaleString()}, cache write ${u.cacheWrite.toLocaleString()}`,
+    `output ${u.output.toLocaleString()}`,
+    u.costUsd === null ? "no cost recorded by this harness" : `cost $${u.costUsd.toFixed(4)}`,
+  ].join("\n");
+  return (
+    <span className="muted" title={detail}>
+      ctx {tokens(u.context)} · out {tokens(u.output)}
+      {u.costUsd !== null && <> · ${u.costUsd < 0.01 ? u.costUsd.toFixed(3) : u.costUsd.toFixed(2)}</>}
     </span>
   );
 }

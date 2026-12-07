@@ -175,6 +175,7 @@ export class Scheduler {
             ...(st.model === undefined || st.model === s.model ? {} : { model: st.model }),
             ...(st.modelRequested === undefined || s.modelRequested !== null ? {} : { modelRequested: st.modelRequested }),
             ...(st.cwd === undefined || st.cwd === null || st.cwd === s.cwd ? {} : { cwd: st.cwd }),
+            ...(st.usage === undefined || st.usage === null || JSON.stringify(st.usage) === JSON.stringify(s.usage) ? {} : { usage: st.usage }),
           };
           const changed = (Object.keys(patch) as (keyof typeof patch)[]).some((k) => patch[k] !== s[k]) || Object.keys(learned).length > 0;
           if (!changed && st.ref === undefined) return;

@@ -986,6 +986,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
       cwd: s.cwd,
       tags: s.tags,
       startedAt: s.startedAt,
+      usage: s.usage,
     });
     const own = (id: string) => {
       const s = this.d.store.sessions.get(id);
@@ -1191,6 +1192,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
         modelRequested: asked ?? prev?.modelRequested ?? null,
         cwd: prev?.cwd ?? null,
         tags: tags ?? {},
+        usage: null,
       };
       this.d.store.sessions.insert(s);
       this.d.changes.emit({ kind: "session", id: s.id });

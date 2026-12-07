@@ -64,6 +64,22 @@ export interface SessionStatus {
   modelRequested?: string | null;
   /** The directory it runs in (its worktree, if it has one). */
   cwd?: string | null;
+  /** What it used, once it has ended and the runner can tell. */
+  usage?: SessionUsage | null;
+}
+
+/**
+ * What a session used, from the harness's own records: tokens, the size of
+ * its last prompt (context), and a cost only where the harness records one.
+ */
+export interface SessionUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  context: number;
+  messages: number;
+  costUsd: number | null;
 }
 
 /**

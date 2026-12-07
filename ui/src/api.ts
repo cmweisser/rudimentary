@@ -21,6 +21,8 @@ export interface Session {
   forkOf: string | null;
   resumes: string | null;
   tags: Record<string, string>;
+  /** What it used, once it ended and the runner could tell (ais reads the harness's transcript). */
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number; context: number; messages: number; costUsd: number | null } | null;
 }
 
 export interface Routine {

@@ -53,6 +53,7 @@ describe("models and forks", () => {
     const { rt, runner, get } = start({ id: "fable", fallback: ["sonnet", "default"] }, ["sonnet", "opus"]);
     await until(() => runner.started.length === 1, "first");
     runner.say("s1", "I wrote the code");
+    runner.use("s1", { input: 10, output: 500, cacheRead: 9000, cacheWrite: 300, context: 4200, messages: 3, costUsd: 0.12 });
     runner.end("s1");
     await until(() => runner.started.length === 2, "resumed");
     runner.end("s2");
@@ -65,6 +66,9 @@ describe("models and forks", () => {
     // The routine does not wait for its forks; their model arrives with the next status poll.
     await until(() => Boolean(s("s3")?.model && s("s4")?.model), "forks reported");
     expect(s("s1")).toMatchObject({ profile: "pi", model: "sonnet", modelRequested: "fable", tags: { role: "maker" }, cwd: "/fake/s1" });
+    // What it used, as the runner reported it once it ended; nothing for a session the runner says nothing about.
+    expect(s("s1")?.usage).toEqual({ input: 10, output: 500, cacheRead: 9000, cacheWrite: 300, context: 4200, messages: 3, costUsd: 0.12 });
+    expect(s("s2")?.usage).toBeNull();
     expect(s("s2")).toMatchObject({ profile: "pi", model: "sonnet", modelRequested: "fable", forkOf: null });
     expect(s("s3")).toMatchObject({ profile: "pi", model: "opus", modelRequested: "opus", forkOf: s("s2")?.id, resumes: null, cwd: "/fake/s1" });
     expect(runner.forked(3)).toBe("s2");
@@ -95,7 +99,17 @@ describe("ais runner models", () => {
   it("passes --model and --model-fallback, forks with --fork, reports model and cwd, and turns exit 4 into ModelUnavailableError", async () => {
     const spawned: string[][] = [];
     let exitNext: number | null = null;
-    const sessions = [{ id: "h1", status: "dead", exit_code: 0, cwd: "/wt/x/repo", model: "sonnet", model_requested: "fable" }];
+    const sessions = [
+      {
+        id: "h1",
+        status: "dead",
+        exit_code: 0,
+        cwd: "/wt/x/repo",
+        model: "sonnet",
+        model_requested: "fable",
+        usage: { input: 28, output: 17199, cache_read: 975782, cache_write: 124213, context: 133437, messages: 14 },
+      },
+    ];
     const exec: Exec = {
       run: (_cmd, args) => Promise.resolve(args[0] === "state" ? { code: 0, stdout: JSON.stringify({ sessions }), stderr: "" } : { code: 0, stdout: "", stderr: "" }),
       spawnDetached: (_cmd, args, o) => {
@@ -111,7 +125,13 @@ describe("ais runner models", () => {
     const runner = new AisRunner({ exec, fs, clock: { now: () => Date.now() }, promptDir: "/p" });
     const ref = await runner.start({ profile: "pi", mode: "batch", description: "code", prompt: "go", model: { id: "fable", fallback: ["sonnet", "default"] } });
     expect(spawned[0]).toEqual(expect.arrayContaining(["--model", "fable", "--model-fallback", "sonnet,default"]));
-    expect((await runner.status([ref]))[0]).toMatchObject({ model: "sonnet", modelRequested: "fable", cwd: "/wt/x/repo" });
+    expect((await runner.status([ref]))[0]).toMatchObject({
+      model: "sonnet",
+      modelRequested: "fable",
+      cwd: "/wt/x/repo",
+      // Claude Code records no cost: null, not 0.
+      usage: { input: 28, output: 17199, cacheRead: 975782, cacheWrite: 124213, context: 133437, messages: 14, costUsd: null },
+    });
 
     await runner.start({ profile: "", mode: "batch", description: "learn", prompt: "why?", fork: ref, model: "opus" });
     expect(spawned[1]?.slice(0, 3)).toEqual(["run", "--fork", "h1"]);

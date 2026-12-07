@@ -365,7 +365,8 @@ const one    = await ctx.sessions.get(id);                    // null when it is
 ```
 
 `SessionInfo` is `{ id, description, mode, status, exitCode, visit, profile,
-model, modelRequested, resumes, forkOf, takeover, cwd, tags, startedAt }`,
+model, modelRequested, resumes, forkOf, takeover, cwd, tags, startedAt,
+usage }` (`usage`: see `SessionUsage` under Runners),
 oldest first. Each call is journaled, so a replay sees the list and the
 transcript as they were. Only the routine's own sessions are listed.
 
@@ -987,8 +988,13 @@ runner that can start none of the allowed models throws
 
 `SessionStatus` is `{ status: "starting" | "active" | "ended" | "unknown",
 exitCode, attention: { message, at } | null, attachHint, ref?, model?,
-modelRequested?, cwd? }`; the last three, once known, are stored on the
-session. Return a new
+modelRequested?, cwd?, usage? }`; the last four, once known, are stored on
+the session. `usage` (`SessionUsage`) is what an ended session used: `{ input,
+output, cacheRead, cacheWrite, context, messages, costUsd }`, tokens added
+up over its own turns, `context` the size of its last prompt, `costUsd` null
+unless the harness records a cost (pi does, Claude Code does not). The ais
+runner gets it from `ais state`, which reads the harness's transcript when
+the session ends; the dashboard shows it in the session list. Return a new
 `ref` to replace the stored handle (the ais runner does that once it learns
 the session id). Register a runner in a module's `runners`; select it per
 agent call with `runner:` or for everything with the config's
@@ -1110,7 +1116,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `InputRequest`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
 | `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
 | `EventHandler` | [Event handlers](#event-handlers) |
-| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult`, `CrashRetry`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
+| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `SessionUsage`, `TurnSpec`, `TurnResult`, `CrashRetry`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
 | `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |

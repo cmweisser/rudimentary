@@ -166,6 +166,8 @@ export interface SessionInfo {
   cwd: string | null;
   tags: Record<string, string>;
   startedAt: number;
+  /** What it used (tokens, context, cost where the harness records one), once it ended and the runner could tell. */
+  usage: SessionRecord["usage"];
 }
 
 export interface Sessions {

@@ -73,6 +73,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["sessions", "profile", "TEXT NOT NULL DEFAULT ''"],
   ["sessions", "model", "TEXT"],
   ["sessions", "model_requested", "TEXT"],
+  ["sessions", "usage", "TEXT"],
   ["sessions", "cwd", "TEXT"],
   ["sessions", "tags", "TEXT NOT NULL DEFAULT '{}'"],
   ["routines", "progress", "TEXT NOT NULL DEFAULT 'null'"],
@@ -245,6 +246,7 @@ export class SqliteStore implements Store {
     modelRequested: strOrNull(r["model_requested"]),
     cwd: strOrNull(r["cwd"]),
     tags: pj(r["tags"] ?? "{}") as Record<string, string>,
+    usage: r["usage"] ? (pj(r["usage"]) as unknown as SessionRecord["usage"]) : null,
   });
 
   private schedule = (r: Row): ScheduleRecord => ({
@@ -440,16 +442,16 @@ export class SqliteStore implements Store {
   sessions: Store["sessions"] = {
     insert: (s) => {
       this.run(`INSERT INTO sessions (id, routine_id, visit, runner, ref, description, mode, status, exit_code, attention, attention_at, attach_hint,
-          started_at, updated_at, resumes, takeover, fork_of, profile, model, model_requested, cwd, tags) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          started_at, updated_at, resumes, takeover, fork_of, profile, model, model_requested, cwd, tags, usage) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         s.id, s.routineId, s.visit, s.runner, j(s.ref), s.description, s.mode, s.status, s.exitCode, s.attention, s.attentionAt, s.attachHint, s.startedAt, s.updatedAt, s.resumes, s.takeover ? 1 : 0,
-        s.forkOf, s.profile, s.model, s.modelRequested, s.cwd, JSON.stringify(s.tags));
+        s.forkOf, s.profile, s.model, s.modelRequested, s.cwd, JSON.stringify(s.tags), s.usage ? JSON.stringify(s.usage) : null);
     },
     get: (id) => {
       const r = this.one(`SELECT * FROM sessions WHERE id = ?`, id);
       return r && this.session(r);
     },
     update: (id, p) => {
-      this.patch("sessions", "id", id, p, ["ref", "tags"]);
+      this.patch("sessions", "id", id, p, ["ref", "tags", "usage"]);
     },
     list: (f = {}) => {
       const where: string[] = [];

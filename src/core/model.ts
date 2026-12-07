@@ -1,3 +1,4 @@
+import type { SessionUsage } from "../ports/runner.ts";
 import type { Json } from "./json.ts";
 
 /**
@@ -139,6 +140,8 @@ export interface SessionRecord {
   modelRequested: string | null;
   /** The directory it runs in, once the runner reports it. */
   cwd: string | null;
+  /** What it used (tokens, context, cost), once it ended and the runner could tell. */
+  usage: SessionUsage | null;
   /** Labels given at start, for finding it later. */
   tags: Record<string, string>;
 }

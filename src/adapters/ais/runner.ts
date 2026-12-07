@@ -14,6 +14,18 @@ const aisState = z.object({
       cwd: z.string().optional(),
       model: z.string().optional(),
       model_requested: z.string().optional(),
+      usage: z
+        .object({
+          input: z.number(),
+          output: z.number(),
+          cache_read: z.number(),
+          cache_write: z.number(),
+          context: z.number(),
+          messages: z.number(),
+          cost_usd: z.number().optional(),
+        })
+        .optional()
+        .catch(undefined),
       exit_code: z.number().nullable().optional(),
       started_at: z.string().nullable().optional(),
       pid: z.number().nullable().optional(),
@@ -196,6 +208,19 @@ export class AisRunner implements AgentRunner {
         model: s.model || "default",
         modelRequested: s.model_requested || null,
         cwd: s.cwd ?? null,
+        ...(s.usage
+          ? {
+              usage: {
+                input: s.usage.input,
+                output: s.usage.output,
+                cacheRead: s.usage.cache_read,
+                cacheWrite: s.usage.cache_write,
+                context: s.usage.context,
+                messages: s.usage.messages,
+                costUsd: s.usage.cost_usd ?? null,
+              },
+            }
+          : {}),
       };
       if (!ref.id) out.ref = { ...ref, id: s.id };
       return out;

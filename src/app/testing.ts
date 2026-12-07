@@ -1,7 +1,7 @@
 import { silentNotifier } from "../adapters/system/index.ts";
 import type { Config } from "../core/define.ts";
 import type { Json } from "../core/json.ts";
-import { ModelUnavailableError, type AgentRunner, type AgentSpec, type SessionStatus } from "../ports/runner.ts";
+import { ModelUnavailableError, type AgentRunner, type AgentSpec, type SessionStatus, type SessionUsage } from "../ports/runner.ts";
 import type { Exec, ExecResult, Logger } from "../ports/system.ts";
 import { createRuntime, type RuntimeOptions } from "./runtime.ts";
 
@@ -93,6 +93,13 @@ export class FakeRunner implements AgentRunner {
   }
 
   /** What the agent says in session `id`, for its transcript. */
+  private readonly usages = new Map<string, SessionUsage>();
+
+  /** What the session used, reported with its status from now on (as ais does once a session ended). */
+  use(id: string, usage: SessionUsage): void {
+    this.usages.set(id, usage);
+  }
+
   say(id: string, text: string): void {
     this.transcripts.set(id, `${this.transcripts.get(id) ?? ""}${text}\n`);
   }
@@ -109,7 +116,8 @@ export class FakeRunner implements AgentRunner {
         const id = (r as { id: string }).id;
         const s = this.sessions.get(id);
         if (!s) return { status: "unknown", exitCode: null, attention: null, attachHint: null };
-        return { ...s, ...this.info.get(id) };
+        const usage = this.usages.get(id);
+        return { ...s, ...this.info.get(id), ...(usage ? { usage } : {}) };
       }),
     );
   }
