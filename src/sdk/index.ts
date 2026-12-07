@@ -19,6 +19,8 @@ export {
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
 export { agentTurn } from "../core/turns.ts";
 export { renderPrompt } from "../core/prompt.ts";
+export { critiqueLoop, loopRecord, LOOP_OUTCOMES } from "../core/loop.ts";
+export type { CritiqueLoopDef, LoopOutcome, LoopStateDef, LoopRecord, LoopRole, LoopRound, LoopTurn, Verdict } from "../core/loop.ts";
 export type { PromptValue } from "../core/prompt.ts";
 export type { TurnResult, TurnSpec } from "../core/turns.ts";
 export type {

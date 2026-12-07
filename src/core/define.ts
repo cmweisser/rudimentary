@@ -278,6 +278,8 @@ export interface StateContext<S extends string, I, D> {
   writeFile(path: string, text: string): Promise<void>;
   /** Shell command an agent can run to send `name` to this routine. */
   signalCommand(name: string): string;
+  /** A directory for this routine's files, e.g. what its agents write for it (made by `writeFile`; agents make it themselves). */
+  readonly workDir: string;
   go(to: S, reason?: string): Transition<S>;
 }
 

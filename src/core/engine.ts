@@ -47,6 +47,8 @@ export interface EngineDeps {
   logger: Logger;
   /** How an agent reaches this instance, e.g. `rudimentary signal {routine} {name}`. */
   signalCommand: (routineId: string, name: string) => string;
+  /** A directory for a routine's files, e.g. what its agents write for it. Made when first written to. */
+  workDir: (routineId: string) => string;
 }
 
 /** Thrown into a coroutine whose visit was abandoned (moved, retried, cancelled). */
@@ -1134,6 +1136,10 @@ class Ctx implements StateContext<string, unknown, unknown> {
 
   signalCommand(name: string): string {
     return this.d.signalCommand(this.record.id, name);
+  }
+
+  get workDir(): string {
+    return this.d.workDir(this.record.id);
   }
 
   go(to: string, reason?: string): Transition<string> {

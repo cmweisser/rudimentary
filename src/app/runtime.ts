@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AisRunner, aisNotifier } from "../adapters/ais/runner.ts";
 import { SqliteStore } from "../adapters/sqlite/store.ts";
@@ -56,7 +57,10 @@ export function createRuntime(o: RuntimeOptions) {
   const changes = new Changes();
   const bus = new Bus(store, registry, clock, changes);
   const signalCommand = o.signalCommand ?? ((id: string, name: string) => `rudimentary signal ${id} ${name}`);
-  const engine = new Engine({ store, registry, bus, changes, clock, exec, fs, notifier, logger, signalCommand });
+  // Files a routine's agents write for it (critiques, verdicts): under the data directory, in /tmp for an in-memory runtime.
+  const workRoot = memory ? join(tmpdir(), `rudimentary-work-${String(process.pid)}`) : join(o.dataDir, "work");
+  const workDir = (routineId: string) => join(workRoot, routineId);
+  const engine = new Engine({ store, registry, bus, changes, clock, exec, fs, notifier, logger, signalCommand, workDir });
   const scheduler = new Scheduler({
     store,
     registry,

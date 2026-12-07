@@ -132,6 +132,7 @@ reason in the routine's history.
 | `exec(cmd, args, {cwd, input})` | **no** | runs a process, returns `{ code, stdout, stderr }`. Wrap it in `step` |
 | `readFile(path)`, `writeFile(path, text)` | **no** | wrap in `step` when the result decides what happens next |
 | `signalCommand(name)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>` |
+| `workDir` | — | a directory for this routine's files, e.g. what its agents write for it (under the data directory) |
 | `go(to, reason?)` | — | builds a `Transition` |
 
 "Journaled" means: the call's outcome is written to the journal under a key
@@ -447,6 +448,91 @@ closes its tmux pane). Cancelling a routine stops all its open sessions.
 Agents talk back with `ctx.signalCommand(name)` in their prompt. The agent
 runs that command; the routine's `wait.signal(name)` resolves with the
 `--data` it passed.
+
+## Critique loops
+
+`critiqueLoop` is a state that alternates a **maker** (does the work) and a
+**checker** (judges it), each in its own conversation, harness and model, for
+at most `maxRounds` rounds. The checker's critique is the maker's next prompt.
+The state ends with an outcome, and the workflow must route every one:
+
+| outcome | when |
+|---|---|
+| `approve` | the checker approved |
+| `reject` | the checker rejected (it cannot be fixed, or the final round fell short) |
+| `stalled` | a turn ended without its signal twice (it is nudged once) |
+
+```ts
+import { critiqueLoop, loopRecord, renderPrompt } from "rudimentary/sdk";
+
+states: {
+  cheap: critiqueLoop<Input, Data>({            // the type arguments type ctx in the prompts
+    name: "cheap",
+    maxRounds: 3,
+    maker: (ctx) => ({
+      profile: "pi", model: "gpt-6.1-terra", cwd: ctx.input.repo, worktree: true,
+      prompt: (t) => renderPrompt(tpl.code, { task: t.ctx.input.task }),
+      // next: (t) => …  later rounds; default: "address this critique" with t.critique
+    }),
+    checker: {
+      profile: "claude", model: { id: "sonnet", fallback: ["default"] },
+      prompt: (t) => renderPrompt(tpl.check, { task: t.ctx.input.task, summary: t.summary ?? "" }),
+      next: (t) => renderPrompt(tpl.recheck, { summary: t.summary ?? "" }),   // default: prompt again
+    },
+    on: { approve: "pr", reject: "strong", stalled: "ask" },
+  }),
+  strong: critiqueLoop<Input, Data>({
+    name: "strong",
+    maxRounds: 2,
+    maker: async (ctx) => {
+      const cheap = await loopRecord(ctx, "cheap");                 // what the cheap loop left
+      return { profile: "claude", model: "opus", from: { resume: cheap?.maker ?? "" }, prompt: () => "…" };
+    },
+    checker: { profile: "pi", model: "gpt-6.2-sol", prompt: () => "…" },
+    on: { approve: "pr", reject: "ask", stalled: "ask" },
+  }),
+  …
+}
+```
+
+Each round:
+
+1. **The maker works.** Round 1 starts it with `prompt` (or continues `from`,
+   an earlier session to `resume` or `fork`); later rounds resume its
+   conversation with `next`, which gets the last critique as `t.critique`.
+2. **The checker judges**, in the maker's directory (no worktree of its own).
+   Round 1 starts it with `prompt`; later rounds resume its own conversation
+   with `next`, so it can hold the maker to its earlier asks. It never sees
+   the maker's transcript: only the task, the work, the maker's summary
+   (`t.summary`) and its own critiques.
+3. The checker sends `approve`, `revise` (another round) or `reject`. In the
+   final round `revise` is refused: the signal fails and says so, and the
+   agent has to decide.
+
+The loop appends the protocol to each prompt: which files to write (in
+`ctx.workDir`), and the signal to run. Your prompts only say what to do and
+what "good" means: that is where the incentives go. `t` is a `LoopTurn`:
+`{ ctx, name, round, maxRounds, final, critique, summary, makerCwd, rounds }`.
+A role (`LoopRole`) takes `profile`, `model`, `mode`, `cwd`, `worktree`,
+`repos`, `group`, `runner`, `from`, `prompt`, `next` and `settle`, or is a
+function of `ctx` (sync or async) that returns one.
+
+**What it leaves behind.** Every critique is a version of the artifact
+`<name>/critique` (meta: round, session, verdict), every maker summary of
+`<name>/summary`, and at the end `<name>/record` holds the `LoopRecord`:
+`{ name, outcome, maxRounds, rounds, maker, checker, makerCwd, stalled }`,
+where `maker` and `checker` are the last sessions of each side (resume or
+fork them to carry on) and each `LoopRound` has both sides' sessions,
+summary, verdict and the critique's ref. `loopRecord(ctx, name)` reads the
+latest one. Sessions are tagged `{ loop, role, round }`.
+
+**What the dashboard shows.** The loop reports `ctx.progress({ label: name,
+round, of, phase: "coding" | "checking" })`, so the routine page and the state
+map say "cheap · round 2/3 · checking".
+
+A model that is not available (with no fallback) fails the routine at once,
+as for any agent start. The loop is durable like any state: after a restart it
+replays to where it was without starting a turn twice.
 
 ## Artifacts
 
@@ -957,6 +1043,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `EventHandler` | [Event handlers](#event-handlers) |
 | `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
+| `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
@@ -968,5 +1055,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, `renderPrompt`, `ModelUnavailableError` (a class), and `z` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `renderPrompt`, `critiqueLoop`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.
