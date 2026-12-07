@@ -541,6 +541,11 @@ against `schema`, and `summary(value)` is what the checker is told about
 the round. Each round's value is in `LoopRound.maker.output`, the last one in
 `LoopRecord.output`; parse it with the same schema.
 
+**Session names.** Sessions are described `<name> maker r<round>`; give
+`label(ctx)` (e.g. the ticket's title) to put in front. ais names a session's
+worktree and branch after its description, so a label keeps two routines'
+loops from naming theirs alike.
+
 **Plugging it in.** `onFinish(ctx, record)` runs when the loop has decided,
 before the routine moves on: patch the routine's data from the record (the
 maker's output, its sessions). On the way in, a role function reads

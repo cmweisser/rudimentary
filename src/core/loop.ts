@@ -114,6 +114,12 @@ export interface CritiqueLoopDef<S extends string, I, D> {
    * record (the maker's output, its sessions) into the routine's data.
    */
   onFinish?: (ctx: StateContext<S, I, D>, record: LoopRecord) => Promise<void> | void;
+  /**
+   * Put in front of each session's description, e.g. the ticket's title.
+   * ais names a session's worktree and branch after its description, so this
+   * keeps two routines' loops from naming theirs alike.
+   */
+  label?: (ctx: StateContext<S, I, D>) => string;
 }
 
 /**
@@ -215,6 +221,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
   const checker = typeof def.checker === "function" ? await def.checker(ctx) : def.checker;
   const name = def.name;
   const v = ctx.routine.visit;
+  const label = def.label ? `${def.label(ctx)} · ` : "";
   const file = (what: string) => `${ctx.workDir}/${name}-v${String(v)}-${what}`;
   const rounds: LoopRound[] = [];
   // Agents write their files here; make sure it exists.
@@ -258,7 +265,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       round === 1 ? maker.prompt(turn()) : maker.next ? maker.next(turn()) : renderPrompt(DEFAULT_REVISE, { previous: round - 1, critique: critique ?? "" });
     const mStart: AgentStart = {
       ...role(maker),
-      description: `${name} maker r${String(round)}`,
+      description: `${label}${name} maker r${String(round)}`,
       prompt: mText + mProtocol,
       tags: { loop: name, role: "maker", round: String(round) },
       ...(round === 1 ? fromOf(maker) : { resume: required(makerSession) }),
@@ -296,7 +303,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     const cText = checkerSession === null ? checker.prompt(turn()) : (checker.next ?? checker.prompt)(turn());
     const cStart: AgentStart = {
       ...role(checker),
-      description: `${name} checker r${String(round)}`,
+      description: `${label}${name} checker r${String(round)}`,
       prompt: cText + cProtocol,
       tags: { loop: name, role: "checker", round: String(round) },
       ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),
