@@ -23,6 +23,9 @@ export type {
   AgentStart,
   ApprovalRequest,
   ApprovalResponse,
+  Artifact,
+  ArtifactRef,
+  Artifacts,
   Config,
   EventHandler,
   EventTrigger,
@@ -60,5 +63,6 @@ export type { Duration } from "../core/duration.ts";
 export type { Json } from "../core/json.ts";
 export type { Where } from "../core/match.ts";
 export type { EventRecord } from "../core/model.ts";
-export type { AgentRunner, AgentSpec, SessionStatus } from "../ports/runner.ts";
+export type { AgentRunner, AgentSpec, ModelChoice, SessionStatus } from "../ports/runner.ts";
+export { ModelUnavailableError } from "../ports/runner.ts";
 export type { ExecResult } from "../ports/system.ts";

@@ -4,6 +4,9 @@ import type { Changes } from "./changes.ts";
 import type {
   AgentStart,
   AnyWorkflow,
+  Artifact,
+  ArtifactRef,
+  Artifacts,
   ApprovalResponse,
   EventHandler,
   ReviewResponse,
@@ -20,7 +23,7 @@ import type {
 import { parseDuration, type Duration } from "./duration.ts";
 import { field, isRecord, toJson, type Json } from "./json.ts";
 import { matches } from "./match.ts";
-import type { AttentionItem, EventRecord, RoutineRecord, SessionRecord, WaitRecord } from "./model.ts";
+import type { AttentionItem, DocumentRecord, EventRecord, RoutineRecord, SessionRecord, WaitRecord } from "./model.ts";
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
@@ -887,6 +890,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   readonly wait: Waits;
   readonly agent: StateContext<string, unknown, unknown>["agent"];
   readonly routines: StateContext<string, unknown, unknown>["routines"];
+  readonly artifacts: Artifacts;
   readonly record: RoutineRecord;
   readonly signal: AbortSignal;
   private readonly engine: Engine;
@@ -936,6 +940,30 @@ class Ctx implements StateContext<string, unknown, unknown> {
         });
       },
     };
+    const ref = (d: DocumentRecord): ArtifactRef => ({ name: d.name, version: d.version, sha256: d.sha256, state: d.state, visit: d.visit, meta: d.meta, createdAt: d.createdAt });
+    const put = (name: string, body: string, meta: Record<string, Json> | undefined) =>
+      ref(this.d.store.documents.put(record.id, name, body, this.d.clock.now(), { dedupe: false, state: record.state, visit: record.visit, meta: meta ?? {} }));
+    this.artifacts = {
+      put: (name, body, meta) =>
+        this.typedStep(`artifact:${name}`, () => {
+          const a = put(name, body, meta);
+          this.engine.changed(record.id);
+          return a;
+        }),
+      putFile: (name, path, meta) =>
+        this.typedStep(`artifact:${name}`, async () => {
+          if (!(await this.d.fs.exists(path))) throw new Error(`artifact ${name}: no file at ${path}`);
+          const a = put(name, await this.d.fs.readText(path), { ...meta, file: path });
+          this.engine.changed(record.id);
+          return a;
+        }),
+      get: (name, version) =>
+        this.typedStep(`artifact get:${name}:${version === undefined ? "latest" : String(version)}`, (): Artifact | null => {
+          const doc = this.d.store.documents.get(record.id, name, version);
+          return doc ? { ...ref(doc), body: doc.body } : null;
+        }),
+      list: (filter) => this.typedStep(`artifact list:${filter?.prefix ?? ""}`, () => this.d.store.documents.list(record.id, filter ?? {}).map(ref)),
+    };
     this.routines = {
       start: (workflow, req) =>
         this.step(`start:${workflow}:${req.key ?? ""}`, () => {
@@ -983,6 +1011,11 @@ class Ctx implements StateContext<string, unknown, unknown> {
     this.throwIfAborted();
     this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result, at: this.d.clock.now() });
     return result as T;
+  }
+
+  /** `step` for a result that is JSON in fact but not by its type (records with known fields). */
+  typedStep<T>(name: string, fn: () => Promise<T> | T): Promise<T> {
+    return this.step(name, async () => toJson(await fn())) as Promise<unknown> as Promise<T>;
   }
 
   async patch(update: object): Promise<void> {
@@ -1191,7 +1224,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
       review: async (req) => {
         const options = req.options ?? ["approve", "rework"];
         const { version } = await this.step(`document:${req.document}`, () => {
-          const doc = this.d.store.documents.put(this.record.id, req.document, req.body, this.d.clock.now());
+          const doc = this.d.store.documents.put(this.record.id, req.document, req.body, this.d.clock.now(), { state: this.record.state, visit: this.record.visit, meta: { review: true } });
           return { version: doc.version };
         });
         const previous = this.d.store.attention

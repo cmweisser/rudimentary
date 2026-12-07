@@ -109,6 +109,38 @@ export interface RoutineResult {
   data: Json;
 }
 
+/** A version of an artifact, without its body. */
+export interface ArtifactRef {
+  name: string;
+  version: number;
+  sha256: string;
+  /** The state and visit that wrote it (null: from before this was kept). */
+  state: string | null;
+  visit: number | null;
+  meta: Record<string, Json>;
+  createdAt: number;
+}
+
+export interface Artifact extends ArtifactRef {
+  body: string;
+}
+
+/**
+ * Named, versioned texts kept with the routine: critiques, summaries, plans,
+ * loop records. A version never changes once written; `put` adds the next.
+ * All journaled: a replay returns the same refs and writes nothing.
+ */
+export interface Artifacts {
+  /** Store `body` as the next version of `name`. */
+  put(name: string, body: string, meta?: Record<string, Json>): Promise<ArtifactRef>;
+  /** Store the file at `path` (an agent wrote it) as the next version of `name`. Fails if there is no such file. */
+  putFile(name: string, path: string, meta?: Record<string, Json>): Promise<ArtifactRef>;
+  /** A version of `name`, the latest by default; null if there is none. */
+  get(name: string, version?: number): Promise<Artifact | null>;
+  /** Every version of every artifact (by name, then version); with `prefix`, only names starting with it. */
+  list(filter?: { prefix?: string }): Promise<ArtifactRef[]>;
+}
+
 export type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 
 export interface SessionResult {
@@ -190,8 +222,10 @@ export interface StateContext<S extends string, I, D> {
     /** Start another routine, linked to this one as its parent. Journaled; deduplicated by key like any start. */
     start(workflow: string, request: StartRequest): Promise<string>;
   };
-  /** Read a version of a document stored on this routine (the latest by default). */
+  /** Read a version of a document stored on this routine (the latest by default). Documents are artifacts; see `artifacts`. */
   document(name: string, version?: number): Promise<{ version: number; body: string } | null>;
+  /** This routine's artifacts: immutable, versioned outputs of its states and agents. */
+  readonly artifacts: Artifacts;
   /** Run `fn` once per visit; after a restart the recorded result is returned instead. */
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
   step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T>;

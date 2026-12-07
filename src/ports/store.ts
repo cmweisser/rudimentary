@@ -86,10 +86,21 @@ export interface Store {
     prune(before: number): void;
   };
   documents: {
-    /** Store a new version; returns it. Storing the same body as the latest version returns that version. */
-    put(routineId: string, name: string, body: string, at: number): DocumentRecord;
+    /**
+     * Store a new version; returns it. Versions are never changed. With
+     * `dedupe` (the default), storing the same body as the latest version
+     * returns that version instead.
+     */
+    put(
+      routineId: string,
+      name: string,
+      body: string,
+      at: number,
+      options?: { dedupe?: boolean; state?: string; visit?: number; meta?: Record<string, Json> },
+    ): DocumentRecord;
     get(routineId: string, name: string, version?: number): DocumentRecord | undefined;
-    list(routineId: string): DocumentRecord[];
+    /** Every version, by name then version; with `prefix`, only names starting with it. */
+    list(routineId: string, filter?: { prefix?: string }): DocumentRecord[];
   };
   /** Small named JSON documents: job state, trigger cursors. */
   kv: {

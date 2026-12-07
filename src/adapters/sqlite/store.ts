@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { Json } from "../../core/json.ts";
 import type {
@@ -74,6 +75,10 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["sessions", "model_requested", "TEXT"],
   ["sessions", "cwd", "TEXT"],
   ["sessions", "tags", "TEXT NOT NULL DEFAULT '{}'"],
+  ["documents", "sha256", "TEXT NOT NULL DEFAULT ''"],
+  ["documents", "state", "TEXT"],
+  ["documents", "visit", "INTEGER"],
+  ["documents", "meta", "TEXT NOT NULL DEFAULT '{}'"],
 ];
 
 /** Filled in once, when the column is added, for rows from before it. */
@@ -89,6 +94,8 @@ const num = (v: unknown): number => Number(v);
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "bigint" ? v.toString() : "");
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : str(v));
+
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 /** Column names for camelCase record fields. */
 const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
@@ -519,14 +526,32 @@ export class SqliteStore implements Store {
     version: num(r["version"]),
     body: str(r["body"]),
     createdAt: num(r["created_at"]),
+    sha256: str(r["sha256"]) || sha256(str(r["body"])),
+    state: strOrNull(r["state"]),
+    visit: numOrNull(r["visit"]),
+    meta: pj(r["meta"] ?? "{}") as Record<string, Json>,
   });
 
   documents: Store["documents"] = {
-    put: (routineId, name, body, at) => {
+    put: (routineId, name, body, at, o = {}) => {
       const latest = this.documents.get(routineId, name);
-      if (latest?.body === body) return latest;
-      const doc: DocumentRecord = { routineId, name, version: (latest?.version ?? 0) + 1, body, createdAt: at };
-      this.run(`INSERT INTO documents VALUES (?,?,?,?,?)`, routineId, name, doc.version, body, at);
+      if ((o.dedupe ?? true) && latest?.body === body) return latest;
+      const doc: DocumentRecord = {
+        routineId,
+        name,
+        version: (latest?.version ?? 0) + 1,
+        body,
+        createdAt: at,
+        sha256: sha256(body),
+        state: o.state ?? null,
+        visit: o.visit ?? null,
+        meta: o.meta ?? {},
+      };
+      // INSERT, never REPLACE: the primary key refuses a second writer of the same version.
+      this.run(
+        `INSERT INTO documents (routine_id, name, version, body, created_at, sha256, state, visit, meta) VALUES (?,?,?,?,?,?,?,?,?)`,
+        routineId, name, doc.version, body, at, doc.sha256, doc.state, doc.visit, JSON.stringify(doc.meta),
+      );
       return doc;
     },
     get: (routineId, name, version) => {
@@ -536,7 +561,11 @@ export class SqliteStore implements Store {
           : this.one(`SELECT * FROM documents WHERE routine_id = ? AND name = ? AND version = ?`, routineId, name, version);
       return r && this.document(r);
     },
-    list: (routineId) => this.all(`SELECT * FROM documents WHERE routine_id = ? ORDER BY name, version`, routineId).map(this.document),
+    list: (routineId, f = {}) =>
+      (f.prefix === undefined
+        ? this.all(`SELECT * FROM documents WHERE routine_id = ? ORDER BY name, version`, routineId)
+        : this.all(`SELECT * FROM documents WHERE routine_id = ? AND substr(name, 1, ?) = ? ORDER BY name, version`, routineId, f.prefix.length, f.prefix)
+      ).map(this.document),
   };
 
   kv: Store["kv"] = {

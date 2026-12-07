@@ -126,6 +126,7 @@ reason in the routine's history.
 | `agent.start(spec)`, `agent.run(spec)`, `agent.stop(id)` | yes | see [Agents](#agents) |
 | `routines.start(workflow, request)` | yes | start a child routine; see [Child routines](#child-routines) |
 | `document(name, version?)` | yes | a version of a document stored on this routine (by `wait.review`): `{ version, body }` or `null` |
+| `artifacts.put`, `.putFile`, `.get`, `.list` | yes | immutable, versioned outputs kept with the routine; see [Artifacts](#artifacts) |
 | `exec(cmd, args, {cwd, input})` | **no** | runs a process, returns `{ code, stdout, stderr }`. Wrap it in `step` |
 | `readFile(path)`, `writeFile(path, text)` | **no** | wrap in `step` when the result decides what happens next |
 | `signalCommand(name)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>` |
@@ -319,7 +320,35 @@ const res = await ctx.agent.run({ profile: "claude", mode: "batch", description:
 ```
 
 `ctx.agent.start` takes an `AgentStart`: the runner's `AgentSpec` plus
-`runner` and `resume`.
+`runner`, `resume`, `fork` and `tags`.
+
+**Models.** `model` picks the model a session runs, a `ModelChoice`:
+
+```ts
+model: "gpt-6.1-terra"                                  // strict: not available, the start fails
+model: { id: "fable", fallback: ["opus", "default"] }   // the first available; "default": the harness's own
+```
+
+The ais runner passes it as `ais run --model … --model-fallback …`; ais
+checks availability with the profile's `model.check` before it starts
+anything (see ais's README). When nothing allowed is available the runner
+throws `ModelUnavailableError`, and the engine fails the routine **without
+retrying**, whatever the retry policy: it shows in "Needs you" with the
+models tried, and Retry once the model is back. A resume or fork keeps its
+source's model unless it names one. Each session records `profile`, `model`
+(what ran; `"default"` for the harness's own) and `modelRequested`, and the
+dashboard shows them, so a fallback is visible.
+
+**Forks.** `fork: sessionId` starts a new conversation branched from an ended
+session's, in its directory, on its runner, with `prompt` as the next
+message; the original is left as it was. Forks are not writers of the
+original conversation, so several can run at once (e.g. the same
+retrospective question to the coder's conversation with different models).
+A fork waits for sessions still running in the source's conversation, like a
+resume. Harnesses do not mix: a fork or resume runs in its source's harness.
+
+**Tags.** `tags: { loop: "cheap", role: "maker" }` labels a session for
+finding it later.
 
 **Turns.** `resume` is the id of an earlier session (what `agent.start`
 returned): the new session continues that conversation, in its directory
@@ -391,6 +420,27 @@ closes its tmux pane). Cancelling a routine stops all its open sessions.
 Agents talk back with `ctx.signalCommand(name)` in their prompt. The agent
 runs that command; the routine's `wait.signal(name)` resolves with the
 `--data` it passed.
+
+## Artifacts
+
+An artifact is a named, versioned text kept with the routine: a critique, a
+summary, a loop's record. Versions are only ever added; once written, a
+version never changes, so a reference to `critique` v2 always means the same
+text. Documents put up for review are artifacts too.
+
+```ts
+const ref = await ctx.artifacts.put("cheap/critique", body, { round: 2, session });
+const ref = await ctx.artifacts.putFile("cheap/critique", "/tmp/…/critique.md", meta); // a file an agent wrote
+const a   = await ctx.artifacts.get("cheap/critique");      // latest, or get(name, 2); null if none
+const all = await ctx.artifacts.list({ prefix: "cheap/" }); // every version, by name then version, no bodies
+```
+
+`ArtifactRef` is `{ name, version, sha256, state, visit, meta, createdAt }`
+(`state` and `visit`: who wrote it); `Artifact` adds `body`. All four calls
+are journaled: a replay returns the same refs and writes nothing. Agents do
+not write artifacts themselves: tell the agent which file to write, and
+store it with `putFile` once it signals. The routine page lists every
+artifact with its versions, writer and meta.
 
 ## Pools: concurrency and rate limits
 
@@ -748,10 +798,15 @@ interface AgentRunner {
 
 A runner that supports turns takes `AgentSpec.resume`: the handle of an
 earlier session of its own whose conversation to continue (the engine looks
-it up from the session id a workflow passes).
+it up from the session id a workflow passes); one that can fork takes
+`AgentSpec.fork` the same way. `AgentSpec.model` is the `ModelChoice`; a
+runner that can start none of the allowed models throws
+`ModelUnavailableError`.
 
 `SessionStatus` is `{ status: "starting" | "active" | "ended" | "unknown",
-exitCode, attention: { message, at } | null, attachHint, ref? }`. Return a new
+exitCode, attention: { message, at } | null, attachHint, ref?, model?,
+modelRequested?, cwd? }`; the last three, once known, are stored on the
+session. Return a new
 `ref` to replace the stored handle (the ais runner does that once it learns
 the session id). Register a runner in a module's `runners`; select it per
 agent call with `runner:` or for everything with the config's
@@ -873,7 +928,8 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `InputRequest`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
 | `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
 | `EventHandler` | [Event handlers](#event-handlers) |
-| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult` | [Agents](#agents), [Runners](#runners) |
+| `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `TurnSpec`, `TurnResult`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
+| `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
 | `JobDef`, `JobContext`, `JobInstance` | [Jobs](#jobs) |
@@ -884,5 +940,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, and `z` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `ModelUnavailableError` (a class), and `z` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

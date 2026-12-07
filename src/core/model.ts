@@ -163,11 +163,21 @@ export interface LeaseRecord {
   releasedAt: number | null;
 }
 
-/** A versioned document attached to a routine, e.g. a plan under review. */
+/**
+ * An artifact: a named, versioned text attached to a routine, e.g. a plan
+ * under review or a critique. Versions are only ever added, never changed.
+ */
 export interface DocumentRecord {
   routineId: string;
   name: string;
   version: number;
   body: string;
   createdAt: number;
+  /** sha256 of the body, hex. */
+  sha256: string;
+  /** The state and visit that wrote it; null for versions from before this was kept. */
+  state: string | null;
+  visit: number | null;
+  /** What the writer said about it: the session, round, verdict, model… */
+  meta: Record<string, Json>;
 }

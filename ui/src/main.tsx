@@ -12,6 +12,7 @@ import {
   type ReviewSpec,
   type Routine,
   type RoutineDetail,
+  type DocumentVersion,
   type Session,
   type SpacesView,
 } from "./api.ts";
@@ -678,19 +679,23 @@ function RoutinePage({ id }: { id: string }) {
       )}
 
       {data.documents.length > 0 && (
-        <Card title="Documents">
-          <div className="row">
-            {data.documents.map((d) => (
-              <button key={`${d.name}@${String(d.version)}`} className={doc?.name === d.name && doc.version === d.version ? "primary" : ""} onClick={() => setDoc({ name: d.name, version: d.version })}>
-                {d.name} v{d.version}
-              </button>
-            ))}
-          </div>
-          {doc && (
-            <div className="markdown">
-              <Markdown>{data.documents.find((d) => d.name === doc.name && d.version === doc.version)?.body ?? ""}</Markdown>
+        <Card title="Artifacts">
+          {byName(data.documents).map(([name, versions]) => (
+            <div key={name} className="row">
+              <span className="small">{name}</span>
+              {versions.map((d) => (
+                <button
+                  key={d.version}
+                  className={doc?.name === d.name && doc.version === d.version ? "primary" : "ghost"}
+                  title={artifactTitle(d)}
+                  onClick={() => setDoc(doc?.name === d.name && doc.version === d.version ? null : { name: d.name, version: d.version })}
+                >
+                  v{d.version}
+                </button>
+              ))}
             </div>
-          )}
+          ))}
+          {doc && <ArtifactBody d={data.documents.find((d) => d.name === doc.name && d.version === doc.version)} />}
           {data.attention
             .filter((a) => a.kind === "review" && a.status === "resolved")
             .map((a) => {
@@ -871,4 +876,53 @@ function ModelLabel({ s }: { s: Session }) {
       {fellBack && <span className="warn"> (not {s.modelRequested})</span>}
     </span>
   );
+}
+
+/** Who wrote an artifact version, and what it said about it. */
+function artifactTitle(d: DocumentVersion): string {
+  const meta = Object.entries(d.meta).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  return [d.state === null ? null : `written in ${d.state} (visit ${String(d.visit)})`, new Date(d.createdAt).toLocaleString(), ...meta, `sha256 ${d.sha256.slice(0, 12)}`]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function ArtifactBody({ d }: { d: DocumentVersion | undefined }) {
+  if (!d) return null;
+  const meta = Object.entries(d.meta).filter(([k]) => k !== "file");
+  let json: unknown = undefined;
+  if (/^\s*[[{]/.test(d.body)) {
+    try {
+      json = JSON.parse(d.body);
+    } catch {
+      json = undefined;
+    }
+  }
+  return (
+    <div className="pad-y">
+      <p className="muted small">
+        {d.name} v{d.version}
+        {d.state !== null && <> · {d.state}</>}
+        {meta.map(([k, v]) => (
+          <span key={k}>
+            {" "}
+            · {k} {typeof v === "string" ? v : JSON.stringify(v)}
+          </span>
+        ))}
+      </p>
+      {json === undefined ? (
+        <div className="markdown">
+          <Markdown>{d.body}</Markdown>
+        </div>
+      ) : (
+        <pre>{JSON.stringify(json, null, 2)}</pre>
+      )}
+    </div>
+  );
+}
+
+/** Versions grouped by artifact name, in the order the names first appear. */
+function byName(docs: DocumentVersion[]): [string, DocumentVersion[]][] {
+  const out = new Map<string, DocumentVersion[]>();
+  for (const d of docs) out.set(d.name, [...(out.get(d.name) ?? []), d]);
+  return [...out];
 }

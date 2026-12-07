@@ -93,12 +93,17 @@ export interface ReviewSpec {
   previous: { version: number | null; review: { decision: string; comment: string; threads: ReviewThread[] } | null; replies: ThreadReply[] } | null;
 }
 
+/** An artifact version (documents under review are artifacts too). */
 export interface DocumentVersion {
   routineId: string;
   name: string;
   version: number;
   body: string;
   createdAt: number;
+  sha256: string;
+  state: string | null;
+  visit: number | null;
+  meta: Record<string, Json>;
 }
 
 export interface Limits {
