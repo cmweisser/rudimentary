@@ -20,7 +20,7 @@ const BACK_Y = H * 0.76;
 const LANE = 7;
 const R = 6;
 /**
- * A state with more ways out than this is a hub (a "took over" that goes
+ * A state with this many ways out or more is a hub (a "took over" that goes
  * back to wherever the routine was): its moves back would loop under the
  * whole map, so they are drawn only when the routine took them, or while the
  * state is hovered or highlighted. They are routed after all the others, so
@@ -50,7 +50,7 @@ function textWidth(text: string, font: string, fallbackPerChar: number): number 
 function nodeWidth(s: StateInfo): number {
   const family = typeof document === "undefined" ? "sans-serif" : getComputedStyle(document.body).fontFamily;
   // A hub's badge (↗7) sits right of its title.
-  const title = textWidth(s.title, `500 13px ${family}`, 8) + (s.next.length > HUB ? 28 : 0);
+  const title = textWidth(s.title, `500 13px ${family}`, 8) + (s.next.length >= HUB ? 28 : 0);
   const name = textWidth(`${s.name}${s.manual ? " · manual" : ""}`, `11px ui-monospace, "SF Mono", Menlo, monospace`, 7);
   return Math.ceil(Math.max(96, title, name) + 22);
 }
@@ -232,7 +232,7 @@ export function StateMap({
   };
   const edges: Edge[] = [];
   const declared = new Set<string>();
-  const isHub = (n: Node) => n.s.next.length > HUB;
+  const isHub = (n: Node) => n.s.next.length >= HUB;
   /** A hub's moves are shown while it is hovered or highlighted. */
   const open = (name: string) => hovered === name || (highlight?.kind === "state" && highlight.name === name) || (highlight?.kind === "move" && highlight.from === name);
   const later: [Node, Node][] = [];
