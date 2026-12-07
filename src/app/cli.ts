@@ -356,8 +356,15 @@ async function emit(args: string[]): Promise<number> {
   return 0;
 }
 
+/** Exit once stdout is drained: piped output past the pipe's buffer (a big `show --json`) is cut short otherwise. */
+function exit(code: number): void {
+  process.stdout.write("", () => process.exit(code));
+}
+
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
+  (code) => {
+    exit(code);
+  },
   (e: unknown) => {
     console.error(`rudimentary: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
