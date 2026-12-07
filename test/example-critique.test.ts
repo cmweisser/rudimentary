@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { codeCritique } from "../examples/critique.ts";
-import { defineConfig, defineModule } from "../src/sdk/index.ts";
+import { defineConfig, defineModule, type Json } from "../src/sdk/index.ts";
 import { FakeRunner, runtime, until } from "./helpers.ts";
 
 type Rt = ReturnType<typeof runtime>;
@@ -33,7 +33,7 @@ describe("example: code-critique", () => {
     const get = () => rt.store.routines.get(id);
 
     /** Play session n: write the files its prompt names, send its signal, exit. */
-    const act = async (n: number, data: Record<string, unknown>, text = "") => {
+    const act = async (n: number, data: Json, text = "") => {
       await until(() => runner.started.length >= n, `session ${String(n)}`);
       const prompt = runner.started[n - 1]?.prompt ?? "";
       for (const m of prompt.matchAll(/(?:critique to|answer \(Markdown\) to) `([^`]+)`/g)) if (m[1]) files.set(m[1], text);
