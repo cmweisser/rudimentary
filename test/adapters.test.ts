@@ -542,14 +542,12 @@ describe("http api", () => {
     expect(turn2?.resumes).toBe(first?.id);
     runner.end("s3");
     await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
-    const sessions = rt.store.events.after(0, { topic: "routine.session" }).map((e) => e.payload as { change: string; description: string; takeover: boolean; mode: string });
-    expect(sessions.map((p) => `${p.change} ${p.description} ${p.mode}${p.takeover ? " takeover" : ""}`)).toEqual([
-      "started turn 1 batch",
-      "ended turn 1 batch",
-      "started take over: turn 1 interactive takeover",
-      "ended take over: turn 1 interactive takeover",
-      "started turn 2 batch",
-      "ended turn 2 batch",
+    const ended = rt.store.events.after(0, { topic: "session.ended" }).map((e) => e.payload as { sessionId: string; takeover: boolean; mode: string });
+    const name = (id: string) => rt.store.sessions.get(id)?.description ?? id;
+    expect(ended.map((p) => `${name(p.sessionId)} ${p.mode}${p.takeover ? " takeover" : ""}`)).toEqual([
+      "turn 1 batch",
+      "take over: turn 1 interactive takeover",
+      "turn 2 batch",
     ]);
     await rt.stop();
   });

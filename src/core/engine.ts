@@ -334,16 +334,8 @@ export class Engine {
       this.d.store.history.append({ routineId: s.routineId, at: now, kind: "log", from: null, to: null, message: `took over ${prev.description}`, by });
     });
     this.d.changes.emit({ kind: "session", id: s.id });
-    this.sessionChanged(s, "started");
     this.changed(s.routineId);
     return s;
-  }
-
-  /** Publish `routine.session` for one of a routine's agent sessions, in the routine's space. */
-  sessionChanged(s: SessionRecord, change: "started" | "ended"): void {
-    const space = this.d.store.routines.get(s.routineId)?.space ?? null;
-    const payload = { routineId: s.routineId, sessionId: s.id, change, mode: s.mode, takeover: s.description.startsWith(TAKE_OVER), exitCode: s.exitCode, description: s.description };
-    this.d.bus.publish("routine.session", payload, "engine", { space });
   }
 
   /**
@@ -1094,7 +1086,6 @@ class Ctx implements StateContext<string, unknown, unknown> {
       };
       this.d.store.sessions.insert(s);
       this.d.changes.emit({ kind: "session", id: s.id });
-      this.engine.sessionChanged(s, "started");
       return s.id;
     });
   }

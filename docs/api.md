@@ -533,7 +533,6 @@ Built-in topics:
 | `routine.transition` | `{ routineId, workflow, from, to, reason, by }` | |
 | `routine.finished` | `{ routineId, workflow, status }` | `done`, `failed` or `cancelled` |
 | `routine.signal` | `{ routineId, name, data? }` | external; what `wait.signal` listens to |
-| `routine.session` | `{ routineId, sessionId, change, mode, takeover, exitCode, description }` | one of a routine's agent sessions `started` or `ended`; `takeover` for the dashboard's take over. A flow can notice a take-over that ended without the agent's signal |
 | `routine.published` | any JSON | free-form events from routines |
 | `session.ended` | `{ routineId, sessionId, mode, takeover, resumes, exitCode, startedAt }` | published in the routine's space when the runner reports a session ended; `takeover` marks one started by **Take over** |
 | `job.failed` | `{ job, error }` | |

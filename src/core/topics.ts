@@ -29,19 +29,6 @@ export const builtinTopics = [
     schema: z.object({ routineId: z.string(), name: z.string(), data: z.json().optional() }),
   }),
   defineTopic({
-    name: "routine.session",
-    description: "One of a routine's agent sessions started or ended; takeover: started from the dashboard's take over.",
-    schema: z.object({
-      routineId: z.string(),
-      sessionId: z.string(),
-      change: z.enum(["started", "ended"]),
-      mode: z.enum(["interactive", "batch"]),
-      takeover: z.boolean(),
-      exitCode: z.number().nullable(),
-      description: z.string(),
-    }),
-  }),
-  defineTopic({
     name: "routine.published",
     description: "Free-form events routines publish for others to consume.",
     schema: z.json(),

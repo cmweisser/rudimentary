@@ -176,7 +176,6 @@ export class Scheduler {
           this.d.store.sessions.update(s.id, { ...patch, ...(st.ref === undefined ? {} : { ref: st.ref }), updatedAt: now });
           if (st.status === "ended" && s.status !== "ended") this.sessionEnded({ ...s, exitCode: st.exitCode });
           this.d.changes.emit({ kind: "session", id: s.id });
-          if (patch.status === "ended" && s.status !== "ended") this.d.engine.sessionChanged({ ...s, ...patch }, "ended");
           this.d.engine.changed(s.routineId);
         });
       } catch (e) {
