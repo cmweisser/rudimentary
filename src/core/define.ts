@@ -93,6 +93,11 @@ export interface ReviewRequest {
   options?: string[];
   /** Answers to the previous round's threads, shown next to them. */
   replies?: ThreadReply[];
+  /**
+   * Kept on the stored document version, next to `review: true`: where the
+   * document came from, e.g. `{ loop: "plan", record: 2, summary: 3 }`.
+   */
+  meta?: Record<string, Json>;
 }
 
 export interface ReviewResponse {

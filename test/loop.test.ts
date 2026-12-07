@@ -201,7 +201,7 @@ describe("critiqueLoop", () => {
 
 describe("critiqueLoop with an output schema", () => {
   const Plan = z.object({ plan: z.string().min(1), repos: z.array(z.string()).min(1) });
-  const PData = z.object({ plan: z.string().default(""), visits: z.number().default(0) });
+  const PData = z.object({ plan: z.string().default(""), visits: z.number().default(0), records: z.array(z.number()).default([]) });
   type PData = z.infer<typeof PData>;
   const planning = defineWorkflow({
     name: "planning",
@@ -228,8 +228,10 @@ describe("critiqueLoop with an output schema", () => {
           return { profile: "claude", model: "opus", ...(prev?.checker ? { from: { fork: prev.checker } } : {}), prompt: (t) => `Judge this plan:\n${t.summary ?? ""}` };
         },
         on: { approve: "review", reject: "review", stalled: "review" },
-        onFinish: async (ctx, r) => {
-          await ctx.patch({ plan: r.output ? Plan.parse(r.output).plan : "", visits: ctx.data.visits + 1 });
+        roles: { maker: "planner", checker: "reviewer" },
+        label: (ctx) => ctx.input.task,
+        onFinish: async (ctx, r, ref) => {
+          await ctx.patch({ plan: r.output ? Plan.parse(r.output).plan : "", visits: ctx.data.visits + 1, records: [...ctx.data.records, ref.version] });
         },
       }),
       review: {
@@ -265,10 +267,12 @@ describe("critiqueLoop with an output schema", () => {
 
     await until(() => runner.started.length >= 1, "maker");
     expect(runner.started[0]?.prompt).toContain('{"plan": "…", "repos": ["…"]}');
+    expect(runner.started[0]?.description).toBe("x · plan: planner r1");
     expect(() => rt.engine.signal(routine.id, "plan-maker-1", { summary: "no plan" }, "test")).toThrow(/refused/);
     await act(rt, runner, routine.id, 1, { plan: "1. do it", repos: ["backend"] } as unknown as Record<string, string>);
     await until(() => runner.started.length >= 2, "checker");
     expect(runner.started[1]?.prompt).toContain("Judge this plan:\n1. do it");
+    expect(runner.started[1]?.description).toBe("x · plan: reviewer r1");
     await act(rt, runner, routine.id, 2, { verdict: "approve", summary: "fine" });
 
     // The review sends it back: the maker and checker are forks of the first visit's.
@@ -279,7 +283,7 @@ describe("critiqueLoop with an output schema", () => {
     expect(runner.forked(4)).toBe(runner.id(2));
     await act(rt, runner, routine.id, 4, { verdict: "reject", summary: "still not" });
     await until(() => get()?.status === "done", "done");
-    expect(get()?.data).toMatchObject({ plan: "2. do it better", visits: 2 });
+    expect(get()?.data).toMatchObject({ plan: "2. do it better", visits: 2, records: [1, 2] });
     const rec = await loopRecord({ artifacts: { get: (n: string) => Promise.resolve(rt.store.documents.get(routine.id, n)) } } as never, "plan");
     expect(rec?.output).toEqual({ plan: "2. do it better", repos: ["backend"] });
   });

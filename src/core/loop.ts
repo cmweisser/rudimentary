@@ -113,13 +113,20 @@ export interface CritiqueLoopDef<S extends string, I, D> {
    * Runs when the loop has decided, before the routine moves on: carry the
    * record (the maker's output, its sessions) into the routine's data.
    */
-  onFinish?: (ctx: StateContext<S, I, D>, record: LoopRecord) => Promise<void> | void;
+  onFinish?: (ctx: StateContext<S, I, D>, record: LoopRecord, ref: ArtifactRef) => Promise<void> | void;
   /**
    * Put in front of each session's description, e.g. the ticket's title.
    * ais names a session's worktree and branch after its description, so this
    * keeps two routines' loops from naming theirs alike.
    */
   label?: (ctx: StateContext<S, I, D>) => string;
+  /**
+   * What to call the two sides in session descriptions (and so in the
+   * dashboard and `ais ls`): `{ maker: "planner", checker: "reviewer" }`
+   * gives "plan: planner r2". Tags, signals and the record keep "maker" and
+   * "checker", so code can rely on them.
+   */
+  roles?: { maker?: string; checker?: string };
   /** A turn whose session crashes (exits non-zero without its signal) is run again, with backoff. Default: agentTurn's. */
   crashRetry?: CrashRetry | false;
 }
@@ -199,8 +206,8 @@ export function critiqueLoop<I = unknown, D = unknown>(def: CritiqueLoopDef<stri
   const state: StateDef<string, I, D> = {
     next,
     run: async (ctx) => {
-      const r = await runLoop(ctx, def);
-      if (def.onFinish) await def.onFinish(ctx, r);
+      const { record: r, ref } = await runLoop(ctx, def);
+      if (def.onFinish) await def.onFinish(ctx, r, ref);
       return ctx.go(def.on[r.outcome], `${def.name}: ${r.outcome}`);
     },
   };
@@ -218,12 +225,14 @@ export async function loopRecord(ctx: Pick<StateContext<string, unknown, unknown
   return a ? (JSON.parse(a.body) as LoopRecord) : null;
 }
 
-async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: CritiqueLoopDef<S, I, D>): Promise<LoopRecord> {
+async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: CritiqueLoopDef<S, I, D>): Promise<{ record: LoopRecord; ref: ArtifactRef }> {
   const maker = typeof def.maker === "function" ? await def.maker(ctx) : def.maker;
   const checker = typeof def.checker === "function" ? await def.checker(ctx) : def.checker;
   const name = def.name;
   const v = ctx.routine.visit;
   const label = def.label ? `${def.label(ctx)} · ` : "";
+  const makerName = def.roles?.maker ? `${name}: ${def.roles.maker}` : `${name} maker`;
+  const checkerName = def.roles?.checker ? `${name}: ${def.roles.checker}` : `${name} checker`;
   const file = (what: string) => `${ctx.workDir}/${name}-v${String(v)}-${what}`;
   const rounds: LoopRound[] = [];
   // Agents write their files here; make sure it exists.
@@ -240,9 +249,9 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     output: rounds.findLast((r) => r.maker.output !== undefined)?.maker.output ?? null,
   });
   const finish = async (r: LoopRecord) => {
-    await ctx.artifacts.put(`${name}/record`, JSON.stringify(r, null, 2), { outcome: r.outcome, rounds: r.rounds.length });
+    const ref = await ctx.artifacts.put(`${name}/record`, JSON.stringify(r, null, 2), { outcome: r.outcome, rounds: r.rounds.length });
     await ctx.log(`${name}: ${r.outcome} after ${String(r.rounds.length)} round(s)${r.stalled ? ` (${r.stalled})` : ""}`);
-    return r;
+    return { record: r, ref };
   };
 
   let makerSession: string | null = null;
@@ -267,7 +276,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       round === 1 ? maker.prompt(turn()) : maker.next ? maker.next(turn()) : renderPrompt(DEFAULT_REVISE, { previous: round - 1, critique: critique ?? "" });
     const mStart: AgentStart = {
       ...role(maker),
-      description: `${label}${name} maker r${String(round)}`,
+      description: `${label}${makerName} r${String(round)}`,
       prompt: mText + mProtocol,
       tags: { loop: name, role: "maker", round: String(round) },
       ...(round === 1 ? fromOf(maker) : { resume: required(makerSession) }),
@@ -305,7 +314,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     const cText = checkerSession === null ? checker.prompt(turn()) : (checker.next ?? checker.prompt)(turn());
     const cStart: AgentStart = {
       ...role(checker),
-      description: `${label}${name} checker r${String(round)}`,
+      description: `${label}${checkerName} r${String(round)}`,
       prompt: cText + cProtocol,
       tags: { loop: name, role: "checker", round: String(round) },
       ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),

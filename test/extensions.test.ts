@@ -143,7 +143,7 @@ describe("forms, reviews and typed signals", () => {
           next: ["write", "done"],
           async run(ctx) {
             const body = `# Plan\n\nstep one\nstep two (round ${String(ctx.data.round)})\n`;
-            const r = await ctx.wait.review({ title: "Plan", document: "plan", body, replies: [{ thread: "t1", status: "addressed", note: "done" }] });
+            const r = await ctx.wait.review({ title: "Plan", document: "plan", body, replies: [{ thread: "t1", status: "addressed", note: "done" }], meta: { loop: "plan", summary: ctx.data.round } });
             seen.push(renderReview(r));
             return r.decision === "approve" ? "done" : "write";
           },
@@ -165,6 +165,8 @@ describe("forms, reviews and typed signals", () => {
     const second = await until(() => rt.store.attention.list({ status: "open" })[0], "review 2");
     expect(second.spec).toMatchObject({ version: 2, previous: { version: 1, replies: [{ thread: "t1", status: "addressed" }] } });
     expect(rt.store.documents.list(routine.id).map((d) => d.version)).toEqual([1, 2]);
+    // Where each version came from is kept on it, next to review: true.
+    expect(rt.store.documents.get(routine.id, "plan", 2)?.meta).toEqual({ loop: "plan", summary: 2, review: true });
     expect(() => rt.engine.answer(second.id, { decision: "ship it" }, "test")).toThrow(/decision must be one of/);
     rt.engine.answer(second.id, { decision: "approve" }, "test");
     await until(() => state(rt, routine.id)?.status === "done", "done");

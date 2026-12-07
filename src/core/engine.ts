@@ -1288,7 +1288,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
       review: async (req) => {
         const options = req.options ?? ["approve", "rework"];
         const { version } = await this.step(`document:${req.document}`, () => {
-          const doc = this.d.store.documents.put(this.record.id, req.document, req.body, this.d.clock.now(), { state: this.record.state, visit: this.record.visit, meta: { review: true } });
+          const doc = this.d.store.documents.put(this.record.id, req.document, req.body, this.d.clock.now(), { state: this.record.state, visit: this.record.visit, meta: { ...req.meta, review: true } });
           return { version: doc.version };
         });
         const previous = this.d.store.attention

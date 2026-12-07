@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { StateInfo, Workflow } from "./api.ts";
 
 /**
@@ -19,6 +19,14 @@ const LOOP_GAP = 14;
 const BACK_Y = H * 0.76;
 const LANE = 7;
 const R = 6;
+/**
+ * A state with more ways out than this is a hub (a "took over" that goes
+ * back to wherever the routine was): its moves would cross the whole map, so
+ * they are drawn only when the routine took them, or while the state is
+ * hovered or highlighted. They are routed after all the others, so showing
+ * them moves nothing else.
+ */
+const HUB = 5;
 
 interface Node {
   s: StateInfo;
@@ -41,7 +49,8 @@ function textWidth(text: string, font: string, fallbackPerChar: number): number 
 
 function nodeWidth(s: StateInfo): number {
   const family = typeof document === "undefined" ? "sans-serif" : getComputedStyle(document.body).fontFamily;
-  const title = textWidth(s.title, `500 13px ${family}`, 8);
+  // A hub's badge (↗7) sits right of its title.
+  const title = textWidth(s.title, `500 13px ${family}`, 8) + (s.next.length > HUB ? 28 : 0);
   const name = textWidth(`${s.name}${s.manual ? " · manual" : ""}`, `11px ui-monospace, "SF Mono", Menlo, monospace`, 7);
   return Math.ceil(Math.max(96, title, name) + 22);
 }
@@ -161,6 +170,7 @@ export function StateMap({
 }) {
   const { nodes, width, height } = layout(wf);
   const box = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const here = nodes.get(current);
   /** The current state's centre; a number, so a live refresh that does not move it leaves the scroll alone. */
   const centre = here ? here.x + here.w / 2 : null;
@@ -222,11 +232,19 @@ export function StateMap({
   };
   const edges: Edge[] = [];
   const declared = new Set<string>();
+  const isHub = (n: Node) => n.s.next.length > HUB;
+  /** A hub's moves are shown while it is hovered or highlighted. */
+  const open = (name: string) => hovered === name || (highlight?.kind === "state" && highlight.name === name) || (highlight?.kind === "move" && highlight.from === name);
+  const later: [Node, Node][] = [];
   for (const from of nodes.values()) {
     for (const n of from.s.next) {
       const to = nodes.get(n);
       if (!to) continue;
       declared.add(moveKey(from.s.name, n));
+      if (isHub(from) && !traversed?.has(moveKey(from.s.name, n))) {
+        if (open(from.s.name)) later.push([from, to]);
+        continue;
+      }
       edges.push(route(from, to, false));
     }
   }
@@ -237,6 +255,7 @@ export function StateMap({
     const to = nodes.get(b ?? "");
     if (from && to) edges.push(route(from, to, true));
   }
+  for (const [from, to] of later) edges.push(route(from, to, false));
   const visited = new Set<string>([...(traversed?.keys() ?? [])].flatMap((k) => k.split("\u2192")));
   const lit = (e: Edge) =>
     highlight?.kind === "move" ? e.from === highlight.from && e.to === highlight.to : highlight?.kind === "state" ? e.from === highlight.name || e.to === highlight.name : false;
@@ -269,6 +288,7 @@ export function StateMap({
             "node",
             n.s.terminal ? "terminal" : "",
             n.s.name === current ? `current current-${status}` : "",
+            isHub(n) ? "hub" : "",
             visited.has(n.s.name) ? "visited" : "",
             litNode(n.s.name) ? "lit" : "",
           ].join(" ");
@@ -277,10 +297,18 @@ export function StateMap({
               key={n.s.name}
               className={cls}
               transform={`translate(${String(n.x)},${String(n.y)})`}
-              onMouseEnter={onHoverState && (() => onHoverState(n.s.name))}
-              onMouseLeave={onHoverState && (() => onHoverState(null))}
+              onMouseEnter={() => {
+                setHovered(n.s.name);
+                onHoverState?.(n.s.name);
+              }}
+              onMouseLeave={() => {
+                setHovered(null);
+                onHoverState?.(null);
+              }}
             >
-              <title>{n.s.description ? `${n.s.title}: ${n.s.description}` : n.s.title}</title>
+              <title>
+                {(n.s.description ? `${n.s.title}: ${n.s.description}` : n.s.title) + (isHub(n) ? `\n${String(n.s.next.length)} ways out, shown while you point at it: ${n.s.next.join(", ")}` : "")}
+              </title>
               <rect width={n.w} height={H} rx={8} />
               <text x={10} y={20} className="node-title">
                 {n.s.title}
@@ -289,6 +317,11 @@ export function StateMap({
                 {n.s.name}
                 {n.s.manual ? " · manual" : ""}
               </text>
+              {isHub(n) && (
+                <text x={n.w - 8} y={20} textAnchor="end" className="node-hub">
+                  ↗{n.s.next.length}
+                </text>
+              )}
               {progress && n.s.name === current && (
                 <text x={n.w / 2} y={H + 14} textAnchor="middle" className="node-progress">
                   {progress}

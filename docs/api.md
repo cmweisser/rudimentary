@@ -161,7 +161,7 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 | `wait.session(sessionId, { timeout? })` | an agent session ended | `SessionResult` |
 | `wait.approval({ title, body?, options? })` | a human decided in "Needs you" | `ApprovalResponse` `{ decision, comment }`; never times out |
 | `wait.input({ title, body?, schema, initial? })` | a human filled in a form in "Needs you" | the values, parsed by `schema` |
-| `wait.review({ title, document, body, format?, description?, options?, replies? })` | a human reviewed the document, line by line | `ReviewResponse` |
+| `wait.review({ title, document, body, format?, description?, options?, replies?, meta? })` | a human reviewed the document, line by line | `ReviewResponse` |
 | `wait.routine(id)` | that routine is `done` or `cancelled` | `RoutineResult` `{ routineId, status, data }` |
 | `wait.custom(kind, spec, { timeout? })` | a module's wait provider says so | the provider's result |
 
@@ -235,6 +235,9 @@ const answers = await ctx.wait.input({
 **Reviews.** `wait.review` stores `body` as a new version of the named
 document on the routine and asks for a decision on it. The reviewer can
 comment on single lines or line ranges as well as on the whole document.
+`meta` is kept on that version (next to `review: true`): say where the
+document came from, e.g. `{ loop: "plan", record: 2, summary: 3 }` for a plan
+a critique loop produced.
 
 ```ts
 const review = await ctx.wait.review({
@@ -553,14 +556,19 @@ against `schema`, and `summary(value)` is what the checker is told about
 the round. Each round's value is in `LoopRound.maker.output`, the last one in
 `LoopRecord.output`; parse it with the same schema.
 
-**Session names.** Sessions are described `<name> maker r<round>`; give
-`label(ctx)` (e.g. the ticket's title) to put in front. ais names a session's
-worktree and branch after its description, so a label keeps two routines'
-loops from naming theirs alike.
+**Session names.** Sessions are described `<name> maker r<round>` and
+`<name> checker r<round>`. `roles: { maker: "planner", checker: "reviewer" }`
+names the sides for people: "plan: planner r2" (tags, signals and the record
+keep `maker` and `checker`, so code can rely on them). `label(ctx)` (e.g. the
+ticket's title) goes in front. ais names a session's worktree and branch
+after its description, so a label keeps two routines' loops from naming
+theirs alike.
 
-**Plugging it in.** `onFinish(ctx, record)` runs when the loop has decided,
-before the routine moves on: patch the routine's data from the record (the
-maker's output, its sessions). On the way in, a role function reads
+**Plugging it in.** `onFinish(ctx, record, ref)` runs when the loop has
+decided, before the routine moves on: patch the routine's data from the
+record (the maker's output, its sessions). `ref` is the record's artifact
+version, so what the workflow does with the output can say which run it
+came from (e.g. `meta` on the review of a plan). On the way in, a role function reads
 whatever it needs from `ctx`: data, artifacts, an earlier loop's record. A
 state that runs the loop again (a rework) can fork the last visit's
 conversations, `from: { fork: (await loopRecord(ctx, name)).maker }`, so each
