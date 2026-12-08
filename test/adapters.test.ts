@@ -66,6 +66,10 @@ describe("github pulls module", () => {
     expect(checksResult({ statusCheckRollup: [{ name: "a", status: "COMPLETED", conclusion: "SUCCESS" }, { context: "b", state: "PENDING" }] }).result).toBe("pending");
     expect(checksResult({ statusCheckRollup: [{ name: "a", status: "COMPLETED", conclusion: "FAILURE" }, { name: "b", status: "IN_PROGRESS" }] })).toEqual({ result: "failure", failing: ["a"] });
     expect(checksResult({ statusCheckRollup: [{ name: "a", status: "COMPLETED", conclusion: "SUCCESS" }, { context: "b", state: "SUCCESS" }] }).result).toBe("success");
+    // a job GitHub finished but left IN_PROGRESS (it has a conclusion and a completedAt) is not pending
+    expect(checksResult({ statusCheckRollup: [{ name: "a", status: "COMPLETED", conclusion: "SUCCESS" }, { name: "b", status: "IN_PROGRESS", conclusion: "SUCCESS" }] }).result).toBe("success");
+    expect(checksResult({ statusCheckRollup: [{ name: "b", status: "IN_PROGRESS", conclusion: "" }] }).result).toBe("pending");
+    expect(checksResult({ statusCheckRollup: [{ name: "b", status: "IN_PROGRESS", conclusion: null }] }).result).toBe("pending");
   });
 
   it("turns observations into change events, each once", () => {

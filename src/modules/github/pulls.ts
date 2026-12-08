@@ -89,7 +89,8 @@ export function checksResult(pr: Pick<GhPr, "statusCheckRollup">): { result: "su
   if (checks.length === 0) return { result: "none", failing: [] };
   const failing = checks.filter((c) => FAILED.has(c.conclusion ?? "") || FAILED.has(c.state ?? "")).map((c) => c.name ?? c.context ?? "?");
   if (failing.length) return { result: "failure", failing };
-  const pending = checks.some((c) => (c.status !== undefined && c.status !== "COMPLETED") || c.state === "PENDING" || c.state === "EXPECTED");
+  // A check with a conclusion is over, whatever its status says: GitHub sometimes leaves a finished job IN_PROGRESS for good.
+  const pending = checks.some((c) => (c.status !== undefined && c.status !== "COMPLETED" && !c.conclusion) || c.state === "PENDING" || c.state === "EXPECTED");
   return { result: pending ? "pending" : "success", failing: [] };
 }
 
