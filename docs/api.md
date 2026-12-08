@@ -563,7 +563,9 @@ names the sides for people: "plan: planner r2" (tags, signals and the record
 keep `maker` and `checker`, so code can rely on them). `label(ctx)` (e.g. the
 ticket's title) goes in front. ais names a session's worktree and branch
 after its description, so a label keeps two routines' loops from naming
-theirs alike.
+theirs alike. `phases: { maker: "resolving", checker: "verifying" }` is what
+the dashboard's progress badge says each side is doing (default "coding" and
+"checking").
 
 **Plugging it in.** `onFinish(ctx, record, ref)` runs when the loop has
 decided, before the routine moves on: patch the routine's data from the

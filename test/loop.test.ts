@@ -26,6 +26,7 @@ const wf = defineWorkflow({
     cheap: critiqueLoop<Input, Data>({
       name: "cheap",
       maxRounds: 2,
+      phases: { checker: "judging" },
       maker: (ctx) => ({
         profile: "pi",
         model: "terra",
@@ -112,10 +113,12 @@ describe("critiqueLoop", () => {
   it("goes back and forth, the critique becomes the maker's prompt, the final round must decide, outcomes route on", async () => {
     const { rt, runner, id, get } = start();
 
-    // Round 1: maker codes, checker asks for changes.
+    // Round 1: maker codes, checker asks for changes. The badge says what each side does: the default, or the loop's own.
+    await until(() => runner.started.length >= 1, "maker r1");
+    expect(get()?.progress).toEqual({ label: "cheap", round: 1, of: 2, phase: "coding" });
     await act(rt, runner, id, 1, { summary: "added retries" });
-    await until(() => (get()?.progress as { phase?: string } | null)?.phase === "checking", "checking");
-    expect(get()?.progress).toEqual({ label: "cheap", round: 1, of: 2, phase: "checking" });
+    await until(() => (get()?.progress as { phase?: string } | null)?.phase === "judging", "judging");
+    expect(get()?.progress).toEqual({ label: "cheap", round: 1, of: 2, phase: "judging" });
     await act(rt, runner, id, 2, { verdict: "revise", summary: "needs backoff" }, "Use exponential backoff.");
 
     // Round 2: the maker resumes its conversation with the critique.

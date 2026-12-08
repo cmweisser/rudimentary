@@ -127,6 +127,12 @@ export interface CritiqueLoopDef<S extends string, I, D> {
    * "checker", so code can rely on them.
    */
   roles?: { maker?: string; checker?: string };
+  /**
+   * What each side is doing, for the routine's progress badge ("cheap ·
+   * round 1/2 · coding"). Default `{ maker: "coding", checker: "checking" }`;
+   * a loop that resolves conflicts or triages logs says so.
+   */
+  phases?: { maker?: string; checker?: string };
   /** A turn whose session crashes (exits non-zero without its signal) is run again, with backoff. Default: agentTurn's. */
   crashRetry?: CrashRetry | false;
 }
@@ -265,7 +271,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     const turn = (): LoopTurn<S, I, D> => ({ ctx, name, round, maxRounds: def.maxRounds, final, critique, summary, makerCwd, rounds });
 
     // The maker works.
-    await ctx.progress({ label: name, round, of: def.maxRounds, phase: "coding" });
+    await ctx.progress({ label: name, round, of: def.maxRounds, phase: def.phases?.maker ?? "coding" });
     const mFile = file(`r${String(round)}-maker.json`);
     const mSignal = `${name}-maker-${String(round)}`;
     const write = maker.output
@@ -297,7 +303,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     rounds.push(thisRound);
 
     // The checker judges, where the maker worked.
-    await ctx.progress({ label: name, round, of: def.maxRounds, phase: "checking" });
+    await ctx.progress({ label: name, round, of: def.maxRounds, phase: def.phases?.checker ?? "checking" });
     if (makerCwd === null) throw new Error(`${name}: the runner did not say where the maker worked, so there is nothing to check`);
     const cFile = file(`r${String(round)}-verdict.json`);
     const cCritique = file(`r${String(round)}-critique.md`);
