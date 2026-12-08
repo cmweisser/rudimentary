@@ -419,7 +419,8 @@ export function defineJob<C, St = Json, CIn = C>(def: JobDef<C, St, CIn>): JobDe
   return def;
 }
 
-export type Schedule = { every: Duration } | { cron: string };
+/** An interval, or a cron expression read in `timezone` (an IANA name like "America/Sao_Paulo"; default: the process's local time). */
+export type Schedule = { every: Duration } | { cron: string; timezone?: string };
 
 /** A configured job instance: a job definition plus its config and schedule. */
 export interface JobInstance {

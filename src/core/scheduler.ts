@@ -26,7 +26,7 @@ export interface SchedulerDeps {
 
 export function nextAfter(schedule: Schedule, from: number): number {
   if ("every" in schedule) return from + parseDuration(schedule.every);
-  const next = new Cron(schedule.cron, { paused: true }).nextRun(new Date(from));
+  const next = new Cron(schedule.cron, { paused: true, ...(schedule.timezone ? { timezone: schedule.timezone } : {}) }).nextRun(new Date(from));
   if (!next) throw new Error(`cron expression never fires: ${schedule.cron}`);
   return next.getTime();
 }

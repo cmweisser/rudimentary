@@ -788,7 +788,7 @@ eventTrigger<IssueEvent>({
 scheduleTrigger({
   name: "nightly",
   workflow: "digest",
-  on: { schedule: { cron: "0 7 * * 1-5" } }, // or { every: "1h" }
+  on: { schedule: { cron: "0 7 * * 1-5", timezone: "Europe/Berlin" } }, // or { every: "1h" }; timezone defaults to local time
   start: (at) => ({ key: new Date(at).toDateString(), input: {} }),
 });
 ```
