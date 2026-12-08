@@ -40,6 +40,8 @@ export interface Store {
     get(routineId: string, visit: number, key: string): JournalEntry | undefined;
     put(e: JournalEntry): void;
     list(routineId: string, visit: number): JournalEntry[];
+    /** Every visit's entries, by visit then time. */
+    all(routineId: string): JournalEntry[];
   };
   waits: {
     insert(w: WaitRecord): void;
@@ -48,6 +50,8 @@ export interface Store {
     update(id: string, patch: Partial<Pick<WaitRecord, "status" | "result" | "progress" | "resolvedAt">>): void;
     pending(filter?: { kind?: string; topic?: string; routineId?: string }): WaitRecord[];
     dueBefore(at: number): WaitRecord[];
+    /** A routine's waits of every visit and status, oldest first. */
+    ofRoutine(routineId: string): WaitRecord[];
   };
   events: {
     append(e: Omit<EventRecord, "seq">): EventRecord;

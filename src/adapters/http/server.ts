@@ -107,6 +107,12 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     return r;
   });
 
+  app.get<{ Params: { id: string }; Querystring: { state?: string } }>("/api/routines/:id/visits", (req) => {
+    const v = d.queries.visits(req.params.id, req.query.state || undefined);
+    if (!v) throw new NotFound(`unknown routine: ${req.params.id}`);
+    return v;
+  });
+
   app.post("/api/routines", async (req, reply) => {
     const b = startBody.parse(req.body);
     const res = d.engine.start(

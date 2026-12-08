@@ -340,6 +340,10 @@ export class SqliteStore implements Store {
       this.all(`SELECT * FROM journal WHERE routine_id = ? AND visit = ? ORDER BY at`, routineId, visit).map(
         (r): JournalEntry => ({ routineId, visit, key: str(r["key"]), result: pj(r["result"]), at: num(r["at"]) }),
       ),
+    all: (routineId) =>
+      this.all(`SELECT * FROM journal WHERE routine_id = ? ORDER BY visit, at`, routineId).map(
+        (r): JournalEntry => ({ routineId, visit: num(r["visit"]), key: str(r["key"]), result: pj(r["result"]), at: num(r["at"]) }),
+      ),
   };
 
   waits: Store["waits"] = {
@@ -376,6 +380,7 @@ export class SqliteStore implements Store {
       return this.all(`SELECT * FROM waits WHERE ${where.join(" AND ")} ORDER BY created_at`, ...params).map(this.wait);
     },
     dueBefore: (at) => this.all(`SELECT * FROM waits WHERE status = 'pending' AND due_at IS NOT NULL AND due_at <= ?`, at).map(this.wait),
+    ofRoutine: (routineId) => this.all(`SELECT * FROM waits WHERE routine_id = ? ORDER BY visit, created_at`, routineId).map(this.wait),
   };
 
   events: Store["events"] = {

@@ -99,6 +99,53 @@ export class Queries {
     };
   }
 
+  /**
+   * Each visit of the routine to a state (all states, or `state`'s), oldest
+   * first, with what happened inside it: the moves in and out, the history
+   * between them (logs, errors, retries), the journal, waits, agent sessions,
+   * artifacts and attention items of that visit. Visit n is the routine's
+   * n-th entry into a state: the start, then one per transition.
+   */
+  visits(id: string, state?: string) {
+    const r = this.store.routines.get(id);
+    if (!r) return undefined;
+    const history = this.store.history.list(id, 1_000_000).reverse();
+    const entries = history.filter((h) => h.kind === "start" || h.kind === "transition");
+    const journal = this.store.journal.all(id).filter((j) => !j.key.startsWith("__"));
+    const waits = this.store.waits.ofRoutine(id);
+    const sessions = this.store.sessions.list({ routineId: id });
+    const documents = this.store.documents.list(id);
+    const attention = this.store.attention.list({ routineId: id });
+    const waitVisit = new Map(waits.map((w) => [w.id, w.visit]));
+    const out = entries.map((e, i) => {
+      const visit = i + 1;
+      const leave = entries[i + 1];
+      const end = leave?.at ?? (r.visit === visit && (r.status === "done" || r.status === "cancelled") ? r.updatedAt : null);
+      const between = history.filter((h) => h.id > e.id && (leave === undefined || h.id < leave.id) && h.kind !== "start" && h.kind !== "transition");
+      return {
+        visit,
+        state: e.to ?? "",
+        current: visit === r.visit,
+        enteredAt: e.at,
+        enteredFrom: e.from,
+        enteredBecause: e.message,
+        enteredBy: e.by,
+        leftAt: leave?.at ?? null,
+        leftTo: leave?.to ?? null,
+        leftBecause: leave?.message ?? null,
+        leftBy: leave?.by ?? null,
+        endedAt: end,
+        history: between,
+        journal: journal.filter((j) => j.visit === visit),
+        waits: waits.filter((w) => w.visit === visit),
+        sessions: sessions.filter((x) => x.visit === visit),
+        documents: documents.filter((d) => d.visit === visit).map(({ body: _body, ...meta }) => meta),
+        attention: attention.filter((a) => a.waitId !== null && waitVisit.get(a.waitId) === visit),
+      };
+    });
+    return state === undefined ? out : out.filter((v) => v.state === state);
+  }
+
   document(routineId: string, name: string, version?: number) {
     return this.store.documents.get(routineId, name, version);
   }

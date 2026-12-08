@@ -314,6 +314,64 @@ describe("http api", () => {
     },
   });
 
+  it("shows each visit to a state with what happened inside it", async () => {
+    const loop = defineWorkflow({
+      name: "loop",
+      input: z.object({}),
+      data: z.object({ n: z.number().default(0) }),
+      initial: "work",
+      states: {
+        work: {
+          next: ["ask"],
+          async run(ctx) {
+            const n = await ctx.step("count", () => ctx.data.n + 1);
+            await ctx.patch({ n });
+            return ctx.go("ask", `round ${String(n)}`);
+          },
+        },
+        ask: {
+          next: ["work", "done"],
+          async run(ctx) {
+            const a = await ctx.wait.approval({ title: "again?", options: ["again", "stop"] });
+            return a.decision === "again" ? "work" : "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [loop] })], defaultRunner: "fake" }));
+    rt.start();
+    const app = createHttpServer({ ...rt });
+    const { routine } = rt.engine.start("loop", { input: {} }, "test");
+    const answer = async (decision: string) => {
+      const item = await until(() => rt.store.attention.list({ status: "open" })[0], "approval");
+      rt.engine.answer(item.id, { decision }, "test");
+    };
+    await answer("again");
+    await answer("stop");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+
+    type Visit = { visit: number; state: string; leftTo: string | null; leftBecause: string | null; journal: { key: string; result: unknown }[]; waits: { kind: string; status: string }[]; attention: { title: string }[] };
+    const work = (await app.inject({ method: "GET", url: `/api/routines/${routine.id}/visits?state=work` })).json<Visit[]>();
+    expect(work.map((v) => [v.visit, v.leftTo, v.leftBecause])).toEqual([
+      [1, "ask", "round 1"],
+      [3, "ask", "round 2"],
+    ]);
+    expect(work[1]?.journal.find((j) => j.key.endsWith("count"))?.result).toBe(2);
+    const ask = (await app.inject({ method: "GET", url: `/api/routines/${routine.id}/visits?state=ask` })).json<Visit[]>();
+    expect(ask.map((v) => [v.visit, v.leftTo])).toEqual([
+      [2, "work"],
+      [4, "done"],
+    ]);
+    expect(ask[0]?.waits.map((w) => [w.kind, w.status])).toEqual([["approval", "resolved"]]);
+    expect(ask[0]?.attention.map((a) => a.title)).toEqual(["again?"]);
+    const all = (await app.inject({ method: "GET", url: `/api/routines/${routine.id}/visits` })).json<Visit[]>();
+    expect(all.map((v) => v.state)).toEqual(["work", "ask", "work", "ask", "done"]);
+    expect((await app.inject({ method: "GET", url: "/api/routines/nope/visits" })).statusCode).toBe(404);
+    await app.close();
+    await rt.stop();
+  });
+
   it("starts routines, answers approvals and guards topics", async () => {
     const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [wf] })], defaultRunner: "fake" }));
     rt.start();
