@@ -24,7 +24,7 @@ import { Journey } from "./journey.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
 import { SchemaView } from "./schema.tsx";
-import { ago, Badge, Card, Copy, Disclosure, useAction, useLive } from "./ui.tsx";
+import { ago, Badge, Card, Copy, Disclosure, StateBadge, useAction, useLive } from "./ui.tsx";
 import "@fontsource-variable/inter";
 import "./style.css";
 import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
@@ -412,7 +412,7 @@ function RoutineTable({ routines }: { routines: Routine[] }) {
             </td>
             <td data-label="workflow">{r.workflow}</td>
             <td>
-              <Badge status={r.status} /> {r.stateTitle}
+              <Badge status={r.status} /> <StateBadge name={r.state} title={r.stateTitle} />
               {progressText(r.progress) && <div><span className="progress-tag">{progressText(r.progress)}</span></div>}
               {r.error && <div className="error small">{r.error}</div>}
             </td>

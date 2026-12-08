@@ -1,21 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { progressText, type RoutineDetail, type Workflow } from "./api.ts";
 import { type Highlight, moveKey, StateMap } from "./statemap.tsx";
+import { duration } from "./names.ts";
+import { StatePanel } from "./statepanel.tsx";
 import { ago, Card } from "./ui.tsx";
 
 type Entry = RoutineDetail["history"][number];
-
-/** 45s, 12m, 3h 5m, 2d 4h. */
-export function duration(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${String(s)}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${String(m)}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? `${String(h)}h ${String(m % 60)}m` : `${String(h)}h`;
-  const d = Math.floor(h / 24);
-  return h % 24 ? `${String(d)}d ${String(h % 24)}h` : `${String(d)}d`;
-}
 
 interface Step {
   e: Entry;
@@ -115,6 +105,7 @@ function Row({ step, title, hl, onHover }: { step: Step; title: (s: string | nul
 /** The state machine with this routine's path through it, beside the history that made the path. */
 export function Journey({ wf, routine, history }: { wf: Workflow | null; routine: RoutineDetail["routine"]; history: Entry[] }) {
   const [hl, setHl] = useState<Highlight>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const all = steps(history);
   const traversed = new Map<string, number>();
@@ -137,7 +128,7 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
       right={
         <span className="text-xs text-muted">
           {moves} move{moves === 1 ? "" : "s"}
-          <span className="hidden sm:inline"> · hover a step or a state</span>
+          <span className="hidden sm:inline"> · hover a step or a state; click a state for what happened inside</span>
         </span>
       }
     >
@@ -152,9 +143,13 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
               traversed={traversed}
               highlight={hl}
               onHoverState={(name) => setHl(name ? { kind: "state", name } : null)}
+              onSelectState={setSelected}
+              selected={selected}
+              legend
             />
           </div>
         )}
+        {selected && <StatePanel routineId={routine.id} state={selected} wf={wf} onClose={() => setSelected(null)} />}
         <div className="flex min-w-0 flex-col border-t border-line">
           <div className={`${COLS} hidden border-b border-line px-4 py-1.5 sm:grid text-[11px] font-medium uppercase tracking-wide text-muted`}>
             <span className="text-right">#</span>

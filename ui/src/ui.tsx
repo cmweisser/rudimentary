@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, subscribe, type Json, type Party } from "./api.ts";
+import { stateColor } from "./names.ts";
 import { to } from "./route.ts";
 
 /* ------------------------------------------------------------ plumbing */
@@ -59,6 +60,15 @@ export function scheduleLabel(s: Json): string {
 
 export function Badge({ status }: { status: string }) {
   return <span className={`badge badge-${status}`}>{status}</span>;
+}
+
+/** A state as a badge in its colour. */
+export function StateBadge({ name, title }: { name: string; title?: string }) {
+  return (
+    <span className="state-badge" style={{ ["--state" as string]: stateColor(name) }} title={name}>
+      {title ?? name}
+    </span>
+  );
 }
 
 export function Card({ title, children, right, id }: { title: ReactNode; children: ReactNode; right?: ReactNode; id?: string }) {

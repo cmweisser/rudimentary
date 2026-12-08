@@ -237,6 +237,29 @@ export interface RoutineDetail {
   children: Routine[];
 }
 
+/** One stay of a routine in a state, with what happened inside it (`GET /api/routines/:id/visits`). */
+export interface Visit {
+  visit: number;
+  state: string;
+  current: boolean;
+  enteredAt: number;
+  enteredFrom: string | null;
+  enteredBecause: string;
+  enteredBy: string;
+  leftAt: number | null;
+  leftTo: string | null;
+  leftBecause: string | null;
+  leftBy: string | null;
+  /** When the routine finished in this visit (a terminal state, or cancelled). */
+  endedAt: number | null;
+  history: RoutineDetail["history"];
+  journal: { key: string; result: Json; at: number }[];
+  waits: { id: string; key: string; kind: string; topic: string | null; spec: Json; status: string; result: Json; progress: Json; createdAt: number; resolvedAt: number | null }[];
+  sessions: Session[];
+  documents: Omit<DocumentVersion, "body">[];
+  attention: Attention[];
+}
+
 export interface EventRow {
   seq: number;
   topic: string;

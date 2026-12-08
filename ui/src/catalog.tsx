@@ -126,7 +126,7 @@ export function WorkflowPage({ name }: { name: string }) {
       </div>
 
       <Card title="State machine">
-        <StateMap wf={w} current={w.initial} status="initial" detailed />
+        <StateMap wf={w} current={w.initial} status="initial" detailed legend />
       </Card>
 
       <div className="grid2">

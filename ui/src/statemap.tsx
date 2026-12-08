@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { StateInfo, Workflow } from "./api.ts";
 
 /**
@@ -155,7 +155,10 @@ export function StateMap({
   traversed,
   highlight = null,
   onHoverState,
+  onSelectState,
+  selected = null,
   progress = null,
+  legend = false,
 }: {
   wf: Workflow;
   current: string;
@@ -167,6 +170,12 @@ export function StateMap({
   traversed?: Map<string, number>;
   highlight?: Highlight;
   onHoverState?: (name: string | null) => void;
+  /** Makes the states clickable: the one clicked (again: null). */
+  onSelectState?: (name: string | null) => void;
+  /** The state whose details are shown. */
+  selected?: string | null;
+  /** Explain the boxes and arrows under the map. */
+  legend?: boolean;
 }) {
   const { nodes, width, height } = layout(wf);
   const box = useRef<HTMLDivElement>(null);
@@ -292,6 +301,8 @@ export function StateMap({
             isHub(n) ? "hub" : "",
             visited.has(n.s.name) ? "visited" : "",
             litNode(n.s.name) ? "lit" : "",
+            selected === n.s.name ? "selected" : "",
+            onSelectState ? "clickable" : "",
           ].join(" ");
           return (
             <g
@@ -306,6 +317,19 @@ export function StateMap({
                 setHovered(null);
                 onHoverState?.(null);
               }}
+              {...(onSelectState
+                ? {
+                    onClick: () => onSelectState(selected === n.s.name ? null : n.s.name),
+                    role: "button",
+                    tabIndex: 0,
+                    onKeyDown: (e: KeyboardEvent) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectState(selected === n.s.name ? null : n.s.name);
+                      }
+                    },
+                  }
+                : {})}
             >
               <title>
                 {(n.s.description ? `${n.s.title}: ${n.s.description}` : n.s.title) + (isHub(n) ? `\n${String(n.s.next.length)} ways out; the ones back are shown while you point at it: ${n.s.next.join(", ")}` : "")}
@@ -344,6 +368,7 @@ export function StateMap({
           );
         })}
       </svg>
+      {legend && <Legend routine={traversed !== undefined} hubs={[...nodes.values()].some(isHub)} />}
       {detailed && wf.states.some((s) => s.description) && (
         <dl className="state-descs small">
           {wf.states
@@ -356,6 +381,57 @@ export function StateMap({
             ))}
         </dl>
       )}
+    </div>
+  );
+}
+
+/** A little sample of a box or an arrow, drawn with the map's own classes. */
+function Sample({ children, w = 34 }: { children: ReactNode; w?: number }) {
+  return (
+    <svg width={w} height={16} viewBox={`0 0 ${String(w)} 16`} aria-hidden="true" className="legend-sample">
+      {children}
+    </svg>
+  );
+}
+
+function Box({ cls }: { cls: string }) {
+  return (
+    <Sample w={26}>
+      <g className={`node ${cls}`}>
+        <rect x={1.5} y={1.5} width={23} height={13} rx={3.5} />
+      </g>
+    </Sample>
+  );
+}
+
+function Arrow({ cls }: { cls: string }) {
+  return (
+    <Sample>
+      <path d="M2,8 L28,8" className={`edge ${cls}`} />
+      <path d="M26,4 L32,8 L26,12 z" className={cls.includes("used") ? "edge-head-used" : "edge-head"} />
+    </Sample>
+  );
+}
+
+/** What the boxes and arrows mean. Routine-only entries show only on a routine's map. */
+export function Legend({ routine, hubs }: { routine: boolean; hubs: boolean }) {
+  const item = (sample: ReactNode, text: string) => (
+    <span className="legend-item">
+      {sample}
+      <span>{text}</span>
+    </span>
+  );
+  return (
+    <div className="state-legend small muted" aria-label="Legend">
+      {item(<Box cls="" />, "a state")}
+      {item(<Box cls="terminal" />, "dashed: a final state, the routine ends there")}
+      {hubs && item(<Box cls="hub" />, "dashed with ↗N: N ways out; its moves back show while you point at it")}
+      {routine && item(<Box cls="current" />, "where the routine is now")}
+      {routine && item(<Box cls="visited" />, "a state it has been in")}
+      {item(<Arrow cls="" />, "solid: a move forward")}
+      {item(<Arrow cls="edge-back" />, "dashed: a move back, or to the same state")}
+      {routine && item(<Arrow cls="edge-forced used" />, "dotted: a forced move, not one the workflow declares")}
+      {routine && item(<Arrow cls="used" />, "thick: a move this routine made (×N: how often)")}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { EventRow, Json, Topic } from "./api.ts";
-import { duration } from "./journey.tsx";
+import { duration } from "./names.ts";
 import { ago, Card, copyText, hue, TopicLink, useLive } from "./ui.tsx";
 import { currentSpace, spaceParam, to } from "./route.ts";
 import { SpaceTag } from "./space.tsx";
