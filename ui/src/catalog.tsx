@@ -203,7 +203,9 @@ export function WorkflowPage({ name }: { name: string }) {
           busy={busy}
           onSubmit={(input) =>
             run(async () => {
-              const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: w.name, input, ...(key ? { key } : {}) });
+              // Started from inside a space, the routine runs there (its pools, its settings); across all spaces: global.
+              const space = currentSpace();
+              const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: w.name, input, ...(key ? { key } : {}), ...(space && space !== "global" ? { space } : {}) });
               location.hash = to(`/routines/${res.routine.id}`);
             })
           }
