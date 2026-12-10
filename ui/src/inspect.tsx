@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import Markdown from "react-markdown";
 import { api, type DocumentVersion, type Json, type Session } from "./api.ts";
 import { dataDiff, parseTranscript, promptLegend, type PromptPart } from "./names.ts";
+import { JsonCode, Rich } from "./rich.tsx";
 import { Badge } from "./ui.tsx";
 
 /* ------------------------------------------------------------ the modal */
@@ -92,17 +92,22 @@ export function OpenButton({ what, label }: { what: Inspect; label: string }) {
 
 /* ------------------------------------------------------------ artifacts */
 
+function kindOfBody(body: string): "json" | "markdown" {
+  return /^\s*[[{]/.test(body) && /[\]}]\s*$/.test(body) && isJson(body) ? "json" : "markdown";
+}
+
+function isJson(s: string): boolean {
+  try {
+    JSON.parse(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function ArtifactBody({ d }: { d: DocumentVersion | undefined }) {
   if (!d) return null;
   const meta = Object.entries(d.meta).filter(([k]) => k !== "file");
-  let json: unknown = undefined;
-  if (/^\s*[[{]/.test(d.body)) {
-    try {
-      json = JSON.parse(d.body);
-    } catch {
-      json = undefined;
-    }
-  }
   return (
     <div className="pad-y">
       <p className="muted small">
@@ -116,13 +121,8 @@ export function ArtifactBody({ d }: { d: DocumentVersion | undefined }) {
           </span>
         ))}
       </p>
-      {json === undefined ? (
-        <div className="markdown">
-          <Markdown>{d.body}</Markdown>
-        </div>
-      ) : (
-        <pre>{JSON.stringify(json, null, 2)}</pre>
-      )}
+      {/* An artifact that is not JSON is meant as markdown, even without a heading. */}
+      <Rich value={d.body} force={kindOfBody(d.body)} />
     </div>
   );
 }
@@ -368,7 +368,7 @@ export function DataChange({ before, after }: { before: Json | null; after: Json
       )}
       <details className="text-xs">
         <summary className="cursor-pointer text-muted">all the data the next state received</summary>
-        <pre className="max-h-96 overflow-auto">{JSON.stringify(after, null, 2)}</pre>
+        <JsonCode value={after} className="max-h-96 overflow-auto" />
       </details>
     </div>
   );
@@ -381,7 +381,9 @@ export function JsonValue({ v, dim = false }: { v: Json; dim?: boolean }) {
   return (
     <details className={cls}>
       <summary className="cursor-pointer">{s.slice(0, 140).replace(/\s+/g, " ")}…</summary>
-      <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap">{s}</pre>
+      <div className="mt-1 font-sans text-sm break-normal">
+        <Rich value={v} compact />
+      </div>
     </details>
   );
 }

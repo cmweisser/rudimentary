@@ -374,3 +374,26 @@ nav .switch-item { color: var(--text); padding: 6px 8px; }
   color: color-mix(in oklab, var(--state) 75%, var(--text)); background: color-mix(in oklab, var(--state) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--state) 35%, transparent); }
 .state-graph.has-highlight .state-legend .node, .state-graph.has-highlight .state-legend .edge { opacity: 1; }
+
+/* Rich values: highlighted JSON, rendered markdown, a rendered/raw switch. */
+.rich { position: relative; min-width: 0; }
+.rich > pre, .rich > .markdown { margin: 0; }
+.rich-raw { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rich > pre, .rich > .markdown { max-height: 480px; overflow: auto; }
+.rich-compact > pre, .rich-compact > .markdown { max-height: 20rem; }
+.rich-switch { position: absolute; top: 4px; right: 6px; z-index: 1; display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--panel); opacity: .55; transition: opacity 120ms; }
+.rich:hover .rich-switch, .rich-switch:focus-within { opacity: 1; }
+.rich-switch button { border: 0; border-radius: 0; padding: 0 6px; font-size: 10px; line-height: 16px; background: transparent; color: var(--muted); }
+.rich-switch button.on { background: var(--chip); color: var(--text); font-weight: 600; }
+.json-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.j-key { color: color-mix(in oklab, var(--accent) 85%, var(--text)); }
+.j-str { color: var(--ok); }
+.j-num { color: var(--warn); }
+.j-bool, .j-null { color: var(--bad); font-weight: 500; }
+.markdown table { border-collapse: collapse; margin: 8px 0; font-size: 13px; display: block; overflow-x: auto; max-width: 100%; }
+.markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.markdown th { background: var(--chip); font-weight: 600; }
+.markdown tr:nth-child(even) td { background: color-mix(in oklab, var(--chip) 45%, transparent); }
+.markdown code { font-size: 12px; background: var(--chip); padding: 0 3px; border-radius: 3px; }
+.markdown pre code { background: transparent; padding: 0; }
+.markdown input[type="checkbox"] { margin: 0 4px 0 0; vertical-align: -1px; }

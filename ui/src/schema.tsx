@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Json, JsonSchema } from "./api.ts";
+import { JsonCode } from "./rich.tsx";
 
 /**
  * A JSON schema (as zod's toJSONSchema writes it) as a readable field list:
@@ -111,7 +112,7 @@ export function SchemaView({ schema, empty = "No fields." }: { schema: JsonSchem
           {raw ? "fields" : "raw JSON schema"}
         </button>
       </div>
-      {raw ? <pre>{JSON.stringify(schema, null, 2)}</pre> : hasFields ? <Fields schema={top} /> : isObject ? <p className="muted small">{empty}</p> : null}
+      {raw ? <JsonCode value={schema} /> : hasFields ? <Fields schema={top} /> : isObject ? <p className="muted small">{empty}</p> : null}
     </div>
   );
 }

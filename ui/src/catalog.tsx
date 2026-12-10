@@ -7,6 +7,7 @@ import { StateMap } from "./statemap.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
 import { currentSpace, spaceParam, to } from "./route.ts";
 import { SpaceTag } from "./space.tsx";
+import { JsonCode } from "./rich.tsx";
 
 /* --------------------------------------------------------------- shared */
 
@@ -269,7 +270,7 @@ function JobRow({ j, topics }: { j: JobInfo; topics: Topic[] | undefined }) {
       </div>
       {j.emits && j.emits.length > 0 && <TopicSchemas names={j.emits} topics={topics} none="" />}
       <Disclosure summary={<span className="small">config</span>}>
-        <pre>{JSON.stringify(j.config, null, 2)}</pre>
+        <JsonCode value={j.config} />
         <h3>Config schema</h3>
         <SchemaView schema={j.configSchema} />
       </Disclosure>

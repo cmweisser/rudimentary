@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import Markdown from "react-markdown";
+import { Md } from "./rich.tsx";
 import { api, type Attention, type DocumentVersion, type ReviewAnchor, type ReviewSpec, type ReviewThread, type ThreadReply } from "./api.ts";
 import { to } from "./route.ts";
 import { codeAnchor, parseUnifiedDiff, type DiffFile, type DiffLineInfo } from "./unified-diff.ts";
@@ -357,7 +357,7 @@ export function ReviewPage({ item }: { item: Attention }) {
       {spec.description && (
         <section className="card">
           <div className="markdown review-desc">
-            <Markdown>{spec.description}</Markdown>
+            <Md>{spec.description}</Md>
           </div>
         </section>
       )}
@@ -415,7 +415,7 @@ export function ReviewPage({ item }: { item: Attention }) {
         )}
         {!parsed && mode === "preview" && (
           <div className="markdown doc-preview">
-            <Markdown>{item.body}</Markdown>
+            <Md>{item.body}</Md>
           </div>
         )}
         {!parsed && mode === "changes" && diff && (

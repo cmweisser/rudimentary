@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import Markdown from "react-markdown";
+import { JsonCode, Md } from "./rich.tsx";
 import {
   api,
   type Attention,
@@ -20,7 +20,7 @@ import {
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
-import { ArtifactBody, InspectProvider, OpenButton, TranscriptView } from "./inspect.tsx";
+import { ArtifactBody, InspectProvider, JsonValue, OpenButton, TranscriptView } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
@@ -105,7 +105,7 @@ function ApprovalItem({ item }: { item: Attention }) {
       </div>
       {item.body && (
         <div className="markdown">
-          <Markdown>{item.body}</Markdown>
+          <Md>{item.body}</Md>
         </div>
       )}
       <textarea placeholder="Comment (optional): passed back to the workflow" value={comment} onChange={(e) => setComment(e.target.value)} rows={2} />
@@ -239,7 +239,7 @@ function AnswerRoute({ id }: { id: string }) {
                 <span className="hidden text-xs font-normal text-muted group-open:inline">hide</span>
               </summary>
               <div className="markdown m-3 max-h-[70vh] lg:max-h-[calc(100vh-9rem)]">
-                <Markdown>{item.body}</Markdown>
+                <Md>{item.body}</Md>
               </div>
             </details>
           </section>
@@ -320,7 +320,7 @@ function FailureItem({ item }: { item: Attention }) {
         </a>
       </div>
       <div className="markdown">
-        <Markdown>{item.body}</Markdown>
+        <Md>{item.body}</Md>
       </div>
       <div className="row">
         <button disabled={busy} className="primary" onClick={() => run(() => api(`/api/routines/${id}/retry`, {}))}>
@@ -657,7 +657,7 @@ function RoutinePage({ id }: { id: string }) {
                   <details className="text-sm">
                     <summary className="cursor-pointer text-muted">context</summary>
                     <div className="markdown mt-2">
-                      <Markdown>{a.body}</Markdown>
+                      <Md>{a.body}</Md>
                     </div>
                   </details>
                 )}
@@ -759,7 +759,7 @@ function RoutinePage({ id }: { id: string }) {
 
       <div className="grid2">
         <Card title="Input">
-          <pre>{JSON.stringify(r.input, null, 2)}</pre>
+          <JsonCode value={r.input} />
           {data.workflow && (
             <div className="pad-y">
               <Disclosure summary={<span className="small">input schema</span>}>
@@ -769,7 +769,7 @@ function RoutinePage({ id }: { id: string }) {
           )}
         </Card>
         <Card title="Data">
-          <pre>{JSON.stringify(r.data, null, 2)}</pre>
+          <JsonCode value={r.data} />
           {data.workflow?.data && (
             <div className="pad-y">
               <Disclosure summary={<span className="small">data schema</span>}>
@@ -787,7 +787,9 @@ function RoutinePage({ id }: { id: string }) {
               {data.journal.map((j) => (
                 <tr key={j.key}>
                   <td className="mono small">{j.key}</td>
-                  <td className="mono small truncate">{JSON.stringify(j.result)}</td>
+                  <td className="min-w-0">
+                    <JsonValue v={j.result} />
+                  </td>
                 </tr>
               ))}
             </tbody>
