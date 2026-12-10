@@ -212,8 +212,12 @@ export interface Waits {
   input<T>(request: InputRequest<T>): Promise<T>;
   /** Put a document up for review, with comments on lines, and wait for a decision. */
   review(request: ReviewRequest): Promise<ReviewResponse>;
-  /** Wait for a routine (one this routine started, usually) to finish. */
+  /**
+   * Wait for a routine (one this routine started, usually) to be `done` or `cancelled`.
+   * With a timeout, the result is a `WaitResult` and the routine is left running when it times out.
+   */
   routine(routineId: string): Promise<RoutineResult>;
+  routine(routineId: string, options: { timeout: Duration }): Promise<WaitResult<RoutineResult>>;
   /** Wait for a custom wait kind contributed by a module. */
   custom(kind: string, spec: Json, options?: { timeout?: Duration }): Promise<WaitResult<Json>>;
 }

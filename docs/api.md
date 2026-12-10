@@ -162,7 +162,7 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 | `wait.approval({ title, body?, options? })` | a human decided in "Needs you" | `ApprovalResponse` `{ decision, comment }`; never times out |
 | `wait.input({ title, body?, schema, initial? })` | a human filled in a form in "Needs you" | the values, parsed by `schema` |
 | `wait.review({ title, document, body, format?, description?, options?, replies?, meta? })` | a human reviewed the document, line by line | `ReviewResponse` |
-| `wait.routine(id)` | that routine is `done` or `cancelled` | `RoutineResult` `{ routineId, status, data }` |
+| `wait.routine(id, { timeout? })` | that routine is `done` or `cancelled` | `RoutineResult` `{ routineId, status, data }`; with a `timeout`, a `WaitResult<RoutineResult>` (the routine keeps running when the wait times out) |
 | `wait.custom(kind, spec, { timeout? })` | a module's wait provider says so | the provider's result |
 
 `Duration` is milliseconds or a string: `"90s"`, `"5m"`, `"1h30m"`, `"2d"`.
@@ -717,7 +717,11 @@ knows what happened, e.g. which session ended:
 ```ts
 const id = await ctx.routines.start("refine-ticket", { input: { url }, key: url });
 const result = await ctx.wait.routine(id); // { routineId, status: "done" | "cancelled", data }
+const r = await ctx.wait.routine(id, { timeout: "2h" }); // { timedOut: true } or { timedOut: false, value: result }
 ```
+
+A timeout only ends the wait: the child keeps running. Cancel it from the
+dashboard if it should stop too.
 
 The child is linked to its parent (the dashboard shows both ways). The start
 is journaled and deduplicated by key like any other start, so a replay does

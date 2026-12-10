@@ -1308,11 +1308,12 @@ class Ctx implements StateContext<string, unknown, unknown> {
         });
         return raw as unknown as ReviewResponse;
       },
-      routine: async (routineId) => {
-        const res = timed<RoutineResult>(await park("routine", routineId, { routineId }, {}));
+      routine: (async (routineId: string, options?: { timeout: Duration }) => {
+        const res = timed<RoutineResult>(await park("routine", routineId, { routineId }, { dueAt: timeoutAt(options?.timeout) }));
+        if (options) return res;
         if (res.timedOut) throw new Error("unreachable: routine wait without timeout timed out");
         return res.value;
-      },
+      }) as Waits["routine"],
       custom: async (kind, spec, options = {}) => {
         if (!this.d.registry.providers.has(kind)) throw new Error(`no wait provider for kind ${kind}`);
         return timed<Json>(await park(kind, kind, spec, { dueAt: timeoutAt(options.timeout) }));

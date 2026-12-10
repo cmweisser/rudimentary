@@ -341,6 +341,44 @@ describe("event handlers, child routines and stopping sessions", () => {
     expect(state(rt, routine.id)?.data).toEqual({ sum: 13 });
     expect(rt.store.routines.list({ parentId: routine.id })).toHaveLength(2);
   });
+
+  it("times out waiting for a child routine, and the child keeps running", async () => {
+    const slow = defineWorkflow({
+      name: "slow",
+      input: z.object({}),
+      initial: "hold",
+      states: { hold: { next: ["done"], run: async (ctx) => (await ctx.wait.signal("go"), "done" as const) }, done: { terminal: true } },
+    });
+    const parent = defineWorkflow({
+      name: "parent",
+      input: z.object({}),
+      data: z.object({ first: z.string().default(""), second: z.string().default("") }),
+      initial: "fan",
+      states: {
+        fan: {
+          next: ["done"],
+          async run(ctx) {
+            const id = await ctx.routines.start("slow", { input: {}, key: "s" });
+            const first = await ctx.wait.routine(id, { timeout: 50 });
+            await ctx.patch({ first: first.timedOut ? "timeout" : first.value.status });
+            const second = await ctx.wait.routine(id, { timeout: "1h" });
+            await ctx.patch({ second: second.timedOut ? "timeout" : second.value.status });
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const rt = track(runtime(cfg([], slow, parent)));
+    rt.start();
+    const { routine } = rt.engine.start("parent", { input: {} }, "test");
+    const child = await until(() => rt.store.routines.list({ parentId: routine.id })[0], "child");
+    await until(() => state(rt, routine.id)?.data && (state(rt, routine.id)?.data as { first: string }).first === "timeout", "first wait timed out");
+    expect(state(rt, child.id)?.status).not.toBe("done");
+    rt.bus.publish("routine.signal", { routineId: child.id, name: "go", data: null }, "test", { external: true });
+    await until(() => state(rt, routine.id)?.status === "done", "parent done");
+    expect(state(rt, routine.id)?.data).toEqual({ first: "timeout", second: "done" });
+  });
 });
 
 describe("declared emits and the topic catalog", () => {
