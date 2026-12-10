@@ -301,8 +301,16 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .prompt-var-dim { background: color-mix(in oklab, var(--muted) 12%, transparent); box-shadow: none; }
 .prompt-var-name { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 3px; font: 600 10px/1.5 var(--font-sans); color: var(--accent-text); background: var(--accent); vertical-align: 1px; white-space: nowrap; }
 .prompt-var-dim .prompt-var-name { background: var(--muted); }
-.prompt-var details { display: inline; }
-.prompt-var details summary { display: inline; cursor: pointer; color: var(--muted); }
+.prompt-var-more { display: inline; padding: 0; border: 0; background: none; font: inherit; color: var(--muted); text-align: left; cursor: pointer; }
+.prompt-var-more:hover { color: var(--text); }
+/* An opened long value: a box of its own, its name on the edge, an end marker. */
+.prompt-var:has(.prompt-var-box) { display: block; position: relative; margin: 14px 0 6px; padding: 14px 10px 6px; background: color-mix(in oklab, var(--accent) 7%, var(--code)); border: 1.5px solid color-mix(in oklab, var(--accent) 60%, transparent); border-radius: 6px; box-shadow: none; }
+.prompt-var-dim:has(.prompt-var-box) { border-color: color-mix(in oklab, var(--muted) 55%, transparent); background: color-mix(in oklab, var(--muted) 7%, var(--code)); }
+.prompt-var:has(.prompt-var-box) > .prompt-var-name { position: absolute; top: -9px; left: 8px; }
+.prompt-var-box { display: block; }
+.prompt-var-less { position: absolute; top: -9px; right: 8px; padding: 0 6px; font: 600 10px/1.5 var(--font-sans); border-radius: 3px; background: var(--panel); border: 1px solid var(--line); }
+.prompt-var-end { display: block; margin-top: 4px; font: 600 10px/1.4 var(--font-sans); color: var(--accent); text-align: right; opacity: .8; }
+.prompt-var-dim .prompt-var-end { color: var(--muted); }
 .prompt-protocol { color: var(--muted); }
 /* a transcript in blocks */
 .tx-block { border: 1px solid var(--line); border-left-width: 3px; border-radius: 6px; padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; }

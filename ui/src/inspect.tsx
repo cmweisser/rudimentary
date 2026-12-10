@@ -239,6 +239,30 @@ export function PromptView({ sessionId, open }: { sessionId: string; open?: (x: 
   );
 }
 
+/**
+ * A long value, closed to one line. Opened, it becomes a box of its own, with
+ * the variable's name on its edge and an end marker, so you see where the
+ * filled-in text stops and the template carries on.
+ */
+function LongVar({ text, name }: { text: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <button className="prompt-var-more" onClick={() => setOpen(true)} title="show all of it">
+        {text.slice(0, 160).replace(/\s+/g, " ")}… ({String(text.length)} chars) ▸
+      </button>
+    );
+  return (
+    <span className="prompt-var-box">
+      <button className="prompt-var-less" onClick={() => setOpen(false)} title="fold it again">
+        ▾ fold
+      </button>
+      {text}
+      <span className="prompt-var-end">end of {`{{${name}}}`}</span>
+    </span>
+  );
+}
+
 function PartText({ part, prev }: { part: PromptPart; prev: PromptPart | undefined }) {
   // A new template starts: a small label, so you see where the protocol (or another template) begins.
   const label = part.template !== prev?.template ? <span className="prompt-template">{part.template ?? "plain text"}</span> : null;
@@ -252,16 +276,7 @@ function PartText({ part, prev }: { part: PromptPart; prev: PromptPart | undefin
             {part.var}
             {part.source ? ` · ${part.source}` : ""}
           </span>
-          {long ? (
-            <details>
-              <summary>
-                {part.text.slice(0, 160).replace(/\s+/g, " ")}… ({String(part.text.length)} chars)
-              </summary>
-              {part.text}
-            </details>
-          ) : (
-            part.text
-          )}
+          {long ? <LongVar text={part.text} name={part.var} /> : part.text}
         </span>
       </>
     );
