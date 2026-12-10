@@ -24,23 +24,32 @@ export type TurnSpec<T> = AgentStart & {
   settle?: Duration;
   /** Run the turn again when its session crashes; `false` turns it off. Default 5 times, from 5m, doubling. */
   crashRetry?: CrashRetry | false;
+  /**
+   * How long one attempt may run before its session is stopped; the result
+   * then has `timedOut: true` (and is not retried). Default: no limit.
+   */
+  timeout?: Duration;
 };
 
-/** `value` is null when the session ended without sending the signal. */
-export type TurnResult<T> = { session: string; value: T; exitCode: number | null } | { session: string; value: null; exitCode: number | null };
+/** `value` is null when the session ended without sending the signal, or ran out of `timeout` (`timedOut`). */
+export type TurnResult<T> = { session: string; value: T; exitCode: number | null } | { session: string; value: null; exitCode: number | null; timedOut?: true };
 
 export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, I, D>, spec: TurnSpec<T>): Promise<TurnResult<T>> {
-  const { signal = "turn", schema, settle, crashRetry = DEFAULT_CRASH_RETRY, ...start } = spec;
+  const { signal = "turn", schema, settle, crashRetry = DEFAULT_CRASH_RETRY, timeout, ...start } = spec;
   const sent = ctx.wait.signal(signal, { schema });
   sent.catch(() => undefined); // awaited below; a crashed attempt leaves it pending for the next one
   let session: string;
   let first: { signal: Awaited<typeof sent> } | { ended: Awaited<ReturnType<typeof ctx.wait.session>> };
   for (let attempt = 0; ; attempt++) {
     session = await ctx.agent.start(start);
-    const ended = ctx.wait.session(session);
+    const ended = ctx.wait.session(session, timeout === undefined ? {} : { timeout });
     first = await Promise.race([sent.then((s) => ({ signal: s })), ended.then((e) => ({ ended: e }))]);
     if (!("ended" in first)) break;
-    const exitCode = first.ended.timedOut ? null : first.ended.value.exitCode;
+    if (first.ended.timedOut) {
+      await ctx.agent.stop(session);
+      return { session, value: null, exitCode: null, timedOut: true };
+    }
+    const exitCode = first.ended.value.exitCode;
     const crashed = exitCode !== null && exitCode !== 0;
     if (!crashed || crashRetry === false || attempt >= crashRetry.max) return { session, value: null, exitCode };
     const wait = parseDuration(crashRetry.backoff) * 2 ** attempt;
@@ -113,6 +122,6 @@ export async function agentTurns<S extends string, I, D, T>(ctx: StateContext<S,
 }
 
 /** The agent start in a turn spec: everything but what the turn itself waits for. */
-function startOf<T>({ signal: _signal, schema: _schema, settle: _settle, crashRetry: _crashRetry, ...start }: TurnSpec<T>): AgentStart {
+function startOf<T>({ signal: _signal, schema: _schema, settle: _settle, crashRetry: _crashRetry, timeout: _timeout, ...start }: TurnSpec<T>): AgentStart {
   return start;
 }

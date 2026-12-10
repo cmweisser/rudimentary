@@ -326,6 +326,13 @@ function FailureItem({ item }: { item: Attention }) {
         <button disabled={busy} className="primary" onClick={() => run(() => api(`/api/routines/${id}/retry`, {}))}>
           retry
         </button>
+        <button
+          disabled={busy}
+          title="enter the state anew: a new visit, nothing reused, its agents start afresh (retry keeps the visit's steps, so a failed agent session is the same one again)"
+          onClick={() => run(() => api(`/api/routines/${id}/rerun`, {}))}
+        >
+          run again from scratch
+        </button>
         <button disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/cancel`, {}))}>
           cancel routine
         </button>
@@ -586,6 +593,15 @@ function RoutinePage({ id }: { id: string }) {
           {r.status === "failed" && (
             <button className="primary" disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/retry`, {}))}>
               retry {r.state}
+            </button>
+          )}
+          {open && (
+            <button
+              disabled={busy}
+              title="enter the state anew: a new visit, nothing reused, its agents start afresh; sessions of this visit still running are stopped"
+              onClick={() => run(() => api(`/api/routines/${id}/rerun`, {}))}
+            >
+              run {r.state} again from scratch
             </button>
           )}
           {open && (

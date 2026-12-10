@@ -145,6 +145,11 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     return { ok: true };
   });
 
+  app.post<{ Params: { id: string } }>("/api/routines/:id/rerun", async (req) => {
+    await d.engine.rerun(req.params.id, by(req));
+    return { ok: true };
+  });
+
   app.post<{ Params: { id: string } }>("/api/routines/:id/retry", async (req) => {
     await d.engine.retry(req.params.id, by(req));
     return { ok: true };

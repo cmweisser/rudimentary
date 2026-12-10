@@ -12,15 +12,24 @@ const turn = z.object({ outcome: z.enum(["done", "question"]), note: z.string().
 
 const wf = defineWorkflow({
   name: "turned",
-  input: z.object({ mode: z.enum(["batch", "interactive"]), retries: z.number().default(2) }),
-  data: z.object({ outcome: z.string().default(""), exitCode: z.number().nullable().default(null) }),
+  input: z.object({ mode: z.enum(["batch", "interactive"]), retries: z.number().default(2), timeout: z.string().optional() }),
+  data: z.object({ outcome: z.string().default(""), exitCode: z.number().nullable().default(null), timedOut: z.boolean().default(false) }),
   initial: "work",
   states: {
     work: {
       next: ["done"],
       async run(ctx) {
-        const r = await agentTurn(ctx, { profile: "p", mode: ctx.input.mode, description: "work", prompt: "go", schema: turn, crashRetry: { max: ctx.input.retries, backoff: "30ms" }, ...(ctx.input.mode === "batch" ? { settle: "200ms" } : {}) });
-        await ctx.patch({ outcome: r.value?.outcome ?? "none", exitCode: r.exitCode });
+        const r = await agentTurn(ctx, {
+          profile: "p",
+          mode: ctx.input.mode,
+          description: "work",
+          prompt: "go",
+          schema: turn,
+          crashRetry: { max: ctx.input.retries, backoff: "30ms" },
+          ...(ctx.input.mode === "batch" ? { settle: "200ms" } : {}),
+          ...(ctx.input.timeout ? { timeout: ctx.input.timeout } : {}),
+        });
+        await ctx.patch({ outcome: r.value?.outcome ?? "none", exitCode: r.exitCode, timedOut: r.value === null && r.timedOut === true });
         return "done";
       },
     },
@@ -28,12 +37,32 @@ const wf = defineWorkflow({
   },
 });
 
-function start(mode: "batch" | "interactive", retries = 2) {
+/** A state that fails when its agent sends nothing; no retry policy. */
+const flaky = defineWorkflow({
+  name: "flaky",
+  input: z.object({}),
+  data: z.object({ outcome: z.string().default("") }),
+  initial: "work",
+  states: {
+    work: {
+      next: ["done"],
+      async run(ctx) {
+        const r = await agentTurn(ctx, { profile: "p", mode: "batch", description: "work", prompt: "go", schema: turn, crashRetry: false, settle: "200ms" });
+        if (!r.value) throw new Error("the agent sent nothing");
+        await ctx.patch({ outcome: r.value.outcome });
+        return "done";
+      },
+    },
+    done: { terminal: true },
+  },
+});
+
+function start(mode: "batch" | "interactive", retries = 2, timeout?: string) {
   const runner = new FakeRunner();
-  const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [wf] })], defaultRunner: "fake" }), { adapters: { runners: [runner] } });
+  const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [wf, flaky] })], defaultRunner: "fake" }), { adapters: { runners: [runner] } });
   open.push(rt);
   rt.start();
-  const { routine } = rt.engine.start("turned", { input: { mode, retries } }, "test");
+  const { routine } = rt.engine.start("turned", { input: { mode, retries, ...(timeout ? { timeout } : {}) } }, "test");
   const get = () => rt.store.routines.get(routine.id);
   return { rt, runner, id: routine.id, get };
 }
@@ -93,6 +122,38 @@ describe("agentTurn", () => {
     await until(() => get()?.status === "done", "done");
     expect(runner.stopped).toEqual(["s1"]);
     expect(get()?.data).toMatchObject({ outcome: "done", exitCode: null });
+  });
+});
+
+describe("agentTurn's timeout, and running a state again from scratch", () => {
+  it("stops an attempt that runs longer than its timeout, and says so", async () => {
+    const { runner, get } = start("batch", 2, "150ms");
+    await until(() => get()?.status === "done", "done");
+    expect(get()?.data).toMatchObject({ outcome: "none", exitCode: null, timedOut: true });
+    expect(runner.started).toHaveLength(1); // a timeout is not a crash: no second attempt
+    expect(runner.stopped).toContain("s1");
+  });
+
+  it("retry replays the failed agent session; rerun starts a new one in a new visit", async () => {
+    const { rt, runner } = start("batch", 0);
+    const { routine } = rt.engine.start("flaky", { input: {} }, "test");
+    const get = () => rt.store.routines.get(routine.id);
+    await until(() => runner.started.length === 2, "flaky's agent");
+    runner.end("s2", 1); // crashed: e.g. a usage limit
+    await until(() => get()?.status === "failed", "failed");
+    // Retry keeps the visit's journal: the same ended session, so the same failure and no new agent.
+    await rt.engine.retry(routine.id, "test");
+    await until(() => get()?.status === "failed" && rt.store.history.list(routine.id).some((h) => h.kind === "retry"), "failed again");
+    expect(runner.started).toHaveLength(2);
+    // Rerun: a new visit of the same state, a new agent.
+    await rt.engine.rerun(routine.id, "test");
+    await until(() => runner.started.length === 3, "a fresh agent");
+    expect(get()).toMatchObject({ status: "active", state: "work", visit: 2 });
+    expect(rt.store.history.list(routine.id)[0]).toMatchObject({ kind: "transition", from: "work", to: "work", message: "run again from scratch" });
+    expect(rt.store.attention.list({ routineId: routine.id, status: "open" })).toHaveLength(0);
+    rt.engine.signal(routine.id, "turn", { outcome: "done" }, "test");
+    await until(() => get()?.status === "done", "done");
+    await expect(rt.engine.rerun(routine.id, "test")).rejects.toThrow(/done/);
   });
 });
 

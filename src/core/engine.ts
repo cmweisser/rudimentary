@@ -258,6 +258,31 @@ export class Engine {
     this.drive(id);
   }
 
+  /**
+   * Run the current state again from scratch: a new visit of the same state,
+   * so nothing journaled is reused; an agent the state starts is a new
+   * session, not the one that failed. Retry, by contrast, keeps the visit's
+   * journal (right for a crash in plain code, useless after a failed agent
+   * session). Sessions of the current visit still running are stopped.
+   */
+  async rerun(id: string, by: string): Promise<void> {
+    const r = this.mustGet(id);
+    if (r.status === "done" || r.status === "cancelled") throw new Invalid(`routine is ${r.status}`);
+    await this.stopDriver(id);
+    for (const s of this.d.store.sessions.list({ routineId: id, open: true })) {
+      if (s.visit !== r.visit || s.takeover) continue;
+      try {
+        await this.d.registry.runners.get(s.runner)?.stop?.(s.ref);
+      } catch (e) {
+        this.d.logger.warn("could not stop session", { session: s.id, error: errorText(e) });
+      }
+    }
+    const fresh = this.mustGet(id);
+    this.commit(fresh, fresh.state, "run again from scratch", by);
+    this.d.store.routines.update(id, { status: "active" });
+    this.drive(id);
+  }
+
   /** Cancel a routine: its waits, its pool slots and its agent sessions (where the runner can stop them). */
   async cancel(id: string, by: string, reason = "cancelled"): Promise<void> {
     const r = this.mustGet(id);

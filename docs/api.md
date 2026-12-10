@@ -101,7 +101,14 @@ run again. That is what makes loops (`review → draft → review`) work.
 When `run` throws, the state is retried per its policy (the attempt count is
 stored, so a restart doesn't reset it). Steps that finished keep their
 journaled results, so a retry does not redo them. When retries run out the
-routine becomes `failed` and shows up under "Needs you" with Retry and Cancel.
+routine becomes `failed` and shows up under "Needs you" with Retry, Run
+again from scratch and Cancel. **Retry** runs the state again in the same
+visit, journal kept: right for a crash in plain code (a network error), but
+an agent session the state started is the same ended session again.
+**Run again from scratch** (`POST /api/routines/:id/rerun`, `engine.rerun`)
+enters the state anew, a new visit with an empty journal, so its agents start
+afresh; sessions of the old visit still running are stopped. It works on an
+active routine too (the routine page's Control).
 
 Return `ctx.go("review", "plan written")` instead of `"review"` to put a
 reason in the routine's history.
@@ -476,6 +483,11 @@ off; the default is `DEFAULT_CRASH_RETRY`, 5 times from 5m (5, 10, 20, 40,
 80 minutes). The waits are durable, and a signal sent by hand meanwhile
 still counts. Critique loops use `agentTurn` for every turn (`crashRetry` on
 the loop), so a usage limit pauses a loop instead of stalling it.
+
+**A time limit.** `timeout` (a `Duration`) bounds each attempt: a session
+still running after it is stopped and the result is `{ value: null,
+timedOut: true }`, without another attempt (a slow agent is not a crashed
+one). Default: no limit. `agentTurns` does not take one.
 
 **`agentTurns(ctx, specs)`** runs several turns at once, the agents side by
 side: the same question to several models, or several prompts to one
