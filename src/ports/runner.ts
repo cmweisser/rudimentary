@@ -99,4 +99,18 @@ export interface AgentRunner {
    * none (yet). Optional: the dashboard shows it when the runner has it.
    */
   transcript?(ref: Json): Promise<string | null>;
+  /**
+   * The same conversation as turns, with tool calls and results whole (the
+   * text form may cut them short); `null` where the runner cannot read it.
+   * Optional: the dashboard falls back to `transcript`.
+   */
+  conversation?(ref: Json): Promise<Conversation | null>;
 }
+
+export type ConversationItem =
+  | { kind: "text"; text: string }
+  | { kind: "call"; name: string; input: Json }
+  | { kind: "result"; text: string; error: boolean };
+
+/** Turns of a conversation, oldest first. `at`: when the turn began (ISO), where known. */
+export type Conversation = { who: "you" | "agent"; at: string | null; items: ConversationItem[] }[];

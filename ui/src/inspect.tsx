@@ -274,18 +274,69 @@ function PartText({ part, prev }: { part: PromptPart; prev: PromptPart | undefin
   );
 }
 
+type Turn = { who: "you" | "agent"; at: string | null; items: ({ kind: "text"; text: string } | { kind: "call"; name: string; input: Json } | { kind: "result"; text: string; error: boolean })[] };
+
+/** One item of a turn, the same whether it came from the conversation file or from ais's text. */
+interface TxItem {
+  kind: "text" | "call" | "result";
+  /** The one line the closed item shows. */
+  head: string;
+  /** All of it, shown when opened; a string is sniffed for JSON and markdown. */
+  body: unknown;
+  error?: boolean;
+  /** ais's text form cut it to one line: there is no more to show. */
+  cut?: boolean;
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** A tool call's line: its name and the argument that says most (a command, a path, a pattern), else its JSON. */
+function callHead(name: string, input: Json): string {
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    for (const k of ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"]) {
+      const v = input[k];
+      if (typeof v === "string") return `${name} ${oneLine(v)}`;
+    }
+  }
+  return `${name} ${oneLine(JSON.stringify(input))}`;
+}
+
+function fromTurns(turns: Turn[]): { who: string; at: string; items: TxItem[] }[] {
+  return turns.map((t) => ({
+    who: t.who,
+    at: t.at ? new Date(t.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "",
+    items: t.items.map((it): TxItem => {
+      if (it.kind === "text") return { kind: "text", head: "", body: it.text };
+      if (it.kind === "call") {
+        const cmd = it.input && typeof it.input === "object" && !Array.isArray(it.input) && Object.keys(it.input).length === 1 && typeof it.input["command"] === "string" ? it.input["command"] : null;
+        return { kind: "call", head: callHead(it.name, it.input), body: cmd ?? it.input };
+      }
+      return { kind: "result", head: oneLine(it.text) || "(no output)", body: it.text, error: it.error };
+    }),
+  }));
+}
+
+function fromText(text: string): { who: string; at: string; items: TxItem[] }[] | null {
+  return (
+    parseTranscript(text)?.map((b) => ({
+      ...b,
+      items: b.items.map((it): TxItem => ({ kind: it.kind, head: oneLine(it.text), body: it.text, cut: it.kind !== "text" && it.text.endsWith("…") })),
+    })) ?? null
+  );
+}
+
 /** A session's conversation, as its runner tells it; refreshed every few seconds while the session runs. */
 export function TranscriptView({ sessionId, live }: { sessionId: string; live: boolean }) {
-  const [text, setText] = useState<string | null | undefined>(undefined);
+  const [res, setRes] = useState<{ text: string | null; turns?: Turn[] | null } | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [raw, setRaw] = useState(false);
   useEffect(() => {
     let stop = false;
     const load = () =>
-      api<{ text: string | null }>(`/api/sessions/${sessionId}/transcript`).then(
+      api<{ text: string | null; turns?: Turn[] | null }>(`/api/sessions/${sessionId}/transcript`).then(
         (r) => {
           if (stop) return;
-          setText(r.text);
+          setRes(r);
           setError(null);
         },
         (e: unknown) => {
@@ -300,14 +351,17 @@ export function TranscriptView({ sessionId, live }: { sessionId: string; live: b
     };
   }, [sessionId, live]);
   if (error) return <p className="error px-4">{error}</p>;
-  if (text === undefined) return <p className="muted px-4">loading…</p>;
-  if (text === null) return <p className="muted px-4">No transcript yet.</p>;
-  const blocks = parseTranscript(text);
+  if (res === undefined) return <p className="muted px-4">loading…</p>;
+  const { text, turns } = res;
+  if (text === null && !turns?.length) return <p className="muted px-4">No transcript yet.</p>;
+  const blocks = turns?.length ? fromTurns(turns) : text === null ? null : fromText(text);
   return (
     <div className="flex flex-col gap-2 px-4 py-3">
-      <label className="flex items-center gap-1.5 self-end text-xs text-muted">
-        <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> raw text
-      </label>
+      {text !== null && (
+        <label className="flex items-center gap-1.5 self-end text-xs text-muted">
+          <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> raw text
+        </label>
+      )}
       {raw || blocks === null ? (
         <pre className="transcript !m-0">{text}</pre>
       ) : (
@@ -320,14 +374,17 @@ export function TranscriptView({ sessionId, live }: { sessionId: string; live: b
             {b.items.map((it, j) =>
               it.kind === "text" ? (
                 <div key={j} className="tx-text">
-                  {it.text}
+                  <Rich value={it.body} compact={b.who === "you"} />
                 </div>
               ) : (
-                <details key={j} className={it.kind === "call" ? "tx-call" : "tx-result"}>
+                <details key={j} className={`${it.kind === "call" ? "tx-call" : "tx-result"} ${it.error ? "tx-error" : ""}`}>
                   <summary>
-                    <span className="tx-arrow">{it.kind === "call" ? "→" : "←"}</span> {it.text.split("\n")[0]}
+                    <span className="tx-arrow">{it.kind === "call" ? "→" : it.error ? "✗" : "←"}</span> {it.head}
                   </summary>
-                  {it.text.includes("\n") && <pre>{it.text}</pre>}
+                  <div className="tx-body">
+                    {typeof it.body === "string" && it.kind === "call" ? <pre>{it.body}</pre> : <Rich value={it.body} compact />}
+                    {it.cut && <p className="text-xs text-muted">The runner kept only this much of it.</p>}
+                  </div>
                 </details>
               ),
             )}

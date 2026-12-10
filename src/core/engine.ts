@@ -30,7 +30,7 @@ import type { AttentionItem, DocumentRecord, EventRecord, RoutineRecord, Session
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
-import type { AgentSpec } from "../ports/runner.ts";
+import type { AgentSpec, Conversation } from "../ports/runner.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
 
@@ -325,6 +325,14 @@ export class Engine {
     const runner = this.d.registry.runners.get(session.runner);
     const text = runner?.transcript ? await runner.transcript(session.ref) : null;
     return { session, text };
+  }
+
+  /** The session's conversation as turns, tool calls and results whole; null where the runner cannot tell. */
+  async conversation(sessionId: string): Promise<Conversation | null> {
+    const session = this.d.store.sessions.get(sessionId);
+    if (!session) throw new NotFound(`no session ${sessionId}`);
+    const runner = this.d.registry.runners.get(session.runner);
+    return runner?.conversation ? await runner.conversation(session.ref) : null;
   }
 
   /**

@@ -179,7 +179,12 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   });
 
   /** Body by kind: approval { decision, comment }, input { values }, review { decision, comment, threads }. */
-  app.get<{ Params: { id: string } }>("/api/sessions/:id/transcript", (req) => d.engine.transcript(req.params.id));
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/transcript", async (req) => {
+    const t = await d.engine.transcript(req.params.id);
+    // The turns are a richer view of the same conversation; failing to read them leaves the text.
+    const turns = await d.engine.conversation(req.params.id).catch(() => null);
+    return { ...t, turns };
+  });
   app.get<{ Params: { id: string } }>("/api/sessions/:id/prompt", (req) => {
     const p = d.queries.sessionPrompt(req.params.id);
     if (!p) throw new NotFound(`unknown session: ${req.params.id}`);

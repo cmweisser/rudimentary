@@ -318,7 +318,13 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .tx-result summary { color: var(--muted); }
 .tx-arrow { color: var(--accent); font-weight: 700; }
 .tx-result .tx-arrow { color: var(--muted); }
-.tx-call pre, .tx-result pre { margin: 4px 0 2px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }
+.tx-call pre, .tx-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }
+.tx-body { margin: 4px 0 2px; font-family: var(--font-sans); }
+.tx-body > pre { margin: 0; font: 12px/1.5 var(--font-mono); }
+.tx-call[open] > summary, .tx-result[open] > summary { white-space: normal; overflow-wrap: anywhere; }
+.tx-error summary, .tx-error .tx-arrow { color: var(--bad); }
+.tx-text .rich > .markdown { background: transparent; padding: 0; max-height: none; }
+.tx-text .rich > pre { background: transparent; padding: 0; font: inherit; max-height: none; }
 .data-diff { border-collapse: collapse; width: 100%; }
 .data-diff td { padding: 3px 8px 3px 0; vertical-align: top; border-top: 1px solid var(--line); }
 .data-diff td:first-child { white-space: nowrap; }

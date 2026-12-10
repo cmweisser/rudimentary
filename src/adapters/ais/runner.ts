@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { Json } from "../../core/json.ts";
-import { ModelUnavailableError, type AgentRunner, type AgentSpec, type SessionStatus } from "../../ports/runner.ts";
+import { ModelUnavailableError, type AgentRunner, type AgentSpec, type Conversation, type SessionStatus } from "../../ports/runner.ts";
+import { parseConversation } from "./transcript.ts";
 import type { Clock, Exec, FileSystem, Notifier } from "../../ports/system.ts";
 
 /** The slice of `ais state` this adapter reads. Unknown fields are ignored. */
@@ -257,6 +258,25 @@ export class AisRunner implements AgentRunner {
     if (full.code === 0 && full.stdout.trim()) return full.stdout;
     const log = await this.o.exec.run(bin, ["log", ref.id], { timeoutMs: 20_000 });
     return log.code === 0 && log.stdout.trim() ? log.stdout : null;
+  }
+
+  /**
+   * `ais log <id> --full --path`: the conversation files themselves (claude or
+   * pi JSONL), read whole. Null when ais names no such file, e.g. a headless
+   * run that only has its log.
+   */
+  async conversation(raw: Json): Promise<Conversation | null> {
+    const ref = refSchema.parse(raw);
+    if (!ref.id) return null;
+    const res = await this.o.exec.run(this.o.bin ?? "ais", ["log", ref.id, "--full", "--path"], { timeoutMs: 20_000 });
+    if (res.code !== 0) return null;
+    const paths = res.stdout
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.endsWith(".jsonl"));
+    if (paths.length === 0) return null;
+    const files = await Promise.all(paths.map((p) => readOr(this.o.fs, p)));
+    return parseConversation(files.join("\n"));
   }
 
   private byPane(sessions: AisSession[], ref: Ref): AisSession | undefined {

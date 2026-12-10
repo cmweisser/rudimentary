@@ -74,7 +74,7 @@ export function parseTranscript(text: string): TranscriptBlock[] | null {
       if (line.trim()) return null;
       continue;
     }
-    const tool = /^\s{0,4}(→|←) ?(.*)$/.exec(line);
+    const tool = /^\s{0,4}(→|←|✗) ?(.*)$/.exec(line);
     if (tool) {
       b.items.push({ kind: tool[1] === "→" ? "call" : "result", text: tool[2] ?? "" });
       continue;
