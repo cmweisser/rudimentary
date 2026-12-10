@@ -411,3 +411,11 @@ nav .switch-item { color: var(--text); padding: 6px 8px; }
 .markdown code { font-size: 12px; background: var(--chip); padding: 0 3px; border-radius: 3px; }
 .markdown pre code { background: transparent; padding: 0; }
 .markdown input[type="checkbox"] { margin: 0 4px 0 0; vertical-align: -1px; }
+
+/* A "⋯" menu of actions. */
+.menu { position: relative; display: inline-block; }
+.menu-button { padding: 2px 8px; line-height: 1.2; font-size: 14px; }
+.menu-button.on { border-color: var(--accent); }
+.menu-list { position: fixed; z-index: 40; min-width: 11rem; display: flex; flex-direction: column; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
+.menu-list button { border: 0; background: none; text-align: left; padding: 5px 10px; font-size: 13px; border-radius: 5px; white-space: nowrap; }
+.menu-list button:hover:not(:disabled) { background: var(--chip); }

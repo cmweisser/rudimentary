@@ -185,3 +185,68 @@ export function Disclosure({ summary, children, open: initial = false }: { summa
     </div>
   );
 }
+
+export interface MenuItem {
+  label: ReactNode;
+  onSelect: () => void;
+  disabled?: boolean;
+  title?: string;
+}
+
+/** A small "⋯" button that opens a list of actions; a click outside or Escape closes it. */
+export function Menu({ items, label = "⋯", title = "actions" }: { items: (MenuItem | null | false)[]; label?: ReactNode; title?: string }) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
+  const shown = items.filter((x): x is MenuItem => Boolean(x));
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      setOpen(false);
+    };
+    const gone = () => setOpen(false);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", close);
+    // Placed against the window (so no scrolling table clips it): a scroll would leave it behind.
+    window.addEventListener("scroll", gone, true);
+    window.addEventListener("resize", gone);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("scroll", gone, true);
+      window.removeEventListener("resize", gone);
+    };
+  }, [open]);
+  if (shown.length === 0) return null;
+  return (
+    <span className="menu" onMouseDown={(e) => e.stopPropagation()}>
+      <button className={`ghost menu-button ${open ? "on" : ""}`} aria-haspopup="menu" aria-expanded={open} title={title}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt({ top: r.bottom + 4, right: window.innerWidth - r.right });
+          setOpen(!open);
+        }}
+      >
+        {label}
+      </button>
+      {open && (
+        <span className="menu-list" role="menu" style={at}>
+          {shown.map((it, i) => (
+            <button
+              key={i}
+              role="menuitem"
+              disabled={it.disabled}
+              title={it.title}
+              onClick={() => {
+                setOpen(false);
+                it.onSelect();
+              }}
+            >
+              {it.label}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}

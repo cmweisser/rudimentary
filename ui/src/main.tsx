@@ -20,12 +20,12 @@ import {
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
-import { ArtifactBody, InspectProvider, JsonValue, OpenButton, TranscriptView } from "./inspect.tsx";
+import { ArtifactBody, InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
 import { SchemaView } from "./schema.tsx";
-import { ago, Badge, Card, Copy, Disclosure, StateBadge, useAction, useLive } from "./ui.tsx";
+import { ago, Badge, Card, Copy, copyText, Disclosure, Menu, StateBadge, useAction, useLive } from "./ui.tsx";
 import "@fontsource-variable/inter";
 import "./style.css";
 import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
@@ -541,13 +541,66 @@ function CapacityPage() {
   );
 }
 
+/** A routine's agent sessions; each row's actions in one menu, the transcript opened below the table. */
+function SessionsCard({ sessions }: { sessions: Session[] }) {
+  const inspect = useInspect();
+  const [takeOver, takeError, takeBusy] = useAction();
+  const [transcriptOf, setTranscriptOf] = useState<string | null>(null);
+  return (
+    <Card title="Agent sessions">
+      <table>
+        <tbody>
+          {sessions.map((s) => (
+            <tr key={s.id} className={transcriptOf === s.id ? "selected" : ""}>
+              <td>
+                {s.description}
+                {s.forkOf && <span className="muted small"> · fork</span>}
+              </td>
+              <td className="small">
+                <ModelLabel s={s} />
+              </td>
+              <td className="small">
+                <UsageLabel s={s} />
+              </td>
+              <td>
+                <Badge status={s.status} /> {s.exitCode !== null && <span className="muted">exit {s.exitCode}</span>}
+              </td>
+              <td>{s.attention ?? <span className="muted">{s.mode}</span>}</td>
+              <td className="muted small whitespace-nowrap">{ago(s.startedAt)}</td>
+              <td className="text-right">
+                <Menu
+                  items={[
+                    inspect && { label: "prompt", onSelect: () => inspect.open({ kind: "session", id: s.id, tab: "prompt" }) },
+                    { label: transcriptOf === s.id ? "hide transcript" : "transcript", onSelect: () => setTranscriptOf(transcriptOf === s.id ? null : s.id) },
+                    s.status === "ended" && {
+                      label: "take over",
+                      disabled: takeBusy || sessions.some((x) => x.status !== "ended"),
+                      title: "continue this conversation in an interactive session (a tmux window), then send the turn signal to hand back",
+                      onSelect: () => takeOver(() => api(`/api/sessions/${s.id}/takeover`, {})),
+                    },
+                    s.attachHint !== null && {
+                      label: s.status === "ended" ? "copy resume command" : "copy attach command",
+                      title: s.attachHint,
+                      onSelect: () => void copyText(s.attachHint ?? ""),
+                    },
+                  ]}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {takeError && <p className="error">{takeError}</p>}
+      {transcriptOf && <TranscriptView sessionId={transcriptOf} live={sessions.find((s) => s.id === transcriptOf)?.status !== "ended"} />}
+    </Card>
+  );
+}
+
 function RoutinePage({ id }: { id: string }) {
   const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
   const [run, actionError, busy] = useAction();
-  const [takeOver, takeError, takeBusy] = useAction();
   const [force, setForce] = useState("");
   const [doc, setDoc] = useState<{ name: string; version: number } | null>(null);
-  const [transcriptOf, setTranscriptOf] = useState<string | null>(null);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const r = data.routine;
@@ -706,56 +759,7 @@ function RoutinePage({ id }: { id: string }) {
         </Card>
       )}
 
-      {data.sessions.length > 0 && (
-        <Card title="Agent sessions">
-          <table>
-            <tbody>
-              {data.sessions.map((s) => (
-                <tr key={s.id} className={transcriptOf === s.id ? "selected" : ""}>
-                  <td>
-                    {s.description}
-                    {s.forkOf && <span className="muted small"> · fork</span>}
-                  </td>
-                  <td className="small">
-                    <ModelLabel s={s} />
-                  </td>
-                  <td className="small">
-                    <UsageLabel s={s} />
-                  </td>
-                  <td>
-                    <Badge status={s.status} /> {s.exitCode !== null && <span className="muted">exit {s.exitCode}</span>}
-                  </td>
-                  <td>{s.attention ?? <span className="muted">{s.mode}</span>}</td>
-                  <td className="whitespace-nowrap">
-                    <OpenButton what={{ kind: "session", id: s.id, tab: "prompt" }} label="prompt" />
-                    <button className={transcriptOf === s.id ? "primary" : "ghost"} onClick={() => setTranscriptOf(transcriptOf === s.id ? null : s.id)}>
-                      transcript
-                    </button>
-                  </td>
-                  <td>
-                    {s.status === "ended" && (
-                      <button
-                        className="ghost"
-                        disabled={takeBusy || data.sessions.some((x) => x.status !== "ended")}
-                        title="continue this conversation in an interactive session (a tmux window), then send the turn signal to hand back"
-                        onClick={() => takeOver(() => api(`/api/sessions/${s.id}/takeover`, {}))}
-                      >
-                        take over
-                      </button>
-                    )}
-                  </td>
-                  <td title={s.status === "ended" ? "take over: resume this conversation in a terminal" : "follow it in a terminal"}>
-                    {s.attachHint && <Copy text={s.attachHint} />}
-                  </td>
-                  <td className="muted small">{ago(s.startedAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {takeError && <p className="error">{takeError}</p>}
-          {transcriptOf && <TranscriptView sessionId={transcriptOf} live={data.sessions.find((s) => s.id === transcriptOf)?.status !== "ended"} />}
-        </Card>
-      )}
+      {data.sessions.length > 0 && <SessionsCard sessions={data.sessions} />}
 
       <div className="grid2">
         <Card title="Input">
