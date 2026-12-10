@@ -12,6 +12,7 @@ import type {
   SessionRecord,
   WaitRecord,
 } from "../core/model.ts";
+import type { PromptPart } from "../core/prompt.ts";
 
 /**
  * Driven port: durable storage. Synchronous on purpose: the engine relies on
@@ -33,8 +34,11 @@ export interface Store {
     adopt(space: string): number;
   };
   history: {
-    append(e: Omit<HistoryEntry, "id">): void;
+    /** `data`: the routine's data as it is at this entry (kept for starts and transitions: what the next state receives). */
+    append(e: Omit<HistoryEntry, "id">, data?: Json): void;
     list(routineId: string, limit?: number): HistoryEntry[];
+    /** The data kept with a routine's entries, by entry id. Entries from before this was kept have none. */
+    data(routineId: string): Map<number, Json>;
   };
   journal: {
     get(routineId: string, visit: number, key: string): JournalEntry | undefined;
@@ -72,6 +76,9 @@ export interface Store {
     get(id: string): SessionRecord | undefined;
     update(id: string, patch: Partial<Omit<SessionRecord, "id" | "routineId">>): void;
     list(filter?: { routineId?: string; open?: boolean }): SessionRecord[];
+    /** The prompt a session was started with, in parts (kept apart from the record: it can be long). */
+    setPrompt(id: string, parts: PromptPart[]): void;
+    prompt(id: string): PromptPart[] | null;
   };
   schedules: {
     get(name: string): ScheduleRecord | undefined;

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AgentStart, ArtifactRef, StateContext, StateDef, Uses, RetryPolicy } from "./define.ts";
 import type { Duration } from "./duration.ts";
 import type { Json } from "./json.ts";
-import { renderPrompt } from "./prompt.ts";
+import { joinPrompts, renderParts, type PromptInput } from "./prompt.ts";
 import { agentTurn, type CrashRetry } from "./turns.ts";
 import type { ModelChoice } from "../ports/runner.ts";
 
@@ -81,13 +81,13 @@ export interface LoopRole<S extends string, I, D> {
   runner?: string;
   /** Round 1 continues an earlier session instead of starting a new one, e.g. the maker of a cheaper loop. */
   from?: { resume: string } | { fork: string };
-  /** Round 1's prompt. */
-  prompt: (t: LoopTurn<S, I, D>) => string;
+  /** Round 1's prompt: text, or a `Prompt` with parts (`renderParts`) for the dashboard. */
+  prompt: (t: LoopTurn<S, I, D>) => PromptInput;
   /**
    * Later rounds' prompt, in the same conversation. Maker default: the
    * checker's critique, to address. Checker default: `prompt` again.
    */
-  next?: (t: LoopTurn<S, I, D>) => string;
+  next?: (t: LoopTurn<S, I, D>) => PromptInput;
   /** After its signal, how long a batch turn may take to exit. Default 10m. */
   settle?: Duration;
   /** Maker only: what it sends at the end of each turn, instead of `{ summary }`. */
@@ -277,13 +277,17 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     const write = maker.output
       ? `Write this JSON to \`${mFile}\`:\n\n${maker.output.format.trim()}\n`
       : `Write \`{"summary": "<what you did, and anything the reviewer should know>"}\` to \`${mFile}\`.`;
-    const mProtocol = renderPrompt(MAKER_PROTOCOL, { file: mFile, signal: ctx.signalCommand(mSignal), write });
+    const mProtocol = renderParts("rudimentary: maker protocol", MAKER_PROTOCOL, { file: mFile, signal: ctx.signalCommand(mSignal), write });
     const mText =
-      round === 1 ? maker.prompt(turn()) : maker.next ? maker.next(turn()) : renderPrompt(DEFAULT_REVISE, { previous: round - 1, critique: critique ?? "" });
+      round === 1
+        ? maker.prompt(turn())
+        : maker.next
+          ? maker.next(turn())
+          : renderParts("rudimentary: revise", DEFAULT_REVISE, { previous: round - 1, critique: { value: critique ?? "", source: critiqueSource(rounds) } });
     const mStart: AgentStart = {
       ...role(maker),
       description: `${label}${makerName} r${String(round)}`,
-      prompt: mText + mProtocol,
+      prompt: joinPrompts(mText, mProtocol),
       tags: { loop: name, role: "maker", round: String(round) },
       ...(round === 1 ? fromOf(maker) : { resume: required(makerSession) }),
       ...(round === 1 && !maker.from ? place(maker) : {}),
@@ -308,7 +312,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     const cFile = file(`r${String(round)}-verdict.json`);
     const cCritique = file(`r${String(round)}-critique.md`);
     const cSignal = `${name}-checker-${String(round)}`;
-    const cProtocol = renderPrompt(CHECKER_PROTOCOL, {
+    const cProtocol = renderParts("rudimentary: checker protocol", CHECKER_PROTOCOL, {
       round,
       maxRounds: def.maxRounds,
       final,
@@ -321,7 +325,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     const cStart: AgentStart = {
       ...role(checker),
       description: `${label}${checkerName} r${String(round)}`,
-      prompt: cText + cProtocol,
+      prompt: joinPrompts(cText, cProtocol),
       tags: { loop: name, role: "checker", round: String(round) },
       ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),
     };
@@ -347,7 +351,7 @@ async function turnWithNudge<S extends string, I, D, T>(
   start: AgentStart,
   signal: string,
   schema: z.ZodType<T>,
-  protocol: string,
+  protocol: PromptInput,
   settle: Duration | undefined,
   crashRetry: CrashRetry | false | undefined,
 ): Promise<{ session: string; value: T | null }> {
@@ -358,7 +362,7 @@ async function turnWithNudge<S extends string, I, D, T>(
   const again = await agentTurn(ctx, {
     ...role(start),
     description: `${start.description} (nudge)`,
-    prompt: NUDGE + protocol,
+    prompt: joinPrompts(renderParts("rudimentary: nudge", NUDGE, {}), protocol),
     resume: first.session,
     ...(start.tags === undefined ? {} : { tags: start.tags }),
     signal,
@@ -389,6 +393,12 @@ function place<S extends string, I, D>(r: LoopRole<S, I, D>): Pick<AgentStart, "
 function fromOf<S extends string, I, D>(r: LoopRole<S, I, D>): Pick<AgentStart, "resume" | "fork"> {
   if (!r.from) return {};
   return "resume" in r.from ? { resume: r.from.resume } : { fork: r.from.fork };
+}
+
+/** The artifact the last critique is, for a prompt part's source. */
+export function critiqueSource(rounds: readonly LoopRound[]): string {
+  const c = rounds.findLast((r) => r.checker)?.checker?.critique;
+  return c ? `artifact ${c.name} v${String(c.version)}` : "the checker's last critique";
 }
 
 function required(id: string | null): string {

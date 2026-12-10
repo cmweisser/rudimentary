@@ -13,6 +13,7 @@ import type {
   SessionRecord,
   WaitRecord,
 } from "../../core/model.ts";
+import type { PromptPart } from "../../core/prompt.ts";
 import type { Store } from "../../ports/store.ts";
 
 const SCHEMA = `
@@ -55,6 +56,9 @@ CREATE TABLE IF NOT EXISTS leases (
   acquired_at INTEGER NOT NULL, released_at INTEGER);
 CREATE INDEX IF NOT EXISTS leases_pool ON leases(pool, released_at);
 CREATE INDEX IF NOT EXISTS leases_routine ON leases(routine_id, released_at);
+CREATE TABLE IF NOT EXISTS history_data (history_id INTEGER PRIMARY KEY, routine_id TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS history_data_routine ON history_data(routine_id);
+CREATE TABLE IF NOT EXISTS session_prompts (session_id TEXT PRIMARY KEY, parts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS documents (
   routine_id TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL,
   PRIMARY KEY (routine_id, name, version));
@@ -309,10 +313,13 @@ export class SqliteStore implements Store {
   };
 
   history: Store["history"] = {
-    append: (e) => {
-      this.run(`INSERT INTO history (routine_id, at, kind, from_state, to_state, message, by) VALUES (?,?,?,?,?,?,?)`,
-        e.routineId, e.at, e.kind, e.from, e.to, e.message, e.by);
+    append: (e, data) => {
+      const r = this.db.prepare(`INSERT INTO history (routine_id, at, kind, from_state, to_state, message, by) VALUES (?,?,?,?,?,?,?)`)
+        .run(e.routineId, e.at, e.kind, e.from, e.to, e.message, e.by);
+      if (data !== undefined) this.run(`INSERT INTO history_data (history_id, routine_id, data) VALUES (?,?,?)`, Number(r.lastInsertRowid), e.routineId, j(data));
     },
+    data: (routineId) =>
+      new Map(this.all(`SELECT history_id, data FROM history_data WHERE routine_id = ?`, routineId).map((r) => [num(r["history_id"]), pj(r["data"])])),
     list: (routineId, limit = 500) =>
       this.all(`SELECT * FROM history WHERE routine_id = ? ORDER BY id DESC LIMIT ?`, routineId, limit).map(
         (r): HistoryEntry => ({
@@ -468,6 +475,13 @@ export class SqliteStore implements Store {
       if (f.open) where.push("status != 'ended'");
       const sql = `SELECT * FROM sessions ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY started_at DESC LIMIT 500`;
       return this.all(sql, ...params).map(this.session);
+    },
+    setPrompt: (id, parts) => {
+      this.run(`INSERT OR REPLACE INTO session_prompts (session_id, parts) VALUES (?,?)`, id, JSON.stringify(parts));
+    },
+    prompt: (id) => {
+      const r = this.one(`SELECT parts FROM session_prompts WHERE session_id = ?`, id);
+      return r ? (JSON.parse(str(r["parts"])) as PromptPart[]) : null;
     },
   };
 

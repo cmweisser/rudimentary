@@ -3,6 +3,7 @@ import type { Duration } from "./duration.ts";
 import type { Json } from "./json.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord, SessionRecord } from "./model.ts";
+import type { PromptInput } from "./prompt.ts";
 import type { AgentRunner, AgentSpec } from "../ports/runner.ts";
 import type { ExecResult } from "../ports/system.ts";
 
@@ -229,7 +230,13 @@ export interface Waits {
  * its directory, with `prompt` as the next message. A resumed session runs
  * on the same runner as the one it continues.
  */
-export type AgentStart = Omit<AgentSpec, "resume" | "fork"> & {
+export type AgentStart = Omit<AgentSpec, "resume" | "fork" | "prompt"> & {
+  /**
+   * The first message: text, or a `Prompt` with parts (`renderParts`,
+   * `joinPrompts`), which the dashboard shows with the template's text and
+   * the filled-in values told apart. The agent gets the text either way.
+   */
+  prompt?: PromptInput;
   runner?: string;
   resume?: string;
   /**

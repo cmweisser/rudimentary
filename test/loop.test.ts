@@ -162,6 +162,27 @@ describe("critiqueLoop", () => {
     expect(record.rounds).toHaveLength(2);
     expect(JSON.parse(rt.store.documents.get(id, "strong/record")?.body ?? "{}")).toMatchObject({ outcome: "approve" });
     expect(rt.store.history.list(id).some((h) => h.kind === "transition" && h.to === "strong" && h.message === "cheap: reject")).toBe(true);
+    // Each session keeps its prompt in parts: the role's text, then the loop's protocol; a default revision names its critique.
+    const parts = (n: number) => rt.store.sessions.prompt(s(n)?.id ?? "") ?? [];
+    expect(parts(1)[0]).toEqual({ text: "Do: add retries" });
+    expect(parts(1).slice(1).every((p) => p.template === "rudimentary: maker protocol")).toBe(true);
+    expect(parts(1).some((p) => p.var === "signal" && p.text.includes("cheap-maker-1"))).toBe(true);
+    expect(parts(3).find((p) => p.var === "critique")).toEqual({
+      text: "Use exponential backoff.",
+      template: "rudimentary: revise",
+      var: "critique",
+      source: "artifact cheap/critique v1",
+    });
+    expect(rt.queries.sessionPrompt(s(2)?.id ?? "")).toMatchObject({ resumes: null, forkOf: null });
+
+    // Every move keeps the data the next state receives.
+    const moves = rt.queries.moves(id) ?? [];
+    expect(moves.map((m) => [m.from, m.to, m.visit])).toEqual([
+      ["cheap", "strong", 1],
+      ["strong", "pr", 2],
+    ]);
+    expect(moves[0]).toMatchObject({ reason: "cheap: reject", received: {}, sent: {} });
+    expect(rt.queries.visits(id, "strong")?.[0]).toMatchObject({ enteredData: {}, leftData: {} });
   });
 
   it("survives a restart mid-loop without starting anything twice", async () => {

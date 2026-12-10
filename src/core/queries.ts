@@ -117,6 +117,7 @@ export class Queries {
     const documents = this.store.documents.list(id);
     const attention = this.store.attention.list({ routineId: id });
     const waitVisit = new Map(waits.map((w) => [w.id, w.visit]));
+    const kept = this.store.history.data(id);
     const out = entries.map((e, i) => {
       const visit = i + 1;
       const leave = entries[i + 1];
@@ -134,6 +135,9 @@ export class Queries {
         leftTo: leave?.to ?? null,
         leftBecause: leave?.message ?? null,
         leftBy: leave?.by ?? null,
+        /** The data as the visit got it, and as it left it (null: from before data was kept). */
+        enteredData: kept.get(e.id) ?? null,
+        leftData: leave ? (kept.get(leave.id) ?? null) : null,
         endedAt: end,
         history: between,
         journal: journal.filter((j) => j.visit === visit),
@@ -144,6 +148,44 @@ export class Queries {
       };
     });
     return state === undefined ? out : out.filter((v) => v.state === state);
+  }
+
+  /**
+   * Every move along an edge (`from` → `to`; either left out: all), oldest
+   * first: who made it and why, the data the state it left had received, and
+   * the data it handed on. Data is null for moves from before it was kept.
+   */
+  moves(id: string, from?: string, to?: string) {
+    if (!this.store.routines.get(id)) return undefined;
+    const history = this.store.history.list(id, 1_000_000).reverse();
+    const entries = history.filter((h) => h.kind === "start" || h.kind === "transition");
+    const kept = this.store.history.data(id);
+    return entries.flatMap((e, i) => {
+      if (e.kind !== "transition") return [];
+      if ((from !== undefined && e.from !== from) || (to !== undefined && e.to !== to)) return [];
+      const before = entries[i - 1];
+      return [
+        {
+          id: e.id,
+          at: e.at,
+          from: e.from,
+          to: e.to,
+          reason: e.message,
+          by: e.by,
+          /** The visit that left: visit n is the n-th entry. */
+          visit: i,
+          received: before ? (kept.get(before.id) ?? null) : null,
+          sent: kept.get(e.id) ?? null,
+        },
+      ];
+    });
+  }
+
+  /** The prompt a session started with, in parts, and which conversation it continues. */
+  sessionPrompt(sessionId: string) {
+    const s = this.store.sessions.get(sessionId);
+    if (!s) return undefined;
+    return { parts: this.store.sessions.prompt(sessionId), resumes: s.resumes, forkOf: s.forkOf, takeover: s.takeover };
   }
 
   document(routineId: string, name: string, version?: number) {

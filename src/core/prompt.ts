@@ -26,3 +26,84 @@ export function renderPrompt(template: string, vars: Record<string, PromptValue>
     return v === null ? "" : String(v);
   });
 }
+
+/**
+ * One stretch of a prompt and where it came from: text of a template
+ * (`template`), a value filled into one (`template` and `var`), or text with no
+ * template (neither). `source` says where a value came from, when the code
+ * that filled it knows: "artifact plan/critique v3", "file brief.md".
+ */
+export interface PromptPart {
+  text: string;
+  template?: string;
+  var?: string;
+  source?: string;
+}
+
+/**
+ * A prompt that remembers its parts, so the dashboard can show which text is
+ * the template and which was filled in. Plain JSON; agents get its text.
+ */
+export interface Prompt {
+  readonly parts: readonly PromptPart[];
+}
+
+/** What every place that takes a prompt accepts: plain text, or a prompt with parts. */
+export type PromptInput = string | Prompt;
+
+/** A value for `renderParts`: plain, or with where it came from. */
+export type PartValue = PromptValue | { value: PromptValue; source: string };
+
+export function isPrompt(p: unknown): p is Prompt {
+  return typeof p === "object" && p !== null && Array.isArray((p as { parts?: unknown }).parts);
+}
+
+/** The text an agent gets. */
+export function promptText(p: PromptInput): string {
+  return typeof p === "string" ? p : p.parts.map((x) => x.text).join("");
+}
+
+/** The parts of a prompt; plain text is one part with no template. */
+export function promptParts(p: PromptInput): PromptPart[] {
+  return typeof p === "string" ? (p ? [{ text: p }] : []) : p.parts.filter((x) => x.text !== "").map((x) => ({ ...x }));
+}
+
+/** Prompts and texts one after the other, as one prompt. */
+export function joinPrompts(...pieces: PromptInput[]): Prompt {
+  return { parts: pieces.flatMap(promptParts) };
+}
+
+/**
+ * `renderPrompt` that keeps the parts: the template's own text is tagged with
+ * `name`, each filled-in value with `name` and its variable. Same rules and
+ * errors as `renderPrompt`.
+ */
+export function renderParts(name: string, template: string, vars: Record<string, PartValue>): Prompt {
+  const plain: Record<string, PromptValue> = {};
+  const sources: Record<string, string> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    if (v !== null && typeof v === "object") {
+      plain[k] = v.value;
+      sources[k] = v.source;
+    } else plain[k] = v;
+  }
+  // Sections first, with the same rules: render with a marker per placeholder, then split on the markers.
+  const MARK = "\u0000";
+  const marked = renderPrompt(
+    template.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_m, k: string) => `${MARK}${k}${MARK}`),
+    plain,
+  );
+  const parts: PromptPart[] = [];
+  const bits = marked.split(MARK);
+  for (const [i, bit] of bits.entries()) {
+    if (i % 2 === 0) {
+      if (bit) parts.push({ text: bit, template: name });
+      continue;
+    }
+    if (!(bit in plain) || plain[bit] === undefined) throw new Error(`prompt: no value for {{${bit}}}`);
+    const v = plain[bit];
+    const text = v === null ? "" : String(v);
+    if (text) parts.push({ text, template: name, var: bit, ...(sources[bit] ? { source: sources[bit] } : {}) });
+  }
+  return { parts };
+}

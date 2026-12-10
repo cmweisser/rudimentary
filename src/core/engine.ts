@@ -25,10 +25,12 @@ import type {
 import { parseDuration, type Duration } from "./duration.ts";
 import { field, isRecord, toJson, type Json } from "./json.ts";
 import { matches } from "./match.ts";
+import { promptParts, promptText } from "./prompt.ts";
 import type { AttentionItem, DocumentRecord, EventRecord, RoutineRecord, SessionRecord, WaitRecord } from "./model.ts";
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
+import type { AgentSpec } from "../ports/runner.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
 
@@ -211,7 +213,7 @@ export class Engine {
       };
       store.routines.insert(r);
       store.journal.put({ routineId: r.id, visit: 1, key: "__seq", result: store.events.lastSeq(), at: now });
-      store.history.append({ routineId: r.id, at: now, kind: "start", from: null, to: r.state, message: "started", by });
+      store.history.append({ routineId: r.id, at: now, kind: "start", from: null, to: r.state, message: "started", by }, r.data);
       return { routine: r, created: true };
     });
     if (result.created) {
@@ -742,7 +744,9 @@ export class Engine {
       this.d.store.leases.release(r.id, now, { scope: "visit" });
       this.d.store.routines.update(r.id, { state: to, visit: r.visit + 1, attempts: 0, error: null, progress: null, updatedAt: now });
       this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: "__seq", result: this.d.store.events.lastSeq(), at: now });
-      this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by });
+      // What the next state receives: the data as the visit left it.
+      const data = this.d.store.routines.get(r.id)?.data ?? r.data;
+      this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by }, data);
     });
     this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by }, "engine", { space: r.space });
     this.scheduleAdmit();
@@ -1166,7 +1170,10 @@ class Ctx implements StateContext<string, unknown, unknown> {
         if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${source} ran on ${prev.runner}, not ${runnerName}`);
         runner = this.d.registry.runner(prev.runner);
       }
-      const ref = await runner.start(prev === undefined ? rest : resume !== undefined ? { ...rest, resume: prev.ref } : { ...rest, fork: prev.ref });
+      const { prompt: given, ...place } = rest;
+      const text = given === undefined ? undefined : promptText(given);
+      const base: AgentSpec = { ...place, ...(text === undefined ? {} : { prompt: text }) };
+      const ref = await runner.start(prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref });
       const now = this.d.clock.now();
       const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
       const s: SessionRecord = {
@@ -1195,6 +1202,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
         usage: null,
       };
       this.d.store.sessions.insert(s);
+      if (given !== undefined) this.d.store.sessions.setPrompt(s.id, promptParts(given));
       this.d.changes.emit({ kind: "session", id: s.id });
       return s.id;
     });

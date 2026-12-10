@@ -113,6 +113,12 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     return v;
   });
 
+  app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/routines/:id/moves", (req) => {
+    const m = d.queries.moves(req.params.id, req.query.from || undefined, req.query.to || undefined);
+    if (!m) throw new NotFound(`unknown routine: ${req.params.id}`);
+    return m;
+  });
+
   app.post("/api/routines", async (req, reply) => {
     const b = startBody.parse(req.body);
     const res = d.engine.start(
@@ -169,6 +175,11 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
 
   /** Body by kind: approval { decision, comment }, input { values }, review { decision, comment, threads }. */
   app.get<{ Params: { id: string } }>("/api/sessions/:id/transcript", (req) => d.engine.transcript(req.params.id));
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/prompt", (req) => {
+    const p = d.queries.sessionPrompt(req.params.id);
+    if (!p) throw new NotFound(`unknown session: ${req.params.id}`);
+    return p;
+  });
   /** Continue an ended session's conversation interactively (in tmux, for the ais runner); returns the new session. */
   app.post<{ Params: { id: string } }>("/api/sessions/:id/takeover", async (req) => ({ session: await d.engine.takeOver(req.params.id, by(req)) }));
 

@@ -382,6 +382,31 @@ instead of reaching the agent. Values are strings, numbers, booleans or
 renderPrompt("Round {{round}} of {{max}}.{{#final}} Decide now: approve or reject.{{/final}}", { round: 3, max: 3, final: true });
 ```
 
+**Prompts with parts.** Wherever a prompt goes (`agent.start`, `agentTurn`,
+a loop role's `prompt` and `next`), a `PromptInput` is accepted: a string, or
+a `Prompt`, `{ parts: PromptPart[] }`, where a `PromptPart` is `{ text,
+template?, var?, source? }`. The agent gets the text either way; the parts
+are kept with the session (`GET /api/sessions/:id/prompt`), and the
+dashboard shows the template's text apart from the values filled into it,
+each with its variable and, when the code says, where it came from.
+
+- `renderParts(name, template, vars)` is `renderPrompt` that keeps the
+  parts: the template's text is tagged `name`, each value `name` and its
+  variable. A value may be a `PartValue`: plain, or `{ value, source }`
+  (`source`: "artifact plan/critique v3", "file brief.md").
+- `joinPrompts(...pieces)` puts prompts and strings one after the other.
+- `promptText(p)` is the text, `promptParts(p)` the parts (a string is one
+  part with no template), `isPrompt(x)` tells a `Prompt` from anything else.
+
+`critiqueLoop` keeps its own additions apart: the protocols, the default
+revision request and the nudge are parts of templates named
+`rudimentary: …`, and the critique in a revision request names its artifact
+(`critiqueSource(rounds)` gives that label for your own `next`).
+
+```ts
+prompt: (t) => joinPrompts(renderParts("plan-check", tpl.check, { summary: { value: t.summary ?? "", source: "the planner's summary" } }), "\n")
+```
+
 **Turns.** `resume` is the id of an earlier session (what `agent.start`
 returned): the new session continues that conversation, in its directory
 (its worktree included), with `prompt` as the next message. `cwd`,
@@ -1126,7 +1151,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `SessionUsage`, `TurnSpec`, `TurnResult`, `CrashRetry`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
 | `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
-| `Sessions`, `SessionInfo`, `PromptValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
+| `Sessions`, `SessionInfo`, `PromptValue`, `PromptInput`, `Prompt`, `PromptPart`, `PartValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
 | `JobDef`, `JobContext`, `JobInstance` | [Jobs](#jobs) |
@@ -1137,5 +1162,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `critiqueLoop`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `renderParts`, `joinPrompts`, `promptText`, `promptParts`, `isPrompt`, `critiqueLoop`, `critiqueSource`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.
