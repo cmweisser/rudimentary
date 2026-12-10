@@ -30,4 +30,13 @@ describe("prompts with parts", () => {
     expect(promptParts(p).map((x) => x.template ?? null)).toEqual(["a", "a", null, "b"]);
     expect(promptParts("hi")).toEqual([{ text: "hi" }]);
   });
+
+  it("is its text where a string is expected, and plain JSON", () => {
+    const p = renderParts("t", "Hi {{x}}", { x: "you" });
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string, @typescript-eslint/restrict-template-expressions -- what this test is about
+    expect(`${p}!`).toBe("Hi you!");
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string, @typescript-eslint/restrict-plus-operands -- what this test is about
+    expect("> " + p).toBe("> Hi you");
+    expect(JSON.parse(JSON.stringify(p))).toEqual({ parts: [{ text: "Hi ", template: "t" }, { text: "you", template: "t", var: "x" }] });
+  });
 });

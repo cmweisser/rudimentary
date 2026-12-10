@@ -68,9 +68,22 @@ export function promptParts(p: PromptInput): PromptPart[] {
   return typeof p === "string" ? (p ? [{ text: p }] : []) : p.parts.filter((x) => x.text !== "").map((x) => ({ ...x }));
 }
 
+/**
+ * A `Prompt` made here: plain JSON (`{ parts }`), and used where a string is
+ * expected (`note + prompt`, a template literal) it is its text, so mixing
+ * it into text loses the parts, never the words.
+ */
+function made(parts: PromptPart[]): Prompt {
+  const p: Prompt = { parts };
+  const text = () => parts.map((x) => x.text).join("");
+  Object.defineProperty(p, "toString", { value: text, enumerable: false });
+  Object.defineProperty(p, Symbol.toPrimitive, { value: text, enumerable: false });
+  return p;
+}
+
 /** Prompts and texts one after the other, as one prompt. */
 export function joinPrompts(...pieces: PromptInput[]): Prompt {
-  return { parts: pieces.flatMap(promptParts) };
+  return made(pieces.flatMap(promptParts));
 }
 
 /**
@@ -105,5 +118,5 @@ export function renderParts(name: string, template: string, vars: Record<string,
     const text = v === null ? "" : String(v);
     if (text) parts.push({ text, template: name, var: bit, ...(sources[bit] ? { source: sources[bit] } : {}) });
   }
-  return { parts };
+  return made(parts);
 }
