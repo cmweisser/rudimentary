@@ -20,6 +20,7 @@ import {
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
+import { ArtifactBody, InspectProvider, OpenButton, TranscriptView } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
@@ -334,36 +335,6 @@ function FailureItem({ item }: { item: Attention }) {
   );
 }
 
-/** A session's conversation, as its runner tells it; refreshed every few seconds while the session runs. */
-function Transcript({ sessionId, live }: { sessionId: string; live: boolean }) {
-  const [text, setText] = useState<string | null | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let stop = false;
-    const load = () =>
-      api<{ text: string | null }>(`/api/sessions/${sessionId}/transcript`).then(
-        (r) => {
-          if (stop) return;
-          setText(r.text);
-          setError(null);
-        },
-        (e: unknown) => {
-          if (!stop) setError(e instanceof Error ? e.message : String(e));
-        },
-      );
-    void load();
-    const timer = live ? setInterval(() => void load(), 4000) : undefined;
-    return () => {
-      stop = true;
-      if (timer) clearInterval(timer);
-    };
-  }, [sessionId, live]);
-  if (error) return <p className="error">{error}</p>;
-  if (text === undefined) return <p className="muted">loading…</p>;
-  if (text === null) return <p className="muted">No transcript yet.</p>;
-  return <pre className="transcript">{text}</pre>;
-}
-
 function SessionItem({ s }: { s: Session & { routine: Routine | null } }) {
   return (
     <article className="attention">
@@ -576,8 +547,10 @@ function RoutinePage({ id }: { id: string }) {
   const st = data.workflow?.states.find((s) => s.name === r.state);
   const open = r.status === "active" || r.status === "failed";
   const move = (to: string, forced: boolean) => run(() => api(`/api/routines/${id}/transition`, { to, force: forced }));
+  const titles = new Map(data.workflow?.states.map((x) => [x.name, x.title]));
+  const stateTitle = (x: string | null) => (x === null ? "—" : (titles.get(x) ?? x));
   return (
-    <>
+    <InspectProvider routineId={r.id} sessions={data.sessions} stateTitle={stateTitle}>
       <div className="page-head">
         <a href={to("/")} className="muted">
           ← dashboard
@@ -737,7 +710,8 @@ function RoutinePage({ id }: { id: string }) {
                     <Badge status={s.status} /> {s.exitCode !== null && <span className="muted">exit {s.exitCode}</span>}
                   </td>
                   <td>{s.attention ?? <span className="muted">{s.mode}</span>}</td>
-                  <td>
+                  <td className="whitespace-nowrap">
+                    <OpenButton what={{ kind: "session", id: s.id, tab: "prompt" }} label="prompt" />
                     <button className={transcriptOf === s.id ? "primary" : "ghost"} onClick={() => setTranscriptOf(transcriptOf === s.id ? null : s.id)}>
                       transcript
                     </button>
@@ -763,7 +737,7 @@ function RoutinePage({ id }: { id: string }) {
             </tbody>
           </table>
           {takeError && <p className="error">{takeError}</p>}
-          {transcriptOf && <Transcript sessionId={transcriptOf} live={data.sessions.find((s) => s.id === transcriptOf)?.status !== "ended"} />}
+          {transcriptOf && <TranscriptView sessionId={transcriptOf} live={data.sessions.find((s) => s.id === transcriptOf)?.status !== "ended"} />}
         </Card>
       )}
 
@@ -804,7 +778,7 @@ function RoutinePage({ id }: { id: string }) {
           </table>
         </Card>
       )}
-    </>
+    </InspectProvider>
   );
 }
 
@@ -919,40 +893,6 @@ function artifactTitle(d: DocumentVersion): string {
   return [d.state === null ? null : `written in ${d.state} (visit ${String(d.visit)})`, new Date(d.createdAt).toLocaleString(), ...meta, `sha256 ${d.sha256.slice(0, 12)}`]
     .filter(Boolean)
     .join("\n");
-}
-
-function ArtifactBody({ d }: { d: DocumentVersion | undefined }) {
-  if (!d) return null;
-  const meta = Object.entries(d.meta).filter(([k]) => k !== "file");
-  let json: unknown = undefined;
-  if (/^\s*[[{]/.test(d.body)) {
-    try {
-      json = JSON.parse(d.body);
-    } catch {
-      json = undefined;
-    }
-  }
-  return (
-    <div className="pad-y">
-      <p className="muted small">
-        {d.name} v{d.version}
-        {d.state !== null && <> · {d.state}</>}
-        {meta.map(([k, v]) => (
-          <span key={k}>
-            {" "}
-            · {k} {typeof v === "string" ? v : JSON.stringify(v)}
-          </span>
-        ))}
-      </p>
-      {json === undefined ? (
-        <div className="markdown">
-          <Markdown>{d.body}</Markdown>
-        </div>
-      ) : (
-        <pre>{JSON.stringify(json, null, 2)}</pre>
-      )}
-    </div>
-  );
 }
 
 /** Versions grouped by artifact name, in the order the names first appear. */

@@ -156,6 +156,7 @@ export function StateMap({
   highlight = null,
   onHoverState,
   onSelectState,
+  onSelectMove,
   selected = null,
   progress = null,
   legend = false,
@@ -172,6 +173,8 @@ export function StateMap({
   onHoverState?: (name: string | null) => void;
   /** Makes the states clickable: the one clicked (again: null). */
   onSelectState?: (name: string | null) => void;
+  /** Makes the moves (edges) clickable. */
+  onSelectMove?: (from: string, to: string) => void;
   /** The state whose details are shown. */
   selected?: string | null;
   /** Explain the boxes and arrows under the map. */
@@ -293,6 +296,12 @@ export function StateMap({
           const used = traversed?.has(moveKey(e.from, e.to));
           return <path key={moveKey(e.from, e.to)} d={e.d} className={edgeClass(e)} markerEnd={`url(#${id}${lit(e) ? "-lit" : used ? "-used" : ""})`} />;
         })}
+        {onSelectMove &&
+          edges.map((e) => (
+            <path key={`hit${moveKey(e.from, e.to)}`} d={e.d} className="edge-hit" onClick={() => onSelectMove(e.from, e.to)}>
+              <title>{`${e.from} → ${e.to}: what was handed on`}</title>
+            </path>
+          ))}
         {[...nodes.values()].map((n) => {
           const cls = [
             "node",

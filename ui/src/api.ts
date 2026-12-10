@@ -252,6 +252,9 @@ export interface Visit {
   leftBy: string | null;
   /** When the routine finished in this visit (a terminal state, or cancelled). */
   endedAt: number | null;
+  /** The data as the visit got it, and as it left it; null from before data was kept (or, for leftData, still here). */
+  enteredData: Json | null;
+  leftData: Json | null;
   history: RoutineDetail["history"];
   journal: { key: string; result: Json; at: number }[];
   waits: { id: string; key: string; kind: string; topic: string | null; spec: Json; status: string; result: Json; progress: Json; createdAt: number; resolvedAt: number | null }[];

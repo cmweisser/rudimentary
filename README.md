@@ -47,6 +47,7 @@ open http://127.0.0.1:7317
 | Jira | `rudimentary/modules/jira`: a REST client (read, transition, comment, create, link) and a `jira-issues` poller |
 | "Needs you" | one queue for documents to review (comments on lines, approve / rework), forms to fill in, failed routines (retry / cancel) and agent sessions that sent an unseen notification |
 | pools | concurrency and rate limits (`limit`, `perHour`, `perDay`, per-workspace families) that states hold while they run; queued routines show why they wait |
+| inspecting a routine | click a state for what happened inside it, one visit at a time (‹ ›), as a timeline with each session's prompt and transcript and each artifact a click away; click a move or an arrow for the data it handed on. A prompt made with `renderParts` shows the template's text apart from each value filled in (its variable, and where it came from) |
 | spaces | several projects in one instance: each space has its own routines, events, triggers and pool limits, sees global events but never another space's, and gets its own view in the dashboard next to an overview of all of them ([docs/design-spaces.md](docs/design-spaces.md)) |
 | security | code is loaded only from disk (config and modules); the API accepts data (inputs, decisions, events on topics marked `external`), binds to localhost, and takes `RUDIMENTARY_TOKEN` for a bearer token |
 

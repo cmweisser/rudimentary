@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { progressText, type RoutineDetail, type Workflow } from "./api.ts";
 import { type Highlight, moveKey, StateMap } from "./statemap.tsx";
 import { duration } from "./names.ts";
+import { useInspect } from "./inspect.tsx";
 import { StatePanel } from "./statepanel.tsx";
 import { ago, Card } from "./ui.tsx";
 
@@ -45,6 +46,7 @@ const COLS = "grid grid-cols-[1.5rem_minmax(0,1fr)_auto] sm:grid-cols-[2.25rem_m
 
 function Row({ step, title, hl, onHover }: { step: Step; title: (s: string | null) => string; hl: Highlight; onHover: (h: Highlight) => void }) {
   const { e, n, stayed } = step;
+  const inspect = useInspect();
   const isMove = e.kind === "transition";
   const on = touches(e, hl);
   const dim = hl !== null && !on;
@@ -56,11 +58,12 @@ function Row({ step, title, hl, onHover }: { step: Step; title: (s: string | nul
   if (isMove || e.kind === "start") {
     return (
       <li
-        className={`${COLS} cursor-default rounded-md px-2 py-1.5 transition-[background-color,opacity] ${
+        className={`${COLS} ${isMove && inspect ? "cursor-pointer" : "cursor-default"} rounded-md px-2 py-1.5 transition-[background-color,opacity] ${
           on ? "bg-[color-mix(in_oklab,var(--hl)_18%,transparent)]" : "hover:bg-chip"
         } ${dim ? "opacity-40" : ""}`}
         onMouseEnter={() => onHover(isMove ? { kind: "move", from: e.from ?? "", to: e.to ?? "" } : { kind: "state", name: e.to ?? "" })}
         onMouseLeave={() => onHover(null)}
+        {...(isMove && inspect && e.from && e.to ? { onClick: () => inspect.open({ kind: "move", from: e.from ?? "", to: e.to ?? "", visit: n ?? undefined }), title: "what this move handed on" } : {})}
       >
         <span className="text-right font-mono text-xs text-muted">{n === null ? "" : String(n)}</span>
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
@@ -106,6 +109,7 @@ function Row({ step, title, hl, onHover }: { step: Step; title: (s: string | nul
 export function Journey({ wf, routine, history }: { wf: Workflow | null; routine: RoutineDetail["routine"]; history: Entry[] }) {
   const [hl, setHl] = useState<Highlight>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const inspect = useInspect();
   const list = useRef<HTMLOListElement>(null);
   const all = steps(history);
   const traversed = new Map<string, number>();
@@ -128,7 +132,7 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
       right={
         <span className="text-xs text-muted">
           {moves} move{moves === 1 ? "" : "s"}
-          <span className="hidden sm:inline"> · hover a step or a state; click a state for what happened inside</span>
+          <span className="hidden sm:inline"> · hover a step or a state; click a state for what happened inside, a move or an arrow for what it handed on</span>
         </span>
       }
     >
@@ -144,6 +148,7 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
               highlight={hl}
               onHoverState={(name) => setHl(name ? { kind: "state", name } : null)}
               onSelectState={setSelected}
+              {...(inspect ? { onSelectMove: (from: string, to: string) => inspect.open({ kind: "move", from, to }) } : {})}
               selected={selected}
               legend
             />

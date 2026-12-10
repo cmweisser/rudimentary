@@ -293,6 +293,45 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .reply-declined { border-left-color: var(--warn); }
 .reply-question { border-left-color: var(--accent); }
 .transcript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; margin: 12px 14px; }
+/* a session's prompt: the template's text plain, filled-in values marked, the workflow engine's own protocol dimmed */
+.prompt-view { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--font-mono); background: var(--code); border-radius: 6px; padding: 10px 12px; }
+.prompt-template { display: block; margin: 10px 0 2px; font: 600 10px/1.4 var(--font-sans); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 6px; }
+.prompt-template:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.prompt-var { background: color-mix(in oklab, var(--accent) 13%, transparent); border-radius: 3px; box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--accent) 45%, transparent); }
+.prompt-var-dim { background: color-mix(in oklab, var(--muted) 12%, transparent); box-shadow: none; }
+.prompt-var-name { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 3px; font: 600 10px/1.5 var(--font-sans); color: var(--accent-text); background: var(--accent); vertical-align: 1px; white-space: nowrap; }
+.prompt-var-dim .prompt-var-name { background: var(--muted); }
+.prompt-var details { display: inline; }
+.prompt-var details summary { display: inline; cursor: pointer; color: var(--muted); }
+.prompt-protocol { color: var(--muted); }
+/* a transcript in blocks */
+.tx-block { border: 1px solid var(--line); border-left-width: 3px; border-radius: 6px; padding: 6px 10px; display: flex; flex-direction: column; gap: 4px; }
+.tx-you { border-left-color: var(--accent); background: color-mix(in oklab, var(--accent) 5%, transparent); }
+.tx-agent { border-left-color: var(--ok); }
+.tx-other { border-left-color: var(--muted); }
+.tx-head { display: flex; gap: 8px; align-items: baseline; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.tx-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.tx-you .tx-text { font: 12px/1.55 var(--font-mono); max-height: 24rem; overflow: auto; }
+.tx-call, .tx-result { font: 12px/1.5 var(--font-mono); }
+.tx-call summary, .tx-result summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-call summary { color: var(--text); }
+.tx-result summary { color: var(--muted); }
+.tx-arrow { color: var(--accent); font-weight: 700; }
+.tx-result .tx-arrow { color: var(--muted); }
+.tx-call pre, .tx-result pre { margin: 4px 0 2px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }
+.data-diff { border-collapse: collapse; width: 100%; }
+.data-diff td { padding: 3px 8px 3px 0; vertical-align: top; border-top: 1px solid var(--line); }
+.data-diff td:first-child { white-space: nowrap; }
+/* what happened inside a visit, as a table */
+.timeline { width: 100%; border-collapse: collapse; font-size: 13px; }
+.timeline td { padding: 3px 8px 3px 0; vertical-align: top; border-top: 1px solid var(--line); }
+.timeline td.t { white-space: nowrap; font: 11px/1.9 var(--font-mono); color: var(--muted); width: 1%; }
+.timeline td.k { white-space: nowrap; width: 1%; }
+.timeline td.w { overflow-wrap: anywhere; }
+.timeline td.a { white-space: nowrap; text-align: right; width: 1%; }
+.timeline tr.quiet td.w { color: var(--muted); }
+/* the state map's edges take clicks on a wider, invisible stroke */
+.state-graph .edge-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; pointer-events: stroke; }
 tr.selected td { background: var(--code); }
 
 /* spaces: a colour per space (--space), set inline from the config */
