@@ -8,6 +8,7 @@ import type {
   HistoryEntry,
   JournalEntry,
   LeaseRecord,
+  RoutineControl,
   RoutineRecord,
   ScheduleRecord,
   SessionRecord,
@@ -85,6 +86,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["documents", "state", "TEXT"],
   ["documents", "visit", "INTEGER"],
   ["documents", "meta", "TEXT NOT NULL DEFAULT '{}'"],
+  ["routines", "control", "TEXT NOT NULL DEFAULT 'null'"],
 ];
 
 /** Filled in once, when the column is added, for rows from before it. */
@@ -100,6 +102,13 @@ const num = (v: unknown): number => Number(v);
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" || typeof v === "bigint" ? v.toString() : "");
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : str(v));
+
+/** A routine's control as stored; anything else (null for rows from before it) is none. */
+function control(v: Json): RoutineControl {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return { step: false, breakpoints: [] };
+  const bp = v["breakpoints"];
+  return { step: v["step"] === true, breakpoints: Array.isArray(bp) ? bp.filter((x): x is string => typeof x === "string") : [] };
+}
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -182,6 +191,7 @@ export class SqliteStore implements Store {
     parentId: strOrNull(r["parent_id"]),
     space: strOrNull(r["space"]),
     progress: pj(r["progress"] ?? "null"),
+    control: control(pj(r["control"] ?? "null")),
     createdAt: num(r["created_at"]),
     updatedAt: num(r["updated_at"]),
   });
@@ -277,7 +287,7 @@ export class SqliteStore implements Store {
       return r && this.routine(r);
     },
     update: (id, p) => {
-      this.patch("routines", "id", id, p, ["input", "data", "progress"]);
+      this.patch("routines", "id", id, p, ["input", "data", "progress", "control"]);
     },
     list: (f = {}) => {
       const where: string[] = [];

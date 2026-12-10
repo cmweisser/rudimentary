@@ -30,9 +30,24 @@ export interface RoutineRecord {
   space: string | null;
   /** Where the current state says it is (`ctx.progress`); null when it said nothing. Cleared on every move. */
   progress: Json;
+  /** Pausing set from the dashboard: hold before every move, or before moves into some states. */
+  control: RoutineControl;
   createdAt: number;
   updatedAt: number;
 }
+
+/**
+ * When a routine stops to let a person decide. `step`: before every move the
+ * workflow makes; `breakpoints`: before a move into one of these states. A
+ * held routine has chosen its next state and waits to be continued, or moved
+ * elsewhere by hand.
+ */
+export interface RoutineControl {
+  step: boolean;
+  breakpoints: string[];
+}
+
+export const NO_CONTROL: RoutineControl = { step: false, breakpoints: [] };
 
 export interface HistoryEntry {
   id: number;

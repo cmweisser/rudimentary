@@ -26,13 +26,20 @@ import { parseDuration, type Duration } from "./duration.ts";
 import { field, isRecord, toJson, type Json } from "./json.ts";
 import { matches } from "./match.ts";
 import { promptParts, promptText } from "./prompt.ts";
-import type { AttentionItem, DocumentRecord, EventRecord, RoutineRecord, SessionRecord, WaitRecord } from "./model.ts";
+import { NO_CONTROL, type AttentionItem, type DocumentRecord, type EventRecord, type RoutineControl, type RoutineRecord, type SessionRecord, type WaitRecord } from "./model.ts";
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
 import type { AgentSpec, Conversation } from "../ports/runner.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
+
+/** The wait a routine is held at before a move, in step mode or at a breakpoint. */
+const HOLD = "__hold";
+
+function holds(c: RoutineControl, to: string): boolean {
+  return c.step || c.breakpoints.includes(to);
+}
 
 /** Prefix of the description of a session started by `takeOver`. */
 const TAKE_OVER = "take over: ";
@@ -203,6 +210,7 @@ export class Engine {
         input: toJson(input),
         data: toJson(data),
         progress: null,
+        control: { ...NO_CONTROL },
         attempts: 0,
         error: null,
         priority: req.priority ?? 0,
@@ -414,6 +422,43 @@ export class Engine {
     const sp = this.d.registry.space(name);
     if (!sp) throw new Invalid(`unknown space: ${name}`);
     return sp.name;
+  }
+
+  /**
+   * Set when the routine stops for a person: before every move (`step`), or
+   * before moves into the `breakpoints`. A routine already held that no
+   * longer would be is let go at once.
+   */
+  setControl(id: string, patch: Partial<RoutineControl>, by: string): RoutineControl {
+    const r = this.mustGet(id);
+    const def = this.d.registry.workflow(r.workflow);
+    const unknown = (patch.breakpoints ?? []).filter((b) => !(b in def.states));
+    if (unknown.length) throw new Invalid(`unknown state: ${unknown.join(", ")}`);
+    const control: RoutineControl = { step: patch.step ?? r.control.step, breakpoints: [...new Set(patch.breakpoints ?? r.control.breakpoints)] };
+    const now = this.d.clock.now();
+    const said = [control.step ? "step mode" : null, control.breakpoints.length ? `breakpoints ${control.breakpoints.join(", ")}` : null].filter(Boolean).join(", ");
+    this.d.store.tx(() => {
+      this.d.store.routines.update(id, { control, updatedAt: now });
+      this.d.store.history.append({ routineId: id, at: now, kind: "log", from: null, to: null, message: said ? `pause on: ${said}` : "pausing off", by });
+    });
+    const held = this.held(r);
+    if (held && !holds(control, field(held.spec, "to"))) this.resolveWait(held.id, toJson({ by }));
+    this.changed(id);
+    return control;
+  }
+
+  /** Let a held routine make the move it chose. */
+  continue(id: string, by: string): void {
+    const r = this.mustGet(id);
+    const held = this.held(r);
+    if (!held) throw new Invalid("the routine is not held");
+    this.resolveWait(held.id, toJson({ by }));
+  }
+
+  /** The hold the current visit is stopped at, if any. */
+  private held(r: RoutineRecord): WaitRecord | undefined {
+    const w = this.d.store.waits.byKey(r.id, r.visit, HOLD);
+    return w?.status === "pending" ? w : undefined;
   }
 
   setPriority(id: string, priority: number, by: string): void {
@@ -647,6 +692,11 @@ export class Engine {
           if (h.patch) this.patchFromEvent(def, id, h, outcome.result);
           this.commit(this.mustGet(id), h.goto ?? r.state, reason, "workflow");
           continue;
+        }
+        if (holds(this.mustGet(id).control, outcome.t.to)) {
+          // Stopped for a person: Continue resolves this; a move by hand abandons the visit instead.
+          await this.park(ctx, HOLD, "hold", toJson({ from: r.state, to: outcome.t.to, reason: outcome.t.reason ?? "" }), {});
+          if (isAborted(signal)) return;
         }
         this.commit(this.mustGet(id), outcome.t.to, outcome.t.reason ?? "", "workflow");
       } catch (e) {

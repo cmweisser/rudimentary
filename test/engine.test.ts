@@ -352,3 +352,98 @@ describe("agent sessions", () => {
     expect(runner.started).toHaveLength(1);
   });
 });
+
+describe("pausing a routine: step mode and breakpoints", () => {
+  const steps = defineWorkflow({
+    name: "steps",
+    input: z.object({}),
+    initial: "wait",
+    states: {
+      wait: {
+        next: ["a"],
+        async run(ctx) {
+          await ctx.wait.signal("go");
+          return { to: "a", reason: "told to" };
+        },
+      },
+      a: { next: ["b", "c"], run: () => "b" },
+      b: { next: ["c"], run: () => "c" },
+      c: { next: ["done"], run: () => "done" },
+      done: { terminal: true },
+    },
+  });
+  const moves = (rt: Rt, id: string) =>
+    rt.store.history
+      .list(id)
+      .filter((h) => h.kind === "transition")
+      .map((h) => `${h.from}>${h.to}`)
+      .reverse();
+  /** Send "go" once the routine waits for it (a signal sent earlier is not seen). */
+  const go = async (rt: Rt, id: string) => {
+    await until(() => rt.store.waits.pending({ routineId: id }).some((w) => w.kind === "event"), "waiting for go");
+    rt.engine.signal(id, "go", {}, "test");
+  };
+  const heldAt = (rt: Rt, id: string) => {
+    const r = rt.store.routines.get(id);
+    const w = r && rt.store.waits.byKey(id, r.visit, "__hold");
+    return w?.status === "pending" ? w : undefined;
+  };
+
+  it("in step mode holds before every move the workflow makes, with the move it chose; continue makes it", async () => {
+    const rt = track(runtime(config(steps)));
+    rt.start();
+    const { routine } = rt.engine.start("steps", { input: {} }, "test");
+    rt.engine.setControl(routine.id, { step: true }, "test");
+    await go(rt, routine.id);
+    const first = await until(() => heldAt(rt, routine.id), "held before wait>a");
+    expect(first.spec).toEqual({ from: "wait", to: "a", reason: "told to" });
+    expect(rt.store.routines.get(routine.id)?.state).toBe("wait");
+
+    rt.engine.continue(routine.id, "test");
+    await until(() => heldAt(rt, routine.id)?.spec && rt.store.routines.get(routine.id)?.state === "a", "held in a");
+    expect(heldAt(rt, routine.id)?.spec).toMatchObject({ from: "a", to: "b" });
+
+    // Override: move by hand somewhere else; the hold is abandoned with the visit.
+    await rt.engine.transition(routine.id, "c", { by: "test" });
+    await until(() => rt.store.routines.get(routine.id)?.state === "c" && heldAt(rt, routine.id), "held in c");
+
+    // Step mode off lets the held move go, and nothing holds after it.
+    expect(rt.engine.setControl(routine.id, { step: false }, "test")).toEqual({ step: false, breakpoints: [] });
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    expect(moves(rt, routine.id)).toEqual(["wait>a", "a>c", "c>done"]);
+    expect(() => rt.engine.continue(routine.id, "test")).toThrow(/not held/);
+  });
+
+  it("holds only before moves into a breakpoint; unknown states are refused", async () => {
+    const rt = track(runtime(config(steps)));
+    rt.start();
+    const { routine } = rt.engine.start("steps", { input: {} }, "test");
+    expect(() => rt.engine.setControl(routine.id, { breakpoints: ["nope"] }, "test")).toThrow(/unknown state/);
+    rt.engine.setControl(routine.id, { breakpoints: ["c"] }, "test");
+    await go(rt, routine.id);
+    const held = await until(() => heldAt(rt, routine.id), "held before c");
+    expect(held.spec).toMatchObject({ from: "b", to: "c" });
+    expect(rt.store.routines.get(routine.id)?.control).toEqual({ step: false, breakpoints: ["c"] });
+    rt.engine.continue(routine.id, "test");
+    await until(() => rt.store.routines.get(routine.id)?.status === "done", "done");
+    expect(moves(rt, routine.id)).toEqual(["wait>a", "a>b", "b>c", "c>done"]);
+  });
+
+  it("a hold survives a restart: the visit replays to the same pause", async () => {
+    const dataDir = tempDir();
+    const rt = runtime(config(steps), { dataDir });
+    rt.start();
+    const { routine } = rt.engine.start("steps", { input: {} }, "test");
+    rt.engine.setControl(routine.id, { breakpoints: ["b"] }, "test");
+    await go(rt, routine.id);
+    await until(() => heldAt(rt, routine.id), "held before b");
+    await rt.stop();
+    const again = track(runtime(config(steps), { dataDir }));
+    again.start();
+    await until(() => heldAt(again, routine.id), "held again");
+    expect(again.store.routines.get(routine.id)?.state).toBe("a");
+    again.engine.continue(routine.id, "test");
+    await until(() => again.store.routines.get(routine.id)?.status === "done", "done");
+    expect(moves(again, routine.id)).toEqual(["wait>a", "a>b", "b>c", "c>done"]);
+  });
+});

@@ -44,6 +44,8 @@ export interface Routine {
   space: string | null;
   /** What the current state said about where it is (ctx.progress); null: nothing. */
   progress: Json;
+  /** When it stops for you: before every move, or before moves into these states. */
+  control: { step: boolean; breakpoints: string[] };
   createdAt: number;
   updatedAt: number;
   waiting: { id: string; kind: string; spec: Json; dueAt: number | null; progress: Json; since: number }[];

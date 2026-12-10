@@ -108,7 +108,20 @@ an agent session the state started is the same ended session again.
 **Run again from scratch** (`POST /api/routines/:id/rerun`, `engine.rerun`)
 enters the state anew, a new visit with an empty journal, so its agents start
 afresh; sessions of the old visit still running are stopped. It works on an
-active routine too (the routine page's Control).
+active routine too (the toolbar of the routine page's state machine).
+
+### Pausing: step mode and breakpoints
+
+A routine can stop for a person before it moves. In **step mode** it stops
+before every move its workflow makes; with a **breakpoint** on a state it
+stops before a move into that state. Set them on the routine page (the
+toolbar, and a state's panel) or with `POST /api/routines/:id/control`
+`{ step?, breakpoints? }` (`engine.setControl`). A held routine has finished
+its state and chosen where to go: the move shows on the map, and
+**Continue** (`POST /api/routines/:id/continue`) makes it. To go elsewhere,
+move it by hand instead (a state's **Move here**). The hold is a wait of the
+visit, so it survives a restart. Turning pausing off lets a held routine go
+on at once. Moves made by event handlers (`on`) do not stop.
 
 Return `ctx.go("review", "plan written")` instead of `"review"` to put a
 reason in the routine's history.

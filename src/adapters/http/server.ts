@@ -32,6 +32,7 @@ const startBody = z.object({
 });
 const transitionBody = z.object({ to: z.string(), force: z.boolean().optional(), reason: z.string().optional() });
 const priorityBody = z.object({ priority: z.number().int() });
+const controlBody = z.object({ step: z.boolean().optional(), breakpoints: z.array(z.string()).optional() });
 const overrideBody = z.object({
   pool: z.string(),
   limit: z.number().int().min(0).nullable().optional(),
@@ -163,6 +164,16 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   app.post<{ Params: { id: string } }>("/api/routines/:id/signal", (req) => {
     const b = signalBody.parse(req.body);
     d.engine.signal(req.params.id, b.name, b.data, by(req));
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/routines/:id/control", (req) => {
+    const b = controlBody.parse(req.body);
+    return d.engine.setControl(req.params.id, { ...(b.step === undefined ? {} : { step: b.step }), ...(b.breakpoints === undefined ? {} : { breakpoints: b.breakpoints }) }, by(req));
+  });
+
+  app.post<{ Params: { id: string } }>("/api/routines/:id/continue", (req) => {
+    d.engine.continue(req.params.id, by(req));
     return { ok: true };
   });
 
