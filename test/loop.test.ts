@@ -119,6 +119,9 @@ describe("critiqueLoop", () => {
     await act(rt, runner, id, 1, { summary: "added retries" });
     await until(() => (get()?.progress as { phase?: string } | null)?.phase === "judging", "judging");
     expect(get()?.progress).toEqual({ label: "cheap", round: 1, of: 2, phase: "judging" });
+    // Round 1 must list every blocking problem: later rounds may not block on new minor ones.
+    expect(runner.started[1]?.prompt).toContain("List every problem that blocks approval now");
+    expect(runner.started[1]?.prompt).not.toContain("Judge the work against your earlier critiques");
     await act(rt, runner, id, 2, { verdict: "revise", summary: "needs backoff" }, "Use exponential backoff.");
 
     // Round 2: the maker resumes its conversation with the critique.
@@ -131,6 +134,8 @@ describe("critiqueLoop", () => {
     await until(() => runner.started.length >= 4, "checker r2");
     expect(runner.resumed(4)).toBe("s2");
     expect(runner.started[3]?.prompt).toContain("final round");
+    expect(runner.started[3]?.prompt).toContain("Judge the work against your earlier critiques");
+    expect(runner.started[3]?.prompt).toContain('is not a reason to reject: approve, and list it under "Caveats"');
     expect(() => rt.engine.signal(id, "cheap-checker-2", { verdict: "revise", summary: "more" }, "test")).toThrow(/final round/);
     await act(rt, runner, id, 4, { verdict: "reject", summary: "still flaky" }, "Retries mask a real bug.");
 

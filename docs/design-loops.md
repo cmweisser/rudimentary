@@ -175,7 +175,12 @@ states: {
    `{ verdict: "approve" | "revise" | "reject", summary }`. The loop appends
    the protocol (where to write, how to signal, which verdicts are allowed)
    to the checker's prompt (round N of M; in the final round, that it must
-   decide), so the workflow's prompt only says what to judge.
+   decide), so the workflow's prompt only says what to judge. It also sets
+   the bar for later rounds: round 1 must list every blocking problem; from
+   round 2 on the checker judges against its earlier critiques and blocks
+   only on points still open, problems the revision introduced, or serious
+   errors. Minor issues it notices late go under "Caveats" in an approving
+   critique, not into another round or a reject.
 4. `revise` goes to the next round. In the final round `revise` is refused
    (the signal fails and tells the agent so): the checker must decide.
 

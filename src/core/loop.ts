@@ -175,11 +175,13 @@ Then stop.`;
 const CHECKER_PROTOCOL = `
 
 ---
-This is round {{round}} of {{maxRounds}}.{{#final}} It is the final round: you must decide now. Approve, or reject if the work does not meet the bar; asking for another revision is not possible.{{/final}}
+This is round {{round}} of {{maxRounds}}.{{^final}} List every problem that blocks approval now, not only the first ones you find: in the final round you may only reject for what you raised before, for problems a revision introduced, or for serious errors.{{/final}}{{#final}} It is the final round: you must decide now; asking for another revision is not possible.{{/final}}{{#later}}
+
+Judge the work against your earlier critiques. Reject only if a point you raised is still not resolved, the revision introduced a new problem, or you find a serious error that makes the work wrong or unusable. A minor issue you notice only now, in work you saw before, is not a reason to {{block}}: approve, and list it under "Caveats" in your critique so later steps can apply it.{{/later}}
 
 When you have checked the work:
 
-1. Write your critique to \`{{critique}}\` (Markdown). If you ask for changes, say exactly what must change and why: it is all the author will see. If you approve, say why it meets the bar.
+1. Write your critique to \`{{critique}}\` (Markdown). If you ask for changes, say exactly what must change and why: it is all the author will see. If you approve, say why it meets the bar, and list any caveats.
 2. Write \`{"verdict": "<verdict>", "summary": "<one paragraph>"}\` to \`{{file}}\`. The verdict is one of: {{verdicts}}.
 3. Run \`{{signal}} --data-file {{file}}\`. If it fails, the message says why: fix the file and run it again.
 
@@ -316,6 +318,8 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       round,
       maxRounds: def.maxRounds,
       final,
+      later: round > 1,
+      block: final ? "reject" : "ask for another round",
       critique: cCritique,
       file: cFile,
       signal: ctx.signalCommand(cSignal),
