@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { JsonCode, Md } from "./rich.tsx";
+import { waitLabel } from "./waits.ts";
 import {
   api,
   type Attention,
@@ -12,7 +13,6 @@ import {
   type ReviewSpec,
   type Routine,
   type RoutineDetail,
-  type DocumentVersion,
   progressText,
   type Session,
   type SpacesView,
@@ -20,7 +20,7 @@ import {
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { JsonForm } from "./forms.tsx";
-import { ArtifactBody, InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
+import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
@@ -45,43 +45,6 @@ function useRoute(): string[] {
 }
 
 /* ---------------------------------------------------------- components */
-
-function field(v: Json | undefined, key: string): string {
-  const x = v && typeof v === "object" && !Array.isArray(v) ? v[key] : undefined;
-  return typeof x === "string" ? x : "";
-}
-
-function waitLabel(w: Routine["waiting"][number]): string {
-  const spec = (w.spec ?? {}) as Record<string, Json>;
-  switch (w.kind) {
-    case "approval":
-      return "your decision";
-    case "input":
-      return "your answers";
-    case "review":
-      return "your review";
-    case "routine":
-      return `routine ${field(spec, "routineId")}`;
-    case "slot": {
-      const reason = field(w.progress ?? undefined, "reason");
-      const pos = w.progress && typeof w.progress === "object" && !Array.isArray(w.progress) ? w.progress["position"] : undefined;
-      return `a slot${typeof pos === "number" ? ` (#${String(pos)} in line)` : ""}${reason ? `: ${reason}` : ""}`;
-    }
-    case "manual":
-      return "a manual move";
-    case "timer":
-      return `timer, ${ago(w.dueAt)}`;
-    case "event": {
-      return spec["topic"] === "routine.signal" ? `signal “${field(spec["where"], "name")}”` : `event ${field(spec, "topic")}`;
-    }
-    case "session":
-      return "agent session to end";
-    case "file":
-      return `file ${field(spec, "path")}`;
-    default:
-      return w.kind;
-  }
-}
 
 /** An attention item's title: a link to its routine when it has one. */
 function Title({ text, routineId }: { text: string; routineId: string | undefined }) {
@@ -598,15 +561,9 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
 
 function RoutinePage({ id }: { id: string }) {
   const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
-  const [run, actionError, busy] = useAction();
-  const [force, setForce] = useState("");
-  const [doc, setDoc] = useState<{ name: string; version: number } | null>(null);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const r = data.routine;
-  const st = data.workflow?.states.find((s) => s.name === r.state);
-  const open = r.status === "active" || r.status === "failed";
-  const move = (to: string, forced: boolean) => run(() => api(`/api/routines/${id}/transition`, { to, force: forced }));
   const titles = new Map(data.workflow?.states.map((x) => [x.name, x.title]));
   const stateTitle = (x: string | null) => (x === null ? "—" : (titles.get(x) ?? x));
   return (
@@ -636,69 +593,6 @@ function RoutinePage({ id }: { id: string }) {
 
       <Journey wf={data.workflow} routine={r} history={data.history} />
 
-      <Card title="Control">
-        <div className="row">
-          {open && st?.next.map((n) => (
-            <button key={n} disabled={busy} onClick={() => move(n, false)}>
-              move to {n}
-            </button>
-          ))}
-          {r.status === "failed" && (
-            <button className="primary" disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/retry`, {}))}>
-              retry {r.state}
-            </button>
-          )}
-          {open && (
-            <button
-              disabled={busy}
-              title="enter the state anew: a new visit, nothing reused, its agents start afresh; sessions of this visit still running are stopped"
-              onClick={() => run(() => api(`/api/routines/${id}/rerun`, {}))}
-            >
-              run {r.state} again from scratch
-            </button>
-          )}
-          {open && (
-            <button disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/cancel`, {}))}>
-              cancel
-            </button>
-          )}
-          <span className="spacer" />
-          <select value={force} onChange={(e) => setForce(e.target.value)}>
-            <option value="">force move to…</option>
-            {data.workflow?.states.map((s) => (
-              <option key={s.name} value={s.name}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <button disabled={!force || busy} onClick={() => force && move(force, true)}>
-            force
-          </button>
-        </div>
-        {actionError && <p className="error">{actionError}</p>}
-        {r.waiting.length > 0 && (
-          <p>
-            Waiting on: <strong>{r.waiting.map(waitLabel).join(", ")}</strong>
-          </p>
-        )}
-        <div className="row">
-          <span className="small">
-            priority <strong>{r.priority}</strong>
-          </span>
-          {open && (
-            <>
-              <button className="ghost" disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/priority`, { priority: r.priority + 1 }))}>
-                raise
-              </button>
-              <button className="ghost" disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/priority`, { priority: r.priority - 1 }))}>
-                lower
-              </button>
-            </>
-          )}
-          {data.leases.length > 0 && <span className="small">holds {data.leases.map((l) => l.pool).join(", ")}</span>}
-        </div>
-      </Card>
-
       {data.attention
         .filter((a) => a.status === "open")
         .map((a) => (
@@ -725,37 +619,6 @@ function RoutinePage({ id }: { id: string }) {
       {data.children.length > 0 && (
         <Card title="Started by this routine">
           <RoutineTable routines={data.children} />
-        </Card>
-      )}
-
-      {data.documents.length > 0 && (
-        <Card title="Artifacts">
-          {byName(data.documents).map(([name, versions]) => (
-            <div key={name} className="row">
-              <span className="small">{name}</span>
-              {versions.map((d) => (
-                <button
-                  key={d.version}
-                  className={doc?.name === d.name && doc.version === d.version ? "primary" : "ghost"}
-                  title={artifactTitle(d)}
-                  onClick={() => setDoc(doc?.name === d.name && doc.version === d.version ? null : { name: d.name, version: d.version })}
-                >
-                  v{d.version}
-                </button>
-              ))}
-            </div>
-          ))}
-          {doc && <ArtifactBody d={data.documents.find((d) => d.name === doc.name && d.version === doc.version)} />}
-          {data.attention
-            .filter((a) => a.kind === "review" && a.status === "resolved")
-            .map((a) => {
-              const resp = (a.response ?? {}) as { decision?: string; version?: number; threads?: unknown[] };
-              return (
-                <p key={a.id} className="small">
-                  v{resp.version ?? "?"}: <strong>{resp.decision}</strong>, {resp.threads?.length ?? 0} comments
-                </p>
-              );
-            })}
         </Card>
       )}
 
@@ -907,19 +770,4 @@ function UsageLabel({ s }: { s: Session }) {
       {u.costUsd !== null && <> · ${u.costUsd < 0.01 ? u.costUsd.toFixed(3) : u.costUsd.toFixed(2)}</>}
     </span>
   );
-}
-
-/** Who wrote an artifact version, and what it said about it. */
-function artifactTitle(d: DocumentVersion): string {
-  const meta = Object.entries(d.meta).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-  return [d.state === null ? null : `written in ${d.state} (visit ${String(d.visit)})`, new Date(d.createdAt).toLocaleString(), ...meta, `sha256 ${d.sha256.slice(0, 12)}`]
-    .filter(Boolean)
-    .join("\n");
-}
-
-/** Versions grouped by artifact name, in the order the names first appear. */
-function byName(docs: DocumentVersion[]): [string, DocumentVersion[]][] {
-  const out = new Map<string, DocumentVersion[]>();
-  for (const d of docs) out.set(d.name, [...(out.get(d.name) ?? []), d]);
-  return [...out];
 }

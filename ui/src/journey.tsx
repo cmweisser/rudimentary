@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { progressText, type RoutineDetail, type Workflow } from "./api.ts";
+import { api, progressText, type Json, type RoutineDetail, type Workflow } from "./api.ts";
 import { type Highlight, moveKey, StateMap } from "./statemap.tsx";
 import { duration } from "./names.ts";
 import { useInspect } from "./inspect.tsx";
 import { StatePanel } from "./statepanel.tsx";
-import { ago, Card } from "./ui.tsx";
+import { ago, Card, Menu, useAction } from "./ui.tsx";
+import { waitLabel } from "./waits.ts";
 
 type Entry = RoutineDetail["history"][number];
 
@@ -119,6 +120,23 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
   const lastEntered = [...all].reverse().find(({ e }) => e.kind === "transition" || e.kind === "start")?.e.at ?? null;
   const open = routine.status === "active" || routine.status === "failed";
   const moves = all.filter((s) => s.n !== null).length;
+  const [act, actError, busy] = useAction();
+  const post = (path: string, body: object = {}) => act(() => api(`/api/routines/${routine.id}/${path}`, body));
+  const held = routine.waiting.find((w) => w.kind === "hold");
+  const proposed = held ? { from: str(held.spec, "from") || routine.state, to: str(held.spec, "to") } : null;
+  const canMove = new Set(open ? (wf?.states.find((x) => x.name === routine.state)?.next ?? []) : []);
+  const breakpoints = new Set(routine.control.breakpoints);
+  const setBreakpoint = (name: string, on: boolean) => post("control", { breakpoints: on ? [...breakpoints, name] : [...breakpoints].filter((b) => b !== name) });
+  const moveTo = (name: string) => {
+    if (proposed?.to === name) {
+      post("continue");
+      return;
+    }
+    const declared = canMove.has(name);
+    const why = open ? `${title(routine.state)} does not declare a move to ${title(name)}.` : `The routine is ${routine.status}; moving it reopens it.`;
+    if (!declared && !window.confirm(`${why} Force the move?`)) return;
+    post("transition", { to: name, force: !declared });
+  };
 
   // Start at the latest entry; the list reads oldest first.
   useEffect(() => {
@@ -136,6 +154,62 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
         </span>
       }
     >
+      <div className="journey-bar">
+        <label className="toggle" title="stop before every move the workflow makes, so you can continue it or move it elsewhere">
+          <input type="checkbox" checked={routine.control.step} disabled={busy} onChange={(e) => post("control", { step: e.target.checked })} /> step mode
+        </label>
+        {breakpoints.size > 0 && (
+          <span className="text-xs text-muted">
+            <span className="text-bad">●</span> {breakpoints.size} breakpoint{breakpoints.size === 1 ? "" : "s"}{" "}
+            <button className="linkish" disabled={busy} onClick={() => post("control", { breakpoints: [] })}>
+              clear
+            </button>
+          </span>
+        )}
+        {routine.waiting.length > 0 && !held && <span className="truncate text-xs text-muted">waiting on {routine.waiting.map(waitLabel).join(", ")}</span>}
+        <span className="flex-1" />
+        {routine.status === "failed" && (
+          <button className="primary" disabled={busy} onClick={() => post("retry")}>
+            retry {title(routine.state)}
+          </button>
+        )}
+        <span className="text-xs text-muted" title="higher goes first when routines queue for pool slots">
+          priority {routine.priority}
+        </span>
+        <Menu
+          title="more"
+          items={[
+            open && {
+              label: `run ${title(routine.state)} again from scratch`,
+              title: "enter the state anew: a new visit, nothing reused, its agents start afresh; sessions of this visit still running are stopped",
+              disabled: busy,
+              onSelect: () => post("rerun"),
+            },
+            open && { label: "raise priority", disabled: busy, onSelect: () => post("priority", { priority: routine.priority + 1 }) },
+            open && { label: "lower priority", disabled: busy, onSelect: () => post("priority", { priority: routine.priority - 1 }) },
+            open && {
+              label: <span className="text-bad">cancel the routine</span>,
+              disabled: busy,
+              onSelect: () => {
+                if (window.confirm("Cancel this routine? Its waits, pool slots and running agent sessions stop.")) post("cancel");
+              },
+            },
+          ]}
+        />
+      </div>
+      {held && proposed && (
+        <div className="hold-banner">
+          <span>
+            ⏸ Paused before moving <strong>{title(proposed.from)}</strong> → <strong>{title(proposed.to)}</strong>
+            {str(held.spec, "reason") && <span className="text-muted"> · {str(held.spec, "reason")}</span>}
+          </span>
+          <button className="primary" disabled={busy} onClick={() => post("continue")}>
+            continue to {title(proposed.to)}
+          </button>
+          <span className="text-xs text-muted">or click another state and move it there</span>
+        </div>
+      )}
+      {actError && <p className="error px-4">{actError}</p>}
       <div className="flex flex-col">
         {wf && (
           <div className="min-w-0">
@@ -150,11 +224,51 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
               onSelectState={setSelected}
               {...(inspect ? { onSelectMove: (from: string, to: string) => inspect.open({ kind: "move", from, to }) } : {})}
               selected={selected}
+              breakpoints={breakpoints}
+              canMove={canMove}
+              proposed={proposed}
               legend
             />
           </div>
         )}
-        {selected && <StatePanel routineId={routine.id} state={selected} wf={wf} onClose={() => setSelected(null)} />}
+        {selected && (
+          <StatePanel
+            routineId={routine.id}
+            state={selected}
+            wf={wf}
+            onClose={() => setSelected(null)}
+            actions={
+              <>
+                {selected === routine.state && open ? (
+                  <span className="text-xs text-muted">{proposed ? "the routine is held here" : "the routine is here"}</span>
+                ) : wf?.states.some((x) => x.name === selected) ? (
+                  <button
+                    className={proposed?.to === selected || canMove.has(selected) ? "primary" : ""}
+                    disabled={busy}
+                    title={canMove.has(selected) ? `a move ${title(routine.state)} declares` : "not a move the workflow declares: forced"}
+                    onClick={() => moveTo(selected)}
+                  >
+                    {proposed?.to === selected ? "continue here" : canMove.has(selected) ? "move here" : "force move here"}
+                  </button>
+                ) : null}
+                <button
+                  className="ghost"
+                  disabled={busy}
+                  title="stop the routine before it moves into this state"
+                  onClick={() => setBreakpoint(selected, !breakpoints.has(selected))}
+                >
+                  {breakpoints.has(selected) ? (
+                    <>
+                      <span className="text-bad">●</span> remove breakpoint
+                    </>
+                  ) : (
+                    "○ breakpoint"
+                  )}
+                </button>
+              </>
+            }
+          />
+        )}
         <div className="flex min-w-0 flex-col border-t border-line">
           <div className={`${COLS} hidden border-b border-line px-4 py-1.5 sm:grid text-[11px] font-medium uppercase tracking-wide text-muted`}>
             <span className="text-right">#</span>
@@ -187,3 +301,8 @@ export function Journey({ wf, routine, history }: { wf: Workflow | null; routine
     </Card>
   );
 }
+
+const str = (v: Json, key: string): string => {
+  const x = v && typeof v === "object" && !Array.isArray(v) ? v[key] : undefined;
+  return typeof x === "string" ? x : "";
+};

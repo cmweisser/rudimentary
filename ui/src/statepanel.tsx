@@ -261,7 +261,7 @@ function VisitView({ v, title, state }: { v: Visit; title: (s: string | null) =>
 }
 
 /** What happened inside one state of a routine: one visit at a time (the latest first), with its moves, steps, waits, sessions and artifacts. */
-export function StatePanel({ routineId, state, wf, onClose }: { routineId: string; state: string; wf: Workflow | null; onClose: () => void }) {
+export function StatePanel({ routineId, state, wf, onClose, actions }: { routineId: string; state: string; wf: Workflow | null; onClose: () => void; actions?: ReactNode }) {
   const { data, error } = useLive<Visit[]>(`/api/routines/${routineId}/visits?state=${encodeURIComponent(state)}`);
   const titles = new Map(wf?.states.map((s) => [s.name, s.title]));
   const title = (s: string | null) => (s === null ? "—" : (titles.get(s) ?? s));
@@ -277,6 +277,7 @@ export function StatePanel({ routineId, state, wf, onClose }: { routineId: strin
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <strong>{title(state)}</strong>
         <span className="font-mono text-xs text-muted">{state}</span>
+        {actions && <span className="state-actions flex flex-wrap items-center gap-1.5">{actions}</span>}
         <span className="flex-1" />
         {data && n > 1 && <Pager at={at} of={n} onChange={(i) => setPicked(i === n - 1 ? null : i)} label={`visit ${String(at + 1)} of ${String(n)}${v ? ` · #${String(v.visit)}` : ""}`} />}
         {data && n === 1 && v && <span className="text-xs text-muted">1 visit · #{v.visit}</span>}

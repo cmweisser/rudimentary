@@ -53,10 +53,24 @@ export function JsonCode({ value, className = "" }: { value: unknown; className?
  * `value` is a string (sniffed) or any JSON value (shown as JSON).
  * `force` overrides the sniffing, e.g. an artifact known to be markdown.
  */
-export function Rich({ value, force, className = "", compact = false }: { value: unknown; force?: Kind; className?: string; compact?: boolean }) {
-  const [raw, setRaw] = useState(false);
+export function Rich({
+  value,
+  force,
+  className = "",
+  compact = false,
+  startRaw = false,
+}: {
+  value: unknown;
+  force?: Kind;
+  className?: string;
+  compact?: boolean;
+  /** Text that may be markdown but is more often code or output (a tool's result): shown raw, rendering one click away. */
+  startRaw?: boolean;
+}) {
   const sniffed = kindOf(value);
   const kind = force ?? sniffed.kind;
+  // JSON is shown highlighted whatever the caller prefers: it is never mistaken for something else.
+  const [raw, setRaw] = useState(startRaw && kind !== "json");
   const text = typeof value === "string" ? value : ((JSON.stringify(value, null, 2) as string | undefined) ?? "");
   // A JSON value (not a string) has no other raw form than its pretty text: no switch.
   const switchable = kind === "markdown" || (kind === "json" && typeof value === "string");

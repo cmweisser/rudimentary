@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { StateInfo, Workflow } from "./api.ts";
 
 /**
@@ -160,6 +160,9 @@ export function StateMap({
   selected = null,
   progress = null,
   legend = false,
+  breakpoints,
+  canMove,
+  proposed = null,
 }: {
   wf: Workflow;
   current: string;
@@ -179,6 +182,12 @@ export function StateMap({
   selected?: string | null;
   /** Explain the boxes and arrows under the map. */
   legend?: boolean;
+  /** States the routine stops before entering: a dot on their edge. */
+  breakpoints?: Set<string>;
+  /** States the routine may move to from where it is (its state's `next`). */
+  canMove?: Set<string>;
+  /** The move a held routine chose and waits to make. */
+  proposed?: { from: string; to: string } | null;
 }) {
   const { nodes, width, height } = layout(wf);
   const box = useRef<HTMLDivElement>(null);
@@ -193,6 +202,7 @@ export function StateMap({
     if (!el || !svg || centre === null || el.scrollWidth <= el.clientWidth) return;
     el.scrollLeft = centre * (svg.getBoundingClientRect().width / width) - el.clientWidth / 2;
   }, [centre, width]);
+  const zoom = useZoom(box, width);
   const colRight = new Map<number, number>();
   for (const n of nodes.values()) colRight.set(n.col, n.x + n.w);
   const bottom = Math.max(...[...nodes.values()].map((n) => n.y + H));
@@ -254,7 +264,8 @@ export function StateMap({
       if (!to) continue;
       declared.add(moveKey(from.s.name, n));
       // A hub's moves back loop under the whole map: on demand. Its moves forward stay.
-      if (isHub(from) && to.col <= from.col && !traversed?.has(moveKey(from.s.name, n))) {
+      const isProposed = proposed?.from === from.s.name && proposed.to === n;
+      if (isHub(from) && to.col <= from.col && !traversed?.has(moveKey(from.s.name, n)) && !isProposed) {
         if (open(from.s.name)) later.push([from, to]);
         continue;
       }
@@ -278,13 +289,18 @@ export function StateMap({
   const id = `arrow-${wf.name.replace(/[^\w-]/g, "")}`;
   const edgeClass = (e: Edge) => {
     const used = traversed?.has(moveKey(e.from, e.to));
-    return ["edge", e.back ? "edge-back" : "", e.forced ? "edge-forced" : "", used ? "used" : traversed ? "unused" : "", lit(e) ? "lit" : ""].join(" ");
+    const next = proposed?.from === e.from && proposed.to === e.to;
+    return ["edge", e.back ? "edge-back" : "", e.forced ? "edge-forced" : "", used ? "used" : traversed ? "unused" : "", lit(e) ? "lit" : "", next ? "proposed" : ""].join(" ");
   };
   // Lit edges last, so they draw over the others.
   const ordered = [...edges].sort((a, b) => Number(lit(a)) - Number(lit(b)));
   return (
-    <div ref={box} className={`state-graph ${highlight ? "has-highlight" : ""}`}>
-      <svg style={{ width: "100%", maxWidth: width, ["--w" as string]: width }} viewBox={`0 0 ${String(width)} ${String(svgHeight)}`} role="img" aria-label={`States of ${wf.title}`}>
+    <div className={`state-graph ${highlight ? "has-highlight" : ""}`}>
+      <div className="zoom-row">
+        <ZoomControls zoom={zoom} />
+      </div>
+      <div ref={box} className={`state-viewport ${zoom.k === null ? "" : "zoomed"} ${zoom.dragging ? "dragging" : ""}`} onPointerDown={zoom.onPointerDown}>
+      <svg style={zoom.k === null ? { width: "100%", maxWidth: width, ["--w" as string]: width } : { width: width * zoom.k, maxWidth: "none", minWidth: 0 }} viewBox={`0 0 ${String(width)} ${String(svgHeight)}`} role="img" aria-label={`States of ${wf.title}`}>
         <defs>
           {["", "-used", "-lit"].map((v) => (
             <marker key={v} id={`${id}${v}`} viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
@@ -311,6 +327,8 @@ export function StateMap({
             visited.has(n.s.name) ? "visited" : "",
             litNode(n.s.name) ? "lit" : "",
             selected === n.s.name ? "selected" : "",
+            canMove?.has(n.s.name) ? "can-move" : "",
+            proposed?.to === n.s.name ? "proposed" : "",
             onSelectState ? "clickable" : "",
           ].join(" ");
           return (
@@ -351,6 +369,11 @@ export function StateMap({
                 {n.s.name}
                 {n.s.manual ? " · manual" : ""}
               </text>
+              {breakpoints?.has(n.s.name) && (
+                <circle cx={0} cy={H / 2} r={5} className="node-breakpoint">
+                  <title>breakpoint: the routine stops before it moves here</title>
+                </circle>
+              )}
               {isHub(n) && (
                 <text x={n.w - 8} y={20} textAnchor="end" className="node-hub">
                   ↗{n.s.next.length}
@@ -377,7 +400,8 @@ export function StateMap({
           );
         })}
       </svg>
-      {legend && <Legend routine={traversed !== undefined} hubs={[...nodes.values()].some(isHub)} />}
+      </div>
+      {legend && <Legend routine={traversed !== undefined} hubs={[...nodes.values()].some(isHub)} breakpoints={breakpoints !== undefined} />}
       {detailed && wf.states.some((s) => s.description) && (
         <dl className="state-descs small">
           {wf.states
@@ -413,6 +437,14 @@ function Box({ cls }: { cls: string }) {
   );
 }
 
+function Breakpoint() {
+  return (
+    <Sample w={14}>
+      <circle cx={7} cy={8} r={5} className="node-breakpoint" />
+    </Sample>
+  );
+}
+
 function Arrow({ cls }: { cls: string }) {
   return (
     <Sample>
@@ -423,7 +455,7 @@ function Arrow({ cls }: { cls: string }) {
 }
 
 /** What the boxes and arrows mean. Routine-only entries show only on a routine's map. */
-export function Legend({ routine, hubs }: { routine: boolean; hubs: boolean }) {
+export function Legend({ routine, hubs, breakpoints = false }: { routine: boolean; hubs: boolean; breakpoints?: boolean }) {
   const item = (sample: ReactNode, text: string) => (
     <span className="legend-item">
       {sample}
@@ -441,6 +473,112 @@ export function Legend({ routine, hubs }: { routine: boolean; hubs: boolean }) {
       {item(<Arrow cls="edge-back" />, "dashed: a move back, or to the same state")}
       {routine && item(<Arrow cls="edge-forced used" />, "dotted: a forced move, not one the workflow declares")}
       {routine && item(<Arrow cls="used" />, "thick: a move this routine made (×N: how often)")}
+      {breakpoints && item(<Breakpoint />, "a breakpoint: the routine stops before moving there")}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ zoom and pan */
+
+const MIN_ZOOM = 0.3;
+const MAX_ZOOM = 3;
+
+interface Zoom {
+  /** Scale against the map's own size; null: fit the width (the default). */
+  k: number | null;
+  dragging: boolean;
+  set: (k: number | null, anchor?: { x: number; y: number }) => void;
+  /** The scale now, whatever drew it. */
+  current: () => number;
+  onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
+}
+
+/**
+ * Zoom with ctrl + wheel (a pinch on a trackpad), around the pointer; drag
+ * the background to pan. A plain wheel still scrolls the page.
+ */
+function useZoom(box: RefObject<HTMLDivElement | null>, width: number): Zoom {
+  const [k, setK] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const current = () => {
+    const svg = box.current?.querySelector("svg");
+    return k ?? (svg ? svg.getBoundingClientRect().width / width : 1);
+  };
+  const set = (next: number | null, anchor?: { x: number; y: number }) => {
+    const el = box.current;
+    if (!el || next === null) {
+      setK(null);
+      return;
+    }
+    const old = current();
+    const nk = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+    const ax = anchor?.x ?? el.clientWidth / 2;
+    const ay = anchor?.y ?? el.clientHeight / 2;
+    const px = el.scrollLeft + ax;
+    const py = el.scrollTop + ay;
+    setK(nk);
+    requestAnimationFrame(() => {
+      el.scrollLeft = (px * nk) / old - ax;
+      el.scrollTop = (py * nk) / old - ay;
+    });
+  };
+  // A wheel listener that may cancel the page's own zoom has to be non-passive, so not React's.
+  const latest = useRef(set);
+  latest.current = set;
+  const kNow = useRef(current);
+  kNow.current = current;
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      latest.current(kNow.current() * Math.exp(-e.deltaY * 0.0025), { x: e.clientX - r.left, y: e.clientY - r.top });
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [box]);
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = box.current;
+    if (!el || e.button !== 0) return;
+    if ((e.target as Element).closest(".node, .edge-hit")) return;
+    if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return;
+    const start = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+    el.setPointerCapture(e.pointerId);
+    setDragging(true);
+    const move = (m: PointerEvent) => {
+      el.scrollLeft = start.left - (m.clientX - start.x);
+      el.scrollTop = start.top - (m.clientY - start.y);
+    };
+    const up = () => {
+      setDragging(false);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+  return { k, dragging, set, current, onPointerDown };
+}
+
+function ZoomControls({ zoom }: { zoom: Zoom }) {
+  return (
+    <div className="zoom-controls" title="ctrl + wheel (or pinch) to zoom, drag to pan">
+      <button onClick={() => zoom.set(zoom.current() / 1.25)} aria-label="zoom out">
+        −
+      </button>
+      <button className="zoom-level" onClick={() => zoom.set(1)} title="actual size">
+        {zoom.k === null ? "1:1" : `${String(Math.round(zoom.k * 100))}%`}
+      </button>
+      <button onClick={() => zoom.set(zoom.current() * 1.25)} aria-label="zoom in">
+        +
+      </button>
+      <button onClick={() => zoom.set(null)} disabled={zoom.k === null} title="fit the width">
+        fit
+      </button>
     </div>
   );
 }

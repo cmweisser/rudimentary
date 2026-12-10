@@ -125,7 +125,7 @@ tr.clickable:hover { background: var(--chip); }
   table.stack tr:last-child { border-bottom: none; }
   table.stack td { padding: 1px 0; border: none; }
   table.stack td[data-label]::before { content: attr(data-label) " · "; color: var(--muted); font-size: 12px; }
-  main .state-graph > svg { min-width: calc(var(--w) * 0.8px); }
+  main .state-viewport > svg { min-width: calc(var(--w) * 0.8px); }
   .card > header { flex-wrap: wrap; }
 }
 pre { background: var(--code); padding: 10px; border-radius: 6px; overflow: auto; font-size: 12px; margin: 0; }
@@ -151,8 +151,11 @@ textarea { width: 100%; resize: vertical; }
 .kind-session { color: var(--warn); }
 .markdown { background: var(--code); border-radius: 6px; padding: 4px 14px; max-height: 480px; overflow: auto; }
 .markdown pre { background: var(--panel); }
-.state-graph { margin: 12px 14px; overflow-x: auto; }
-.state-graph > svg { display: block; height: auto; min-width: min(calc(var(--w) * 1px), 560px); }
+.state-graph { margin: 12px 14px; position: relative; }
+.state-viewport { overflow-x: auto; }
+.state-viewport.zoomed { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 6px; cursor: grab; }
+.state-viewport.dragging { cursor: grabbing; user-select: none; }
+.state-viewport > svg { display: block; height: auto; min-width: min(calc(var(--w) * 1px), 560px); }
 .state-graph .edge { fill: none; stroke: var(--muted); stroke-width: 1.4; }
 .state-graph .edge-back { stroke-dasharray: 4 3; }
 .state-graph .edge-head { fill: var(--muted); }
@@ -329,7 +332,6 @@ ul.events { list-style: none; margin: 0; padding: 0; }
 .tx-call pre, .tx-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }
 .tx-body { margin: 4px 0 2px; font-family: var(--font-sans); }
 .tx-body > pre { margin: 0; font: 12px/1.5 var(--font-mono); }
-.tx-call[open] > summary, .tx-result[open] > summary { white-space: normal; overflow-wrap: anywhere; }
 .tx-error summary, .tx-error .tx-arrow { color: var(--bad); }
 .tx-text .rich > .markdown { background: transparent; padding: 0; max-height: none; }
 .tx-text .rich > pre { background: transparent; padding: 0; font: inherit; max-height: none; }
@@ -419,3 +421,24 @@ nav .switch-item { color: var(--text); padding: 6px 8px; }
 .menu-list { position: fixed; z-index: 40; min-width: 11rem; display: flex; flex-direction: column; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .14); }
 .menu-list button { border: 0; background: none; text-align: left; padding: 5px 10px; font-size: 13px; border-radius: 5px; white-space: nowrap; }
 .menu-list button:hover:not(:disabled) { background: var(--chip); }
+
+/* Zoom controls, breakpoints, a held routine's chosen move, where it may move by hand. */
+.zoom-row { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.zoom-controls { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); opacity: .6; transition: opacity 120ms; }
+.state-graph:hover .zoom-controls, .zoom-controls:focus-within { opacity: 1; }
+.zoom-controls button { border: 0; border-radius: 0; padding: 1px 8px; font-size: 12px; background: transparent; }
+.zoom-controls button + button { border-left: 1px solid var(--line); }
+.zoom-controls .zoom-level { min-width: 3.4em; font-variant-numeric: tabular-nums; color: var(--muted); }
+.state-graph .node-breakpoint { fill: var(--bad); stroke: var(--panel); stroke-width: 2; }
+.state-graph .node.can-move:not(.current):not(.selected):not(.lit):not(.proposed) rect { fill: color-mix(in srgb, var(--accent) 4%, var(--panel)); stroke: color-mix(in oklab, var(--accent) 35%, var(--line)); }
+.state-graph .edge.proposed { stroke: var(--warn); stroke-width: 2.6; stroke-dasharray: 6 4; opacity: 1; animation: proposed-dash 0.9s linear infinite; }
+.state-graph .node.proposed rect { stroke: var(--warn); stroke-width: 2.4; stroke-dasharray: 6 4; }
+@keyframes proposed-dash { to { stroke-dashoffset: -20; } }
+@media (prefers-reduced-motion: reduce) { .state-graph .edge.proposed { animation: none; } }
+.journey-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 14px 0; font-size: 13px; }
+.journey-bar .toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.journey-bar button { padding: 2px 10px; font-size: 12px; }
+.hold-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 10px 14px 0; padding: 8px 12px; border-radius: 6px; font-size: 13px;
+  border: 1px solid color-mix(in oklab, var(--warn) 55%, transparent); background: color-mix(in oklab, var(--warn) 9%, var(--panel)); }
+button.linkish { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12px; }
+.state-actions button { padding: 2px 10px; font-size: 12px; }

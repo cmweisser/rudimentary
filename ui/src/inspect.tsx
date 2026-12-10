@@ -397,7 +397,7 @@ export function TranscriptView({ sessionId, live }: { sessionId: string; live: b
                     <span className="tx-arrow">{it.kind === "call" ? "→" : it.error ? "✗" : "←"}</span> {it.head}
                   </summary>
                   <div className="tx-body">
-                    {typeof it.body === "string" && it.kind === "call" ? <pre>{it.body}</pre> : <Rich value={it.body} compact />}
+                    {typeof it.body === "string" && it.kind === "call" ? <pre>{it.body}</pre> : <Rich value={it.body} compact startRaw={it.kind === "result"} />}
                     {it.cut && <p className="text-xs text-muted">The runner kept only this much of it.</p>}
                   </div>
                 </details>
