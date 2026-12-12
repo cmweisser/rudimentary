@@ -87,6 +87,14 @@ type ParkOptions = {
 
 const FINISHED = new Set(["done", "cancelled"]);
 
+/** How long a session reservation is held after a runner start failed with an unknown outcome. Longer than any runner start may take. */
+export const START_UNKNOWN_GRACE_MS = 5 * 60_000;
+
+/** Set just before a runner is asked to start the session: from then on, a writer may exist. */
+function startInvokedKey(sessionId: string): string {
+  return `start-invoked:${sessionId}`;
+}
+
 export function newId(): string {
   return globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 }
@@ -168,7 +176,9 @@ export class Engine {
     const now = this.d.clock.now();
     for (const l of this.d.store.leases.held()) {
       if (l.scope === "session" && l.sessionId) {
-        if (this.d.store.sessions.get(l.sessionId)?.status === "ended") this.d.store.leases.release(l.routineId, now, { sessionId: l.sessionId });
+        const s = this.d.store.sessions.get(l.sessionId);
+        if (s?.status === "ended") this.d.store.leases.release(l.routineId, now, { sessionId: l.sessionId });
+        else if (!s) this.reconcileReservation(l.routineId, l.visit, l.sessionId, now);
         continue;
       }
       const r = this.d.store.routines.get(l.routineId);
@@ -178,6 +188,28 @@ export class Engine {
         this.d.store.leases.release(l.routineId, now, { scope: "visit", beforeVisit: l.visit + 1 });
       }
     }
+  }
+
+  /**
+   * A session reservation without a session record: admission granted, but
+   * no session was recorded. If the runner was never asked to start one, no
+   * writer can exist; the reservation is kept only while the visit that made
+   * it may still use it (in flight, or replayed after a restart). If the
+   * runner was asked and failed without saying whether it spawned anything,
+   * nothing will ever confirm an exit, so it is held for a grace period that
+   * outlasts any start in flight, then released with a notice.
+   */
+  private reconcileReservation(routineId: string, visit: number, sessionId: string, now: number): void {
+    const invokedAt = this.d.store.kv.get(startInvokedKey(sessionId));
+    const r = this.d.store.routines.get(routineId);
+    if (typeof invokedAt === "number") {
+      if (now - invokedAt < START_UNKNOWN_GRACE_MS) return;
+      this.d.store.leases.release(routineId, now, { sessionId });
+      this.d.store.kv.set(startInvokedKey(sessionId), null);
+      void this.d.notifier.notify(`${r?.title ?? routineId}: an agent start failed without saying whether it spawned a session; its capacity was released after ${String(START_UNKNOWN_GRACE_MS / 60_000)}m. Check for a stray agent.`).catch(() => undefined);
+      return;
+    }
+    if (!r || r.status !== "active" || r.visit > visit) this.d.store.leases.release(routineId, now, { sessionId });
   }
 
   private writersStopped(id: string): boolean {
@@ -435,10 +467,15 @@ export class Engine {
     this.takeoverStarting.add(prev.routineId);
     let ref: Json;
     try {
+      if (wanted.length > 0) this.d.store.kv.set(startInvokedKey(id), this.d.clock.now());
       ref = await runner.start({ profile: "", mode: "interactive", description, resume: prev.ref });
     } catch (e) {
-      if (isModelUnavailable(e)) this.d.store.leases.release(prev.routineId, this.d.clock.now(), { sessionId: id });
-      else void this.d.notifier.notify(`Take-over start outcome unknown for ${prev.routineId}; capacity remains reserved pending inspection`).catch(() => undefined);
+      if (isModelUnavailable(e)) {
+        this.d.store.leases.release(prev.routineId, this.d.clock.now(), { sessionId: id });
+        this.d.store.kv.set(startInvokedKey(id), null);
+      } else if (wanted.length > 0) {
+        void this.d.notifier.notify(`Take-over start outcome unknown for ${prev.routineId}; its capacity is held for ${String(START_UNKNOWN_GRACE_MS / 60_000)}m, then released`).catch(() => undefined);
+      }
       throw e;
     } finally {
       this.takeoverStarting.delete(prev.routineId);
@@ -1361,9 +1398,17 @@ class Ctx implements StateContext<string, unknown, unknown> {
     const held = this.d.store.leases.held({ routineId: this.record.id });
     if (wanted.some((pool) => held.some((l) => l.pool === pool && l.scope !== "session"))) throw new Error("session pools must not also be held by the state or routine");
     try {
-      if (wanted.length > 0) {
-        await this.engine.park(this, `${key}/slot`, "slot", toJson({
-          pools: wanted.map((pool) => ({ pool, scope: "session", sessionId: id })),
+      // A replayed grant is only good while its leases are: a reservation
+      // released in the meantime (an unknown start outcome, say) queues again.
+      for (let n = 0; ; n++) {
+        const have = this.d.store.leases.held({ routineId: this.record.id }).filter((l) => l.sessionId === id).map((l) => l.pool);
+        const missing = wanted.filter((pool) => !have.includes(pool));
+        if (missing.length === 0) break;
+        const slotKey = n === 0 ? `${key}/slot` : `${key}/slot/${String(n)}`;
+        const existing = this.d.store.waits.byKey(this.record.id, this.record.visit, slotKey);
+        if (existing && existing.status !== "pending") continue;
+        await this.engine.park(this, slotKey, "slot", toJson({
+          pools: missing.map((pool) => ({ pool, scope: "session", sessionId: id })),
           ...(spec.queueWarningAfter === undefined ? {} : { warningAfterMs: parseDuration(spec.queueWarningAfter) }),
         }), {});
       }
@@ -1373,6 +1418,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
       this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
       throw e;
     }
+    let invoked = false;
     try {
       // Admission metadata is engine-only, never sent to a runner.
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1388,6 +1434,8 @@ class Ctx implements StateContext<string, unknown, unknown> {
       const { prompt: given, ...place } = rest;
       const text = given === undefined ? undefined : promptText(given);
       const base: AgentSpec = { ...place, ...(text === undefined ? {} : { prompt: text }) };
+      if (wanted.length > 0) this.d.store.kv.set(startInvokedKey(id), this.d.clock.now());
+      invoked = true;
       const ref = await runner.start(prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref });
       const now = this.d.clock.now();
       const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
@@ -1423,10 +1471,15 @@ class Ctx implements StateContext<string, unknown, unknown> {
       this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result: s.id, at: now });
       return s.id;
     } catch (e) {
-      // Only a known preflight failure proves the runner did not spawn a writer.
+      // No writer exists if the runner was never asked, or refused before spawning
+      // (model unavailable). Any other runner failure is an unknown outcome:
+      // reconcileReservation holds the capacity for a grace period, then frees it.
       const spawned = this.d.store.sessions.get(id);
       if (spawned && this.signal.aborted) await this.d.registry.runners.get(spawned.runner)?.stop?.(spawned.ref);
-      if (!spawned && isModelUnavailable(e)) this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
+      if (!spawned && (!invoked || isModelUnavailable(e))) {
+        this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
+        this.d.store.kv.set(startInvokedKey(id), null);
+      }
       this.engine.admit();
       throw e;
     }

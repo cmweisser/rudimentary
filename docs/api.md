@@ -755,7 +755,11 @@ How slots are handed out:
 - **Released** when the routine leaves the state (for state slots), and when
   it finishes, fails or is cancelled, but never before its writers confirm exit.
   Session slots are released on confirmed session exit. Unknown status retains
-  capacity. Retrying a failed routine queues again.
+  capacity. A start that fails before the runner is asked (or with model
+  unavailable) frees its slot at once; a runner start that fails without
+  saying whether it spawned anything holds the slot for 5 minutes, then frees
+  it and notifies you to check for a stray agent. Retrying a failed routine
+  queues again.
 - **Visible.** A queued routine shows why it waits ("agents: 4 of 4 in use",
   "agents: 4 of 4 starts in the last hour") and its place in line.
 
