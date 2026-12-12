@@ -478,8 +478,13 @@ export interface StartRequest {
   title?: string;
   /** Higher goes first when routines queue for pool slots. Default 0. */
   priority?: number;
-  /** Stop this child when its parent is cancelled. Only applies to ctx.routines.start. */
-  owned?: boolean;
+  /**
+   * Only applies to ctx.routines.start. `true`: the child belongs to the visit
+   * that started it; it is cancelled when the parent leaves that visit (moves
+   * on, runs the state again from scratch, is moved by hand) or is cancelled.
+   * `"routine"`: cancelled only with the parent, so it may outlive the state.
+   */
+  owned?: boolean | "routine";
   /**
    * With a key: if the open routine with that key has failed, cancel it and
    * start a new one, instead of returning it. For starts that mean "do this

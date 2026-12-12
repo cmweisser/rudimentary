@@ -820,8 +820,12 @@ const r = await ctx.wait.routine(id, { timeout: "2h" }); // { timedOut: true } o
 A timeout only ends the wait: the child keeps running. Cancel it from the
 dashboard if it should stop too.
 
-With `owned: true` on `ctx.routines.start`, parent cancellation also cancels that
-child (and its owned descendants). `ctx.routines.cancel(id, reason?)` may cancel
+With `owned: true` on `ctx.routines.start`, the child belongs to the visit
+that started it: it is cancelled (with its owned descendants) when the parent
+is cancelled or leaves that visit, by moving on, running the state again from
+scratch, or being moved by hand. A retry stays in the visit and keeps it.
+`owned: "routine"` cancels it only with the parent, so it may outlive the
+state that started it. `ctx.routines.cancel(id, reason?)` may cancel
 only an owned child. Routine waits resolve only after the child's writers and
 owned descendants have stopped. `ctx.wait.routine(id, { failures: true })` also
 returns a failed child once its writers have stopped, with `status: "failed"`;

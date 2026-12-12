@@ -950,8 +950,17 @@ export class Engine {
       this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by }, data);
     });
     this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by }, "engine", { space: r.space });
+    this.cancelVisitChildren(r);
     this.scheduleAdmit();
     this.changed(r.id);
+  }
+
+  /** Owned children started in the visit `r` just left: nothing will read them any more. */
+  private cancelVisitChildren(r: RoutineRecord): void {
+    for (const child of this.d.store.routines.list({ parentId: r.id })) {
+      if (FINISHED.has(child.status) || this.d.store.kv.get(`owned-visit:${child.id}`) !== r.visit) continue;
+      void this.cancel(child.id, "engine", `parent ${r.id} left ${r.state} (visit ${String(r.visit)})`).catch((e: unknown) => this.d.logger.warn("child cancellation failed", { error: errorText(e) }));
+    }
   }
 
   private finish(r: RoutineRecord, status: "done"): void {
@@ -1233,6 +1242,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
           if (req.space !== undefined && req.space !== record.space) throw new Error(`a routine in ${record.space ?? "global"} cannot start one in ${req.space}`);
           const id = this.engine.start(workflow, req, `routine:${record.id}`, { parentId: record.id, space: record.space }).routine.id;
           if (req.owned) this.d.store.kv.set(`owned:${id}`, true);
+          if (req.owned === true) this.d.store.kv.set(`owned-visit:${id}`, record.visit);
           return id;
         }),
     };
