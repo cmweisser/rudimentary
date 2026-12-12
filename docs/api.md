@@ -508,7 +508,10 @@ the loop), so a usage limit pauses a loop instead of stalling it.
 **A time limit.** `timeout` (a `Duration`) bounds each attempt: a session
 still running after it is stopped and the result is `{ value: null,
 timedOut: true }`, without another attempt (a slow agent is not a crashed
-one). Default: no limit. This includes the post-signal settling time.
+one). Default: no limit. The limit also bounds the settling time after the
+signal, but a session that sent its signal keeps its value: if it is still
+running at the limit it is stopped and the result carries
+`stoppedAfterSignal: true`.
 A stop request is followed by a confirmed-exit wait (`cleanupTimeout`, default
 30s); failure raises `cleanup blocked`, retaining the session's capacity.
 `agentTurns` does not take one.

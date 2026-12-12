@@ -38,8 +38,13 @@ export type TurnSpec<T> = AgentStart & {
   cleanupTimeout?: Duration;
 };
 
-/** `value` is null when the session ended without sending the signal, or ran out of `timeout` (`timedOut`). */
-export type TurnResult<T> = { session: string; value: T; exitCode: number | null } | { session: string; value: null; exitCode: number | null; timedOut?: true };
+/**
+ * `value` is null when the session ended without sending the signal, or ran out of `timeout` (`timedOut`).
+ * A signalled value is kept even if the session then had to be stopped (`stoppedAfterSignal`).
+ */
+export type TurnResult<T> =
+  | { session: string; value: T; exitCode: number | null; stoppedAfterSignal?: true }
+  | { session: string; value: null; exitCode: number | null; timedOut?: true };
 
 export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, I, D>, spec: TurnSpec<T>): Promise<TurnResult<T>> {
   const { signal = "turn", schema, settle, crashRetry = DEFAULT_CRASH_RETRY, timeout, budget, cleanupTimeout = "30s", ...start } = spec;
@@ -106,10 +111,12 @@ export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, 
   const left = attemptLimit === undefined ? Infinity : Math.max(0, startedAt + attemptLimit - await ctx.now());
   const limit = Math.min(settleLimit === undefined ? Infinity : parseDuration(settleLimit), left);
   const closed = await ctx.wait.session(session, Number.isFinite(limit) ? { timeout: limit } : {});
+  // The signal is the result: a session that lingers after sending it is
+  // stopped (capacity stays held until it confirms exit), but its value stands.
   if (closed.timedOut) await stop(session);
   await charge(session);
-  if (closed.timedOut && left <= limit) return { session, value: null, exitCode: null, timedOut: true };
-  return { session, value: first.signal.value, exitCode: closed.timedOut ? null : closed.value.exitCode };
+  if (closed.timedOut) return { session, value: first.signal.value, exitCode: null, stoppedAfterSignal: true };
+  return { session, value: first.signal.value, exitCode: closed.value.exitCode };
 }
 
 /**
