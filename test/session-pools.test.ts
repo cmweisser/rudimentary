@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { agentTurn, critiqueLoop, defineConfig, defineModule, defineWorkflow, loopRecord, pool, z, type LoopExecution } from "../src/sdk/index.ts";
+import { agentTurn, critiqueLoop, defineConfig, defineModule, defineWorkflow, pool, z, type LoopExecution } from "../src/sdk/index.ts";
 import type { Json } from "../src/core/json.ts";
 import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
@@ -58,6 +58,18 @@ it("five queued lanes use at most two personal slots, warn once, and do not spen
   expect(started).toHaveLength(2);
   expect(started.every((s) => s.startedAt > rt.store.routines.get(ids[0]!)!.createdAt + 3000)).toBe(true);
   expect(rt.store.routines.get(ids[2]!)?.status).toBe("active");
+});
+
+it("global and personal capacity are acquired together, never partially", async () => {
+  const { rt, runner, start } = boot();
+  start(); start(); start();
+  await until(() => runner.started.length === 2, "personal capacity full");
+  rt.engine.start("single", { input: {} }, "test");
+  rt.engine.start("single", { input: {} }, "test");
+  await until(() => runner.started.length === 3, "three global sessions");
+  expect(rt.store.leases.held({ pool: "agents" })).toHaveLength(3);
+  expect(rt.store.leases.held({ pool: "personal:agents" })).toHaveLength(2);
+  expect(rt.store.waits.pending({ kind: "slot" })).toHaveLength(2);
 });
 
 it("pool overrides stop new admissions without killing existing sessions", async () => {
@@ -162,5 +174,54 @@ it("critique-loop budget includes both roles and timeout never invokes the nudge
   expect(rt.store.routines.get(id)?.data).toMatchObject({ timedOut: true });
   const rec = rt.store.documents.get(id, "lane/record");
   expect(rec && JSON.parse(rec.body)).toMatchObject({ outcome: "stalled", timedOut: true });
-  expect(loopRecord).toBeTypeOf("function");
+});
+
+it("restart after a successful retry cannot reinterpret the earlier crash as its signal", async () => {
+  const data = tempDir();
+  const runner = new FakeRunner();
+  const a = boot(runner, data);
+  const id = a.start();
+  await until(() => runner.started.length === 1, "first attempt");
+  runner.end("s1", 1);
+  await until(() => runner.started.length === 2, "retry");
+  a.rt.engine.signal(id, "turn", { summary: "done" }, "test");
+  await until(() => a.rt.store.journal.list(id, 1).some((j) => j.key.includes("turn race:") && j.result === "signal"), "retry race recorded");
+  await a.rt.stop();
+  const b = boot(runner, data);
+  runner.end("s2");
+  await until(() => b.rt.store.routines.get(id)?.status === "done", "resumed retry");
+  expect(runner.started).toHaveLength(2);
+  expect(b.rt.store.sessions.list({ routineId: id })).toHaveLength(2);
+  expect(b.rt.store.routines.get(id)?.data).toMatchObject({ timedOut: false });
+  expect(b.rt.store.history.list(id).filter((h) => h.message.includes("trying again"))).toHaveLength(1);
+});
+
+it("take-overs reserve agent capacity too, without jumping queued work", async () => {
+  const { rt, runner, start } = boot();
+  rt.engine.pools.setOverride("personal:agents", { limit: 1, until: Date.now() + 60_000, by: "test" });
+  const first = start();
+  await until(() => runner.started.length === 1, "first session");
+  rt.engine.signal(first, "turn", { summary: "done" }, "test"); runner.end("s1");
+  await until(() => rt.store.routines.get(first)?.status === "done", "first done");
+  const prior = rt.store.sessions.list({ routineId: first })[0]!;
+  start();
+  await until(() => runner.started.length === 2, "slot occupied");
+  await expect(rt.engine.takeOver(prior.id, "test")).rejects.toThrow(/capacity/);
+  runner.end("s2");
+  await until(() => rt.store.leases.held({ pool: "personal:agents" }).length === 0, "free capacity");
+  const took = await rt.engine.takeOver(prior.id, "test");
+  expect(rt.store.leases.held({ routineId: first })).toHaveLength(2);
+  runner.end((took.ref as { id: string }).id);
+  await until(() => rt.store.leases.held({ routineId: first }).length === 0, "take-over confirmed exit");
+});
+
+it("unknown writer status retains capacity and blocks resuming its conversation", async () => {
+  const { rt, runner, start } = boot();
+  const id = start();
+  await until(() => runner.started.length === 1, "writer");
+  const session = rt.store.sessions.list({ routineId: id })[0]!;
+  runner.sessions.set("s1", { status: "unknown", exitCode: null, attention: null, attachHint: null });
+  await until(() => rt.store.sessions.get(session.id)?.status === "unknown", "lost status");
+  expect(rt.engine.runningInConversation(session.id)).toHaveLength(1);
+  expect(rt.store.leases.held({ routineId: id })).toHaveLength(2);
 });

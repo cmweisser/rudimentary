@@ -74,7 +74,11 @@ export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, 
     session = await ctx.agent.start(start);
     if (attemptLimit !== undefined) startedAt = (await ctx.sessions.get(session))?.startedAt ?? await ctx.now();
     const ended = ctx.wait.session(session, attemptLimit === undefined ? {} : { timeout: attemptLimit });
-    first = await Promise.race([sent.then((s) => ({ signal: s })), ended.then((e) => ({ ended: e }))]);
+    const race = () => Promise.race([sent.then(() => "signal" as const), ended.then(() => "ended" as const)]);
+    // Later attempts share one signal wait. Record which attempt won before
+    // consuming it, otherwise a late signal can rewrite an earlier crash on replay.
+    const winner = budget ? await ctx.step(`turn race:${session}`, race) : await race();
+    first = winner === "signal" ? { signal: await sent } : { ended: await ended };
     if (!("ended" in first)) break;
     if (first.ended.timedOut) {
       await stop(session);
@@ -89,9 +93,11 @@ export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, 
     const wait = parseDuration(crashRetry.backoff) * 2 ** attempt;
     await ctx.log(`${start.description}: the session exited ${String(exitCode)} without its signal; trying again in ${String(Math.round(wait / 1000))}s (${String(attempt + 1)} of ${String(crashRetry.max)})`);
     // The signal may still come (by hand) while it waits.
-    const again = await Promise.race([sent.then((s) => ({ signal: s })), ctx.wait.sleep(wait).then(() => null)]);
-    if (again) {
-      first = again;
+    const sleeping = ctx.wait.sleep(wait);
+    const retryRace = () => Promise.race([sent.then(() => true), sleeping.then(() => false)]);
+    const signalled = budget ? await ctx.step(`retry race:${session}`, retryRace) : await retryRace();
+    if (signalled) {
+      first = { signal: await sent };
       break;
     }
   }

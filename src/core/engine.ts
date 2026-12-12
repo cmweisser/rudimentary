@@ -102,6 +102,7 @@ export class Engine {
   private readonly drivers = new Map<string, Driver>();
   private readonly resolvers = new Map<string, Resolver>();
   private readonly validators = new Map<string, z.ZodType>();
+  private readonly takeoverStarting = new Set<string>();
   private stopped = false;
   private admitQueued = false;
   private readonly d: EngineDeps;
@@ -172,7 +173,7 @@ export class Engine {
       }
       const r = this.d.store.routines.get(l.routineId);
       const open = this.d.store.sessions.list({ routineId: l.routineId, open: true });
-      if ((!r || r.status !== "active") && open.length === 0) this.d.store.leases.release(l.routineId, now);
+      if ((!r || r.status !== "active") && this.writersStopped(l.routineId)) this.d.store.leases.release(l.routineId, now);
       else if (r && l.scope === "visit" && l.visit < r.visit && !open.some((s) => s.visit <= l.visit)) {
         this.d.store.leases.release(l.routineId, now, { scope: "visit", beforeVisit: l.visit + 1 });
       }
@@ -414,17 +415,38 @@ export class Engine {
     const prev = this.d.store.sessions.get(sessionId);
     if (!prev) throw new NotFound(`no session ${sessionId}`);
     if (prev.status !== "ended") throw new Invalid(`session ${sessionId} is still ${prev.status}; take it over once it has ended`);
+    if (this.takeoverStarting.has(prev.routineId)) throw new Invalid("a take-over is already starting");
     const running = this.d.store.sessions.list({ routineId: prev.routineId, open: true });
     if (running.length > 0) throw new Invalid(`routine ${prev.routineId} has a session running (${running.map((s) => s.description).join(", ")})`);
     const runner = this.d.registry.runner(prev.runner);
     const description = prev.description.startsWith(TAKE_OVER) ? prev.description : `${TAKE_OVER}${prev.description}`;
-    // The runner resumes the conversation where it ran, with its own profile: profile, cwd and worktree do not apply.
-    const ref = await runner.start({ profile: "", mode: "interactive", description, resume: prev.ref });
-    const now = this.d.clock.now();
     const routine = this.d.store.routines.get(prev.routineId);
+    const id = newId();
+    this.reconcileLeases();
+    const held = this.d.store.leases.held({ routineId: prev.routineId });
+    if (held.some((l) => l.scope === "session")) throw new Invalid("a session reservation is still awaiting confirmed cleanup");
+    const hasAgents = this.d.registry.pools.has("agents") || this.d.registry.pools.has(`${routine?.space ?? ""}:agents`);
+    const wanted: SlotRequest[] = (hasAgents ? this.d.registry.slots(routine?.space ?? null, "agents") : [])
+      .filter((pool) => !held.some((l) => l.pool === pool))
+      .map((pool) => ({ pool, scope: "session", sessionId: id }));
+    const refusal = this.pools.reserve(prev.routineId, routine?.visit ?? prev.visit, wanted);
+    if (refusal) throw new Invalid(`take-over waits for capacity: ${refusal}; try again when a slot is free`);
+    // The runner resumes the conversation where it ran, with its own profile.
+    this.takeoverStarting.add(prev.routineId);
+    let ref: Json;
+    try {
+      ref = await runner.start({ profile: "", mode: "interactive", description, resume: prev.ref });
+    } catch (e) {
+      if (isModelUnavailable(e)) this.d.store.leases.release(prev.routineId, this.d.clock.now(), { sessionId: id });
+      else void this.d.notifier.notify(`Take-over start outcome unknown for ${prev.routineId}; capacity remains reserved pending inspection`).catch(() => undefined);
+      throw e;
+    } finally {
+      this.takeoverStarting.delete(prev.routineId);
+    }
+    const now = this.d.clock.now();
     const s: SessionRecord = {
       ...prev,
-      id: newId(),
+      id,
       visit: routine?.visit ?? prev.visit,
       ref,
       description,
@@ -451,9 +473,8 @@ export class Engine {
 
   /**
    * The sessions still running in `sessionId`'s conversation: those leading
-   * back to the same first session, starting or active. A session whose
-   * status the runner lost (`unknown`) does not count, so it cannot block
-   * the conversation for good.
+   * back to the same first session, including unknown status: losing contact
+   * with a writer is not evidence that it stopped.
    */
   runningInConversation(sessionId: string): SessionRecord[] {
     const s = this.d.store.sessions.get(sessionId);
@@ -461,7 +482,7 @@ export class Engine {
     const root = this.conversationRoot(s);
     return this.d.store.sessions
       .list({ routineId: s.routineId, open: true })
-      .filter((o) => (o.status === "starting" || o.status === "active") && this.conversationRoot(o) === root);
+      .filter((o) => this.conversationRoot(o) === root);
   }
 
   private conversationRoot(s: SessionRecord): string {

@@ -463,7 +463,10 @@ it in the tmux session the work's runs named (`group`), even when they ran
 headless. It is
 refused while the routine has a session running, and a turn the routine
 starts on that conversation meanwhile waits for the take-over to end, so a
-conversation never has two writers. The routine carries on as it was; the agent's signal (e.g.
+conversation never has two writers. Unknown writer status blocks resuming too:
+a lost connection does not confirm exit. Take-overs reserve global and space
+agent capacity; when full or already queued they refuse visibly rather than
+jumping the queue or exceeding the limit. The routine carries on as it was; the agent's signal (e.g.
 `turn`) moves it on when you are done. When the take-over ends, `session.ended` (with `takeover: true`)
 is published, so a workflow can notice one that ended without its signal and
 resume the conversation to ask for it.
@@ -513,7 +516,9 @@ A stop request is followed by a confirmed-exit wait (`cleanupTimeout`, default
 A shared `ExecutionBudget` (`{ limitMs, usedMs }`) passed as `budget` charges
 confirmed session runtimes across turns and retries. Admission waits and retry
 backoff are excluded. Session runtimes are journaled (`ctx.agent.elapsed(id)`),
-so replay reconstructs the same cumulative spend. `ctx.now()` provides a
+so replay reconstructs the same cumulative spend. Budgeted turns also journal
+the race between signal and exit for each attempt, so a later retry's signal
+cannot rewrite an earlier crash after restart. `ctx.now()` provides a
 journaled engine-clock time for deadline calculations.
 
 **`agentTurns(ctx, specs)`** runs several turns at once, the agents side by

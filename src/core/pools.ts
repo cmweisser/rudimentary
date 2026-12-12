@@ -120,6 +120,24 @@ export class Pools {
     });
   }
 
+  /** Human-started sessions cannot park a workflow coroutine: reserve now or refuse, without jumping the queue. */
+  reserve(routineId: string, visit: number, wanted: SlotRequest[]): string | null {
+    const now = this.clock.now();
+    return this.store.tx(() => {
+      const queued = this.queue().flatMap(({ wait }) => slotRequests(wait.spec).map((r) => r.pool));
+      for (const { pool } of wanted) {
+        const reason = this.full(pool, now);
+        if (reason) return reason;
+        if (queued.includes(pool)) return `${pool}: other sessions are queued`;
+      }
+      for (const { pool, scope, sessionId } of wanted) this.store.leases.insert({
+        id: globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12), pool, routineId, visit, scope,
+        ...(sessionId === undefined ? {} : { sessionId }), acquiredAt: now, releasedAt: null,
+      });
+      return null;
+    });
+  }
+
   /** Pending slot waits, best first. */
   queue(): { wait: WaitRecord; routine: RoutineRecord }[] {
     return this.store.waits
