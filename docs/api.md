@@ -346,7 +346,12 @@ const res = await ctx.agent.run({ profile: "claude", mode: "batch", description:
 ```
 
 `ctx.agent.start` takes an `AgentStart`: the runner's `AgentSpec` plus
-`runner`, `resume`, `fork` and `tags`.
+`runner`, `resume`, `fork`, `tags`, `uses` and `queueWarningAfter`.
+`uses: ["agents"]` on an agent start acquires global and space slots for that
+session only. Admission waits do not start its execution timeout. Slots remain
+reserved until the runner confirms exit, even if stop fails or the routine is
+cancelled. Do not also hold the same pool through state or workflow `uses`.
+`queueWarningAfter: "15m"` sends one warning per prolonged admission wait.
 
 **Models.** `model` picks the model a session runs, a `ModelChoice`:
 
@@ -500,7 +505,16 @@ the loop), so a usage limit pauses a loop instead of stalling it.
 **A time limit.** `timeout` (a `Duration`) bounds each attempt: a session
 still running after it is stopped and the result is `{ value: null,
 timedOut: true }`, without another attempt (a slow agent is not a crashed
-one). Default: no limit. `agentTurns` does not take one.
+one). Default: no limit. This includes the post-signal settling time.
+A stop request is followed by a confirmed-exit wait (`cleanupTimeout`, default
+30s); failure raises `cleanup blocked`, retaining the session's capacity.
+`agentTurns` does not take one.
+
+A shared `ExecutionBudget` (`{ limitMs, usedMs }`) passed as `budget` charges
+confirmed session runtimes across turns and retries. Admission waits and retry
+backoff are excluded. Session runtimes are journaled (`ctx.agent.elapsed(id)`),
+so replay reconstructs the same cumulative spend. `ctx.now()` provides a
+journaled engine-clock time for deadline calculations.
 
 **`agentTurns(ctx, specs)`** runs several turns at once, the agents side by
 side: the same question to several models, or several prompts to one
@@ -598,6 +612,22 @@ what "good" means: that is where the incentives go. `t` is a `LoopTurn`:
 A role (`LoopRole`) takes `profile`, `model`, `mode`, `cwd`, `worktree`,
 `repos`, `group`, `runner`, `from`, `prompt`, `next` and `settle`, or is a
 function of `ctx` (sync or async) that returns one.
+
+**Pool-aware execution.** A loop's `uses: ["agents"]` is session-scoped:
+each researcher/checker turn queues separately and retry backoff holds no
+agent slot. Other `uses` pools retain their state-scoped semantics (for example,
+a planning-start rate limit). Optional `execution: LoopExecution` bounds all
+roles, revisions, retries and nudges together:
+
+```ts
+execution: { budget: "60m", attemptTimeout: "20m", queueWarningAfter: "15m", cleanupTimeout: "30s" }
+```
+
+Durations must be positive and finite; invalid values fail workflow creation.
+A timeout stalls the loop with `LoopRecord.timedOut: true` and `usedMs`;
+it is not an auditor rejection and never triggers a nudge or another attempt.
+Shutdown confirmation may exceed the execution budget; it cannot free capacity
+until the writer has actually stopped.
 
 **Output: what the maker sends.** By default the maker ends a turn with
 `{ summary }`. To get more out of it (a plan and the repos it touches), give
@@ -700,7 +730,10 @@ implement: {
 },
 ```
 
-`uses` on a state holds the slots while the routine is in that state: it
+`sessionUses` on a state reserves its named pools for each session started in
+that state, overriding matching state `uses`. A critique loop automatically
+scopes its `agents` pool this way. For other pools, `uses` on a state holds the
+slots while the routine is in that state: it
 queues for them before `onEnter` and gives them back when it moves on, so a
 routine waiting for your review in another state holds nothing. `uses` on
 the workflow holds them for the routine's whole life. Either can be a list or
@@ -715,7 +748,9 @@ How slots are handed out:
   pool does not hold up routines that only need other pools.
 - **Durable.** Slots are rows in the database; a restart keeps them.
 - **Released** when the routine leaves the state (for state slots), and when
-  it finishes, fails or is cancelled. Retrying a failed routine queues again.
+  it finishes, fails or is cancelled, but never before its writers confirm exit.
+  Session slots are released on confirmed session exit. Unknown status retains
+  capacity. Retrying a failed routine queues again.
 - **Visible.** A queued routine shows why it waits ("agents: 4 of 4 in use",
   "agents: 4 of 4 starts in the last hour") and its place in line.
 
@@ -772,6 +807,15 @@ const r = await ctx.wait.routine(id, { timeout: "2h" }); // { timedOut: true } o
 
 A timeout only ends the wait: the child keeps running. Cancel it from the
 dashboard if it should stop too.
+
+With `owned: true` on `ctx.routines.start`, parent cancellation also cancels that
+child (and its owned descendants). `ctx.routines.cancel(id, reason?)` may cancel
+only an owned child. Routine waits resolve only after the child's writers and
+owned descendants have stopped. `ctx.wait.routine(id, { failures: true })` also
+returns a failed child once its writers have stopped, with `status: "failed"`;
+without this option a failed child still waits for human recovery. Cancellation
+cleanup is retried after a server restart. Children are unowned by default, so
+cancelling an epic does not implicitly cancel independently released work.
 
 The child is linked to its parent (the dashboard shows both ways). The start
 is journaled and deduplicated by key like any other start, so a replay does
@@ -1175,6 +1219,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `EventHandler` | [Event handlers](#event-handlers) |
 | `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `SessionUsage`, `TurnSpec`, `TurnResult`, `CrashRetry`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
+| `LoopExecution`, `ExecutionBudget` | [Pool-aware execution](#critique-loops) |
 | `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue`, `PromptInput`, `Prompt`, `PromptPart`, `PartValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |

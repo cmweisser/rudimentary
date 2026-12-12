@@ -107,7 +107,7 @@ export class Registry {
     for (const t of m.topics ?? []) this.add(this.topics, t.name, t, `topic (module ${m.name})`);
     for (const w of m.workflows ?? []) {
       const wf = w as unknown as AnyWorkflow;
-      for (const uses of [wf.uses, ...Object.values(wf.states).map((st) => st.uses)]) {
+      for (const uses of [wf.uses, ...Object.values(wf.states).flatMap((st) => [st.uses, st.sessionUses])]) {
         if (!Array.isArray(uses)) continue;
         for (const name of uses as string[]) {
           const anywhere = [null, ...this.spaces.keys()].some((sp) => this.findPool(qualify(sp, name)));

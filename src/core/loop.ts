@@ -1,9 +1,9 @@
 import { z } from "zod";
 import type { AgentStart, ArtifactRef, StateContext, StateDef, Uses, RetryPolicy } from "./define.ts";
-import type { Duration } from "./duration.ts";
 import type { Json } from "./json.ts";
 import { joinPrompts, renderParts, type PromptInput } from "./prompt.ts";
-import { agentTurn, type CrashRetry } from "./turns.ts";
+import { agentTurn, type CrashRetry, type ExecutionBudget, type TurnSpec } from "./turns.ts";
+import { parseDuration, type Duration } from "./duration.ts";
 import type { ModelChoice } from "../ports/runner.ts";
 
 /** How a critique loop ends. A workflow says where each one goes. */
@@ -36,6 +36,9 @@ export interface LoopRecord {
   stalled: string | null;
   /** The maker's last output (with an output schema), or null. Parse it with the same schema. */
   output: Json | null;
+  /** Execution failure, distinct from an auditor verdict. */
+  timedOut?: boolean;
+  usedMs?: number;
 }
 
 /**
@@ -95,10 +98,19 @@ export interface LoopRole<S extends string, I, D> {
   output?: LoopOutput<any>;
 }
 
+export interface LoopExecution {
+  budget: Duration;
+  attemptTimeout: Duration;
+  queueWarningAfter?: Duration;
+  cleanupTimeout?: Duration;
+}
+
 export interface CritiqueLoopDef<S extends string, I, D> {
   /** Names the loop's artifacts (`<name>/critique`, `<name>/summary`, `<name>/record`), sessions' tags and signals. */
   name: string;
   maxRounds: number;
+  /** Active session budget, shared by every role, revision, retry and nudge. */
+  execution?: LoopExecution;
   /** The role, or a function of the routine that gives it (it may read artifacts, e.g. an earlier loop's record). */
   maker: LoopRole<S, I, D> | ((ctx: StateContext<S, I, D>) => LoopRole<S, I, D> | Promise<LoopRole<S, I, D>>);
   checker: LoopRole<S, I, D> | ((ctx: StateContext<S, I, D>) => LoopRole<S, I, D> | Promise<LoopRole<S, I, D>>);
@@ -153,6 +165,7 @@ export interface LoopStateDef<I, D> {
   guard?: (ctx: StateContext<any, I, D>) => Promise<true | string> | true | string;
   retry?: RetryPolicy;
   uses?: Uses<I, D>;
+  sessionUses?: Uses<I, D>;
 }
 
 const makerSignal = z.object({ summary: z.string() });
@@ -205,6 +218,12 @@ Address every point, or say in your summary why you did not.`;
  * state ends with an outcome, and the workflow routes each one (`on`).
  */
 export function critiqueLoop<I = unknown, D = unknown>(def: CritiqueLoopDef<string, I, D>): LoopStateDef<I, D> {
+  if (def.execution) {
+    positiveDuration(def.execution.budget);
+    positiveDuration(def.execution.attemptTimeout);
+    if (def.execution.queueWarningAfter !== undefined) positiveDuration(def.execution.queueWarningAfter);
+    if (def.execution.cleanupTimeout !== undefined) positiveDuration(def.execution.cleanupTimeout);
+  }
   if (!Number.isInteger(def.maxRounds) || def.maxRounds < 1) throw new Error(`critiqueLoop ${def.name}: maxRounds must be a whole number of at least 1`);
   if (!/^[a-z0-9][a-z0-9-]*$/.test(def.name)) throw new Error(`critiqueLoop ${def.name}: name must be lowercase letters, digits and dashes`);
   for (const o of LOOP_OUTCOMES) {
@@ -223,7 +242,11 @@ export function critiqueLoop<I = unknown, D = unknown>(def: CritiqueLoopDef<stri
   state.description = def.description ?? `critique loop ${def.name}: at most ${String(def.maxRounds)} rounds`;
   if (def.guard) state.guard = def.guard;
   if (def.retry) state.retry = def.retry;
-  if (def.uses) state.uses = def.uses;
+  // Agent capacity belongs to sessions, not the loop's retry backoff or bookkeeping.
+  if (def.uses) {
+    state.uses = def.uses;
+    state.sessionUses = (view) => (typeof def.uses === "function" ? def.uses(view) : def.uses ?? []).filter((p) => p === "agents");
+  }
   return state as unknown as LoopStateDef<I, D>;
 }
 
@@ -234,6 +257,14 @@ export async function loopRecord(ctx: Pick<StateContext<string, unknown, unknown
 }
 
 async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: CritiqueLoopDef<S, I, D>): Promise<{ record: LoopRecord; ref: ArtifactRef }> {
+  const budget: ExecutionBudget | undefined = def.execution ? { limitMs: positiveDuration(def.execution.budget), usedMs: 0 } : undefined;
+  const execution = {
+    ...(budget ? { budget } : {}),
+    ...(def.execution ? { timeout: positiveDuration(def.execution.attemptTimeout), cleanupTimeout: def.execution.cleanupTimeout ?? "30s" } : {}),
+  };
+  const uses = (typeof def.uses === "function" ? def.uses(ctx) : def.uses ?? []).filter((p) => p === "agents");
+  const sessionPools = { ...(uses.length ? { uses: [...uses] } : {}), ...(def.execution?.queueWarningAfter === undefined ? {} : { queueWarningAfter: def.execution.queueWarningAfter }) };
+  let timedOut = false;
   const maker = typeof def.maker === "function" ? await def.maker(ctx) : def.maker;
   const checker = typeof def.checker === "function" ? await def.checker(ctx) : def.checker;
   const name = def.name;
@@ -255,6 +286,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     makerCwd,
     stalled,
     output: rounds.findLast((r) => r.maker.output !== undefined)?.maker.output ?? null,
+    ...(budget ? { usedMs: budget.usedMs, timedOut } : {}),
   });
   const finish = async (r: LoopRecord) => {
     const ref = await ctx.artifacts.put(`${name}/record`, JSON.stringify(r, null, 2), { outcome: r.outcome, rounds: r.rounds.length });
@@ -288,6 +320,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
           : renderParts("rudimentary: revise", DEFAULT_REVISE, { previous: round - 1, critique: { value: critique ?? "", source: critiqueSource(rounds) } });
     const mStart: AgentStart = {
       ...role(maker),
+      ...sessionPools,
       description: `${label}${makerName} r${String(round)}`,
       prompt: joinPrompts(mText, mProtocol),
       tags: { loop: name, role: "maker", round: String(round) },
@@ -295,12 +328,13 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       ...(round === 1 && !maker.from ? place(maker) : {}),
     };
     const mSchema: z.ZodType = maker.output ? maker.output.schema : makerSignal;
-    const m = await turnWithNudge(ctx, mStart, mSignal, mSchema, mProtocol, maker.settle, def.crashRetry);
+    const m = await turnWithNudge(ctx, mStart, mSignal, mSchema, mProtocol, maker.settle, def.crashRetry, execution);
+    timedOut = m.timedOut === true;
     makerSession = m.session;
     makerCwd = (await ctx.sessions.get(m.session))?.cwd ?? makerCwd;
     if (m.value === null) {
       rounds.push({ round, maker: { session: m.session, summary: null, summaryRef: null } });
-      return finish(record("stalled", `the maker did not signal in round ${String(round)}`, makerCwd));
+      return finish(record("stalled", `the maker ${timedOut ? "timed out" : "did not signal"} in round ${String(round)}`, makerCwd));
     }
     const output = maker.output ? (m.value as Json) : undefined;
     summary = maker.output ? maker.output.summary(m.value) : (m.value as { summary: string }).summary;
@@ -328,15 +362,17 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
     const cText = checkerSession === null ? checker.prompt(turn()) : (checker.next ?? checker.prompt)(turn());
     const cStart: AgentStart = {
       ...role(checker),
+      ...sessionPools,
       description: `${label}${checkerName} r${String(round)}`,
       prompt: joinPrompts(cText, cProtocol),
       tags: { loop: name, role: "checker", round: String(round) },
       ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),
     };
     const schema: z.ZodType<{ verdict: Verdict; summary: string }> = final ? finalSignal : checkerSignal;
-    const c = await turnWithNudge(ctx, cStart, cSignal, schema, cProtocol, checker.settle, def.crashRetry);
+    const c = await turnWithNudge(ctx, cStart, cSignal, schema, cProtocol, checker.settle, def.crashRetry, execution);
+    timedOut = c.timedOut === true;
     checkerSession = c.session;
-    if (c.value === null) return finish(record("stalled", `the checker did not signal in round ${String(round)}`, makerCwd));
+    if (c.value === null) return finish(record("stalled", `the checker ${timedOut ? "timed out" : "did not signal"} in round ${String(round)}`, makerCwd));
     const meta: Record<string, Json> = { round, session: c.session, verdict: c.value.verdict };
     const critiqueRef = (await ctx.step(`${name} critique written r${String(round)}`, () => ctx.readFile(cCritique).then(() => true, () => false)))
       ? await ctx.artifacts.putFile(`${name}/critique`, cCritique, meta)
@@ -358,13 +394,17 @@ async function turnWithNudge<S extends string, I, D, T>(
   protocol: PromptInput,
   settle: Duration | undefined,
   crashRetry: CrashRetry | false | undefined,
-): Promise<{ session: string; value: T | null }> {
+  execution: Pick<TurnSpec<T>, "budget" | "timeout" | "cleanupTimeout">,
+): Promise<{ session: string; value: T | null; timedOut?: boolean }> {
   const s = { ...(settle === undefined ? {} : { settle }), ...(crashRetry === undefined ? {} : { crashRetry }) };
-  const first = await agentTurn(ctx, { ...start, signal, schema, ...s });
-  if (first.value !== null) return { session: first.session, value: first.value };
+  const first = await agentTurn(ctx, { ...start, signal, schema, ...s, ...execution });
+  if (first.value !== null || "timedOut" in first) return first;
   // The same conversation again: where it runs and what it branched from come with it.
   const again = await agentTurn(ctx, {
     ...role(start),
+    ...(start.uses ? { uses: start.uses } : {}),
+    ...(start.queueWarningAfter === undefined ? {} : { queueWarningAfter: start.queueWarningAfter }),
+    ...execution,
     description: `${start.description} (nudge)`,
     prompt: joinPrompts(renderParts("rudimentary: nudge", NUDGE, {}), protocol),
     resume: first.session,
@@ -373,7 +413,13 @@ async function turnWithNudge<S extends string, I, D, T>(
     schema,
     ...s,
   });
-  return { session: again.session, value: again.value };
+  return { session: again.session, value: again.value, ...("timedOut" in again ? { timedOut: true } : {}) };
+}
+
+function positiveDuration(value: Duration): number {
+  const ms = parseDuration(value);
+  if (!Number.isFinite(ms) || ms <= 0) throw new Error("execution durations must be finite and positive");
+  return ms;
 }
 
 function role(r: { profile: string; mode?: "batch" | "interactive"; model?: ModelChoice; group?: string; runner?: string }): Pick<AgentStart, "profile" | "mode" | "model" | "group" | "runner"> {

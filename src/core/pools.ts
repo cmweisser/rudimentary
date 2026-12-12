@@ -29,6 +29,7 @@ export type Override = z.infer<typeof overrideSchema>;
 export interface SlotRequest {
   pool: string;
   scope: LeaseRecord["scope"];
+  sessionId?: string;
 }
 
 export interface PoolUsage {
@@ -52,7 +53,7 @@ export function slotRequests(spec: Json): SlotRequest[] {
   const pools = isRecord(spec) ? spec["pools"] : undefined;
   if (!Array.isArray(pools)) return [];
   return pools.flatMap((p) =>
-    isRecord(p) && typeof p["pool"] === "string" ? [{ pool: p["pool"], scope: p["scope"] === "routine" ? "routine" : "visit" } as const] : [],
+    isRecord(p) && typeof p["pool"] === "string" ? [{ pool: p["pool"], scope: p["scope"] === "session" ? "session" : p["scope"] === "routine" ? "routine" : "visit", ...(typeof p["sessionId"] === "string" ? { sessionId: p["sessionId"] } : {}) } as const] : [],
   );
 }
 
@@ -102,13 +103,14 @@ export class Pools {
         return;
       }
       this.store.tx(() => {
-        for (const { pool, scope } of wanted) {
+        for (const { pool, scope, sessionId } of wanted) {
           this.store.leases.insert({
             id: globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12),
             pool,
             routineId: routine.id,
             visit: routine.visit,
             scope,
+            ...(sessionId === undefined ? {} : { sessionId }),
             acquiredAt: now,
             releasedAt: null,
           });

@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS documents (
 
 /** Columns added after the first release, for databases created before them. */
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ["leases", "session_id", "TEXT"],
   ["routines", "priority", "INTEGER NOT NULL DEFAULT 0"],
   ["routines", "parent_id", "TEXT"],
   ["attention", "spec", "TEXT NOT NULL DEFAULT 'null'"],
@@ -512,13 +513,14 @@ export class SqliteStore implements Store {
     routineId: str(r["routine_id"]),
     visit: num(r["visit"]),
     scope: str(r["scope"]) as LeaseRecord["scope"],
+    sessionId: strOrNull(r["session_id"]),
     acquiredAt: num(r["acquired_at"]),
     releasedAt: numOrNull(r["released_at"]),
   });
 
   leases: Store["leases"] = {
     insert: (l) => {
-      this.run(`INSERT INTO leases VALUES (?,?,?,?,?,?,?)`, l.id, l.pool, l.routineId, l.visit, l.scope, l.acquiredAt, l.releasedAt);
+      this.run(`INSERT INTO leases (id,pool,routine_id,visit,scope,acquired_at,released_at,session_id) VALUES (?,?,?,?,?,?,?,?)`, l.id, l.pool, l.routineId, l.visit, l.scope, l.acquiredAt, l.releasedAt, l.sessionId ?? null);
     },
     held: (f = {}) => {
       const where = ["released_at IS NULL"];
@@ -539,6 +541,14 @@ export class SqliteStore implements Store {
       if (f.scope) {
         where.push("scope = ?");
         params.push(f.scope);
+      }
+      if (f.pool !== undefined) {
+        where.push("pool = ?");
+        params.push(f.pool);
+      }
+      if (f.sessionId !== undefined) {
+        where.push("session_id = ?");
+        params.push(f.sessionId);
       }
       if (f.beforeVisit !== undefined) {
         where.push("visit < ?");

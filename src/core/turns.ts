@@ -11,6 +11,9 @@ import { parseDuration, type Duration } from "./duration.ts";
 export type CrashRetry = { max: number; backoff: Duration };
 export const DEFAULT_CRASH_RETRY: CrashRetry = { max: 5, backoff: "5m" };
 
+/** Shared by all turns of one loop. Replay reconstructs usage from journaled session runtimes. */
+export interface ExecutionBudget { limitMs: number; usedMs: number }
+
 export type TurnSpec<T> = AgentStart & {
   /** The signal that ends the turn. Default "turn". */
   signal?: string;
@@ -29,26 +32,57 @@ export type TurnSpec<T> = AgentStart & {
    * then has `timedOut: true` (and is not retried). Default: no limit.
    */
   timeout?: Duration;
+  /** Cumulative session time; excludes admission waits and crash backoff. */
+  budget?: ExecutionBudget;
+  /** How long to wait for confirmed exit after stopping. Default 30s. */
+  cleanupTimeout?: Duration;
 };
 
 /** `value` is null when the session ended without sending the signal, or ran out of `timeout` (`timedOut`). */
 export type TurnResult<T> = { session: string; value: T; exitCode: number | null } | { session: string; value: null; exitCode: number | null; timedOut?: true };
 
 export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, I, D>, spec: TurnSpec<T>): Promise<TurnResult<T>> {
-  const { signal = "turn", schema, settle, crashRetry = DEFAULT_CRASH_RETRY, timeout, ...start } = spec;
+  const { signal = "turn", schema, settle, crashRetry = DEFAULT_CRASH_RETRY, timeout, budget, cleanupTimeout = "30s", ...start } = spec;
+  const charged = new Set<string>();
+  const charge = async (id: string) => {
+    if (budget && !charged.has(id)) {
+      budget.usedMs += await ctx.agent.elapsed(id);
+      charged.add(id);
+    }
+  };
+  const stop = async (id: string) => {
+    await ctx.progress({ phase: "stopping", session: id });
+    try {
+      await ctx.agent.stop(id);
+      if ((await ctx.wait.session(id, { timeout: cleanupTimeout })).timedOut) throw new Error("exit not confirmed");
+    } catch (e) {
+      await ctx.notify(`Cleanup blocked: session ${id} has not confirmed exit; its pool capacity remains reserved`);
+      throw new Error(`cleanup blocked for session ${id}: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    }
+  };
   const sent = ctx.wait.signal(signal, { schema });
   sent.catch(() => undefined); // awaited below; a crashed attempt leaves it pending for the next one
   let session: string;
+  let attemptLimit: number | undefined;
+  let startedAt = 0;
   let first: { signal: Awaited<typeof sent> } | { ended: Awaited<ReturnType<typeof ctx.wait.session>> };
   for (let attempt = 0; ; attempt++) {
+    const remaining = budget ? budget.limitMs - budget.usedMs : Infinity;
+    if (remaining <= 0) return { session: "", value: null, exitCode: null, timedOut: true };
+    attemptLimit = Math.min(timeout === undefined ? Infinity : parseDuration(timeout), remaining);
+    if (!Number.isFinite(attemptLimit)) attemptLimit = undefined;
     session = await ctx.agent.start(start);
-    const ended = ctx.wait.session(session, timeout === undefined ? {} : { timeout });
+    if (attemptLimit !== undefined) startedAt = (await ctx.sessions.get(session))?.startedAt ?? await ctx.now();
+    const ended = ctx.wait.session(session, attemptLimit === undefined ? {} : { timeout: attemptLimit });
     first = await Promise.race([sent.then((s) => ({ signal: s })), ended.then((e) => ({ ended: e }))]);
     if (!("ended" in first)) break;
     if (first.ended.timedOut) {
-      await ctx.agent.stop(session);
+      await stop(session);
+      await charge(session);
       return { session, value: null, exitCode: null, timedOut: true };
     }
+    await charge(session);
+    if (budget && budget.usedMs >= budget.limitMs) return { session, value: null, exitCode: first.ended.value.exitCode, timedOut: true };
     const exitCode = first.ended.value.exitCode;
     const crashed = exitCode !== null && exitCode !== 0;
     if (!crashed || crashRetry === false || attempt >= crashRetry.max) return { session, value: null, exitCode };
@@ -62,9 +96,13 @@ export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, 
     }
   }
   if (first.signal.timedOut) return { session, value: null, exitCode: null };
-  const limit = settle ?? (start.mode === "batch" ? "10m" : undefined);
-  const closed = await ctx.wait.session(session, limit === undefined ? {} : { timeout: limit });
-  if (closed.timedOut) await ctx.agent.stop(session);
+  const settleLimit = settle ?? (start.mode === "batch" ? "10m" : undefined);
+  const left = attemptLimit === undefined ? Infinity : Math.max(0, startedAt + attemptLimit - await ctx.now());
+  const limit = Math.min(settleLimit === undefined ? Infinity : parseDuration(settleLimit), left);
+  const closed = await ctx.wait.session(session, Number.isFinite(limit) ? { timeout: limit } : {});
+  if (closed.timedOut) await stop(session);
+  await charge(session);
+  if (closed.timedOut && left <= limit) return { session, value: null, exitCode: null, timedOut: true };
   return { session, value: first.signal.value, exitCode: closed.timedOut ? null : closed.value.exitCode };
 }
 
@@ -122,6 +160,6 @@ export async function agentTurns<S extends string, I, D, T>(ctx: StateContext<S,
 }
 
 /** The agent start in a turn spec: everything but what the turn itself waits for. */
-function startOf<T>({ signal: _signal, schema: _schema, settle: _settle, crashRetry: _crashRetry, timeout: _timeout, ...start }: TurnSpec<T>): AgentStart {
+function startOf<T>({ signal: _signal, schema: _schema, settle: _settle, crashRetry: _crashRetry, timeout: _timeout, budget: _budget, cleanupTimeout: _cleanup, ...start }: TurnSpec<T>): AgentStart {
   return start;
 }

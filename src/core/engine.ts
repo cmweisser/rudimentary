@@ -122,20 +122,68 @@ export class Engine {
   recover(): number {
     const active = this.d.store.routines.list({ status: ["active"] });
     for (const r of active) this.drive(r.id);
+    for (const r of this.d.store.routines.list({ status: ["cancelled"] })) {
+      if (!this.writersStopped(r.id)) this.resumeCancellation(r);
+    }
     this.scheduleAdmit();
     return active.length;
   }
 
   /** Hand out free pool slots to routines queued for them. The scheduler calls it every tick, too. */
   admit(): void {
+    this.reconcileLeases();
     this.pools.admit(
       (w) => {
         this.resolveWait(w.id, { granted: true });
       },
       (w, progress) => {
         this.updateWaitProgress(w, progress);
+        const warning = isRecord(w.spec) ? w.spec["warningAfterMs"] : undefined;
+        const key = `queue-warning:${w.id}`;
+        if (typeof warning === "number" && this.d.clock.now() - w.createdAt >= warning && !this.d.store.kv.get(key)) {
+          this.d.store.kv.set(key, true);
+          const r = this.d.store.routines.get(w.routineId);
+          void this.d.notifier.notify(`${r?.title ?? w.routineId}: still queued for an agent slot; execution budget has not started`).catch((e: unknown) => this.d.logger.warn("queue notification failed", { error: errorText(e) }));
+        }
       },
     );
+    for (const w of this.d.store.waits.pending({ kind: "routine" })) this.catchUp(w);
+    const cleanupCandidates = new Set(this.d.store.sessions.list({ open: true }).map((s) => s.routineId));
+    for (const id of cleanupCandidates) {
+      const parent = this.d.store.routines.get(id)?.parentId;
+      if (parent) cleanupCandidates.add(parent);
+    }
+    for (const id of cleanupCandidates) {
+      const r = this.d.store.routines.get(id);
+      if (!r || !FINISHED.has(r.status) || this.writersStopped(r.id) || this.d.clock.now() - r.updatedAt < 30_000 || this.d.store.kv.get(`cleanup-warning:${r.id}`)) continue;
+      this.d.store.kv.set(`cleanup-warning:${r.id}`, true);
+      this.d.store.routines.update(r.id, { progress: { phase: "cleanup blocked" } });
+      void this.d.notifier.notify(`${r.title}: cleanup blocked; writers have not confirmed exit and capacity remains reserved`).catch(() => undefined);
+    }
+  }
+
+  /** A lease is capacity, not a promise to stop: only confirmed exits free it. */
+  private reconcileLeases(): void {
+    const now = this.d.clock.now();
+    for (const l of this.d.store.leases.held()) {
+      if (l.scope === "session" && l.sessionId) {
+        if (this.d.store.sessions.get(l.sessionId)?.status === "ended") this.d.store.leases.release(l.routineId, now, { sessionId: l.sessionId });
+        continue;
+      }
+      const r = this.d.store.routines.get(l.routineId);
+      const open = this.d.store.sessions.list({ routineId: l.routineId, open: true });
+      if ((!r || r.status !== "active") && open.length === 0) this.d.store.leases.release(l.routineId, now);
+      else if (r && l.scope === "visit" && l.visit < r.visit && !open.some((s) => s.visit <= l.visit)) {
+        this.d.store.leases.release(l.routineId, now, { scope: "visit", beforeVisit: l.visit + 1 });
+      }
+    }
+  }
+
+  private writersStopped(id: string): boolean {
+    if (this.d.store.leases.held({ routineId: id }).some((l) => l.scope === "session" && l.sessionId && !this.d.store.sessions.get(l.sessionId))) return false;
+    if (this.d.store.sessions.list({ routineId: id, open: true }).length > 0) return false;
+    return this.d.store.routines.list({ parentId: id }).filter((r) => this.d.store.kv.get(`owned:${r.id}`) === true)
+      .every((r) => FINISHED.has(r.status) && this.writersStopped(r.id));
   }
 
   private scheduleAdmit(): void {
@@ -304,24 +352,35 @@ export class Engine {
     this.d.store.tx(() => {
       this.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
-      this.d.store.leases.release(r.id, now);
+      if (this.writersStopped(r.id)) this.d.store.leases.release(r.id, now);
       this.d.store.routines.update(r.id, { status: "cancelled", progress: null, updatedAt: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "cancel", from: r.state, to: null, message: reason, by });
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "cancelled" }, "engine", { space: r.space });
     this.wakeRoutineWaiters(r.id);
     this.scheduleAdmit();
-    void this.stopSessions(r.id);
+    this.resumeCancellation(r);
     this.changed(r.id);
+  }
+
+  private resumeCancellation(r: RoutineRecord): void {
+    for (const child of this.d.store.routines.list({ parentId: r.id })) {
+      if (this.d.store.kv.get(`owned:${child.id}`) === true && !FINISHED.has(child.status)) {
+        void this.cancel(child.id, "engine", `parent ${r.id} cancelled`).catch((e: unknown) => this.d.logger.warn("child cancellation failed", { error: errorText(e) }));
+      }
+    }
+    void this.stopSessions(r.id);
   }
 
   private async stopSessions(routineId: string): Promise<void> {
     for (const s of this.d.store.sessions.list({ routineId, open: true })) {
       const runner = this.d.registry.runners.get(s.runner);
       try {
-        await runner?.stop?.(s.ref);
+        if (!runner?.stop) throw new Error("runner cannot stop sessions");
+        await runner.stop(s.ref);
       } catch (e) {
         this.d.logger.warn("could not stop session", { session: s.id, error: errorText(e) });
+        void this.d.notifier.notify(`Cleanup blocked for ${routineId}: could not stop session ${s.id}; capacity remains reserved`).catch(() => undefined);
       }
     }
   }
@@ -594,7 +653,7 @@ export class Engine {
     if (w.kind === "routine") {
       const id = field(w.spec, "routineId");
       const child = this.d.store.routines.get(id);
-      if (!child || child.status === "done" || child.status === "cancelled") this.resolveWait(w.id, toJson({ timedOut: false, value: routineResult(id, child) }));
+      if (!child || ((FINISHED.has(child.status) || (child.status === "failed" && isRecord(w.spec) && w.spec["failures"] === true)) && this.writersStopped(id))) this.resolveWait(w.id, toJson({ timedOut: false, value: routineResult(id, child) }));
       return;
     }
     if (w.kind !== "event" || !w.topic) return;
@@ -734,7 +793,8 @@ export class Engine {
     const r = ctx.record;
     const expand = (names: string[], scope: SlotRequest["scope"]) =>
       [...new Set(names.flatMap((n) => this.d.registry.slots(r.space, n)))].map((pool) => ({ pool, scope }));
-    const want: SlotRequest[] = [...expand(poolNames(def.uses, view), "routine"), ...expand(poolNames(st.uses, view), "visit")];
+    const sessionPools = new Set(poolNames(st.sessionUses, view));
+    const want: SlotRequest[] = [...expand(poolNames(def.uses, view), "routine"), ...expand(poolNames(st.uses, view).filter((p) => !sessionPools.has(p)), "visit")];
     if (want.length === 0) return;
     for (let n = 0; ; n++) {
       const held = this.d.store.leases.held({ routineId: r.id });
@@ -824,7 +884,7 @@ export class Engine {
     this.d.store.tx(() => {
       this.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
-      this.d.store.leases.release(r.id, now, { scope: "visit" });
+      if (!this.d.store.sessions.list({ routineId: r.id, open: true }).some((s) => s.visit <= r.visit)) this.d.store.leases.release(r.id, now, { scope: "visit" });
       this.d.store.routines.update(r.id, { state: to, visit: r.visit + 1, attempts: 0, error: null, progress: null, updatedAt: now });
       this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: "__seq", result: this.d.store.events.lastSeq(), at: now });
       // What the next state receives: the data as the visit left it.
@@ -840,7 +900,7 @@ export class Engine {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
       this.d.store.routines.update(r.id, { status, progress: null, updatedAt: now });
-      this.d.store.leases.release(r.id, now);
+      if (this.writersStopped(r.id)) this.d.store.leases.release(r.id, now);
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine", { space: r.space });
     this.wakeRoutineWaiters(r.id);
@@ -852,7 +912,7 @@ export class Engine {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
       this.d.store.routines.update(r.id, { status: "failed", error: message, updatedAt: now });
-      this.d.store.leases.release(r.id, now);
+      if (this.writersStopped(r.id)) this.d.store.leases.release(r.id, now);
       this.dismissFailures(r.id);
       this.d.store.attention.insert({
         id: newId(),
@@ -1022,10 +1082,16 @@ class Ctx implements StateContext<string, unknown, unknown> {
         if (res.timedOut) throw new Error("unreachable: session wait without timeout timed out");
         return res.value;
       },
+      elapsed: (sessionId) => this.step(`elapsed:${sessionId}`, () => {
+        const s = this.d.store.sessions.get(sessionId);
+        if (!s || s.routineId !== record.id || s.status !== "ended") throw new Error(`session ${sessionId} has not confirmed exit`);
+        return Math.max(0, s.updatedAt - s.startedAt);
+      }),
       stop: async (sessionId) => {
         await this.step(`stop:${sessionId}`, async () => {
           const s = this.d.store.sessions.get(sessionId);
-          if (!s) throw new Error(`unknown session: ${sessionId}`);
+          if (!s || s.routineId !== record.id) throw new Error(`unknown session: ${sessionId}`);
+          if (s.status === "ended") return null;
           const runner = this.d.registry.runners.get(s.runner);
           if (!runner?.stop) throw new Error(`runner ${s.runner} cannot stop sessions`);
           await runner.stop(s.ref);
@@ -1100,12 +1166,22 @@ class Ctx implements StateContext<string, unknown, unknown> {
         }),
     };
     this.routines = {
+      cancel: (id, reason = "cancelled by parent") => this.step(`cancel child:${id}`, async () => {
+        if (this.d.store.routines.get(id)?.parentId !== record.id || this.d.store.kv.get(`owned:${id}`) !== true) throw new Error(`routine ${id} is not an owned child`);
+        await this.engine.cancel(id, `routine:${record.id}`, reason);
+      }),
       start: (workflow, req) =>
         this.step(`start:${workflow}:${req.key ?? ""}`, () => {
           if (req.space !== undefined && req.space !== record.space) throw new Error(`a routine in ${record.space ?? "global"} cannot start one in ${req.space}`);
-          return this.engine.start(workflow, req, `routine:${record.id}`, { parentId: record.id, space: record.space }).routine.id;
+          const id = this.engine.start(workflow, req, `routine:${record.id}`, { parentId: record.id, space: record.space }).routine.id;
+          if (req.owned) this.d.store.kv.set(`owned:${id}`, true);
+          return id;
         }),
     };
+  }
+
+  now(): Promise<number> {
+    return this.step("now", () => this.d.clock.now());
   }
 
   async document(name: string, version?: number): Promise<{ version: number; body: string } | null> {
@@ -1243,8 +1319,43 @@ class Ctx implements StateContext<string, unknown, unknown> {
     const source = spec.resume ?? spec.fork;
     // A fork reads the conversation, so it waits for its writers too; forks themselves are not writers of it.
     if (source !== undefined) await this.conversationFree(source, spec.description);
-    return this.step(`agent:${spec.description}`, async () => {
-      const { runner: runnerName, resume, fork, tags, ...rest } = spec;
+    // A fixed key (not nested counter-based steps) keeps replay stable when admission parks.
+    const key = this.nextKey("step", `agent:${spec.description}`);
+    const recorded = this.d.store.journal.get(this.record.id, this.record.visit, key);
+    if (recorded) return recorded.result as string;
+    const idKey = `${key}/id`;
+    const reservation = this.d.store.journal.get(this.record.id, this.record.visit, idKey);
+    const id = typeof reservation?.result === "string" ? reservation.result : newId();
+    if (!reservation) this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key: idKey, result: id, at: this.d.clock.now() });
+    const state = this.def.states[this.record.state];
+    const view = { input: this.input, data: this.data };
+    const sessionNames = poolNames(state?.sessionUses, view);
+    const wanted = [...new Set([...spec.uses ?? [], ...sessionNames].flatMap((n) => this.d.registry.slots(this.record.space, n)))];
+    // Upgrade old loop-wide agent leases between turns, never under a live writer.
+    if (this.d.store.sessions.list({ routineId: this.record.id, open: true }).length === 0) {
+      for (const name of sessionNames) for (const pool of this.d.registry.slots(this.record.space, name)) {
+        this.d.store.leases.release(this.record.id, this.d.clock.now(), { scope: "visit", pool });
+      }
+    }
+    const held = this.d.store.leases.held({ routineId: this.record.id });
+    if (wanted.some((pool) => held.some((l) => l.pool === pool && l.scope !== "session"))) throw new Error("session pools must not also be held by the state or routine");
+    try {
+      if (wanted.length > 0) {
+        await this.engine.park(this, `${key}/slot`, "slot", toJson({
+          pools: wanted.map((pool) => ({ pool, scope: "session", sessionId: id })),
+          ...(spec.queueWarningAfter === undefined ? {} : { warningAfterMs: parseDuration(spec.queueWarningAfter) }),
+        }), {});
+      }
+      this.throwIfAborted();
+    } catch (e) {
+      // Admission was abandoned before the runner was invoked.
+      this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
+      throw e;
+    }
+    try {
+      // Admission metadata is engine-only, never sent to a runner.
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { runner: runnerName, resume, fork, tags, uses: _uses, queueWarningAfter: _warning, ...rest } = spec;
       let runner = this.d.registry.runner(runnerName);
       let prev: SessionRecord | undefined;
       if (source !== undefined) {
@@ -1260,7 +1371,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
       const now = this.d.clock.now();
       const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
       const s: SessionRecord = {
-        id: newId(),
+        id,
         routineId: this.record.id,
         visit: this.record.visit,
         runner: runner.name,
@@ -1287,8 +1398,17 @@ class Ctx implements StateContext<string, unknown, unknown> {
       this.d.store.sessions.insert(s);
       if (given !== undefined) this.d.store.sessions.setPrompt(s.id, promptParts(given));
       this.d.changes.emit({ kind: "session", id: s.id });
+      this.throwIfAborted();
+      this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result: s.id, at: now });
       return s.id;
-    });
+    } catch (e) {
+      // Only a known preflight failure proves the runner did not spawn a writer.
+      const spawned = this.d.store.sessions.get(id);
+      if (spawned && this.signal.aborted) await this.d.registry.runners.get(spawned.runner)?.stop?.(spawned.ref);
+      if (!spawned && isModelUnavailable(e)) this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
+      this.engine.admit();
+      throw e;
+    }
   }
 
   /**
@@ -1399,9 +1519,9 @@ class Ctx implements StateContext<string, unknown, unknown> {
         });
         return raw as unknown as ReviewResponse;
       },
-      routine: (async (routineId: string, options?: { timeout: Duration }) => {
-        const res = timed<RoutineResult>(await park("routine", routineId, { routineId }, { dueAt: timeoutAt(options?.timeout) }));
-        if (options) return res;
+      routine: (async (routineId: string, options?: { timeout?: Duration; failures?: boolean }) => {
+        const res = timed<RoutineResult>(await park("routine", routineId, { routineId, failures: options?.failures ?? false }, { dueAt: timeoutAt(options?.timeout) }));
+        if (options?.timeout !== undefined) return res;
         if (res.timedOut) throw new Error("unreachable: routine wait without timeout timed out");
         return res.value;
       }) as Waits["routine"],
@@ -1426,7 +1546,7 @@ function poolNames(uses: Uses<unknown, unknown> | undefined, view: { input: unkn
 }
 
 function routineResult(routineId: string, r: RoutineRecord | undefined): RoutineResult {
-  return { routineId, status: r?.status === "done" ? "done" : "cancelled", data: r?.data ?? null };
+  return { routineId, status: r?.status === "done" ? "done" : r?.status === "failed" ? "failed" : "cancelled", data: r?.data ?? null };
 }
 
 /** JSON schema for display (forms, `rudimentary show`); null for schemas zod cannot express. */

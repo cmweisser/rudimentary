@@ -20,9 +20,9 @@ export { renderReview, threadRepliesSchema } from "../core/review.ts";
 export { agentTurn, agentTurns, DEFAULT_CRASH_RETRY } from "../core/turns.ts";
 export { isPrompt, joinPrompts, promptParts, promptText, renderParts, renderPrompt } from "../core/prompt.ts";
 export { critiqueLoop, critiqueSource, loopRecord, LOOP_OUTCOMES } from "../core/loop.ts";
-export type { CritiqueLoopDef, LoopOutcome, LoopOutput, LoopStateDef, LoopRecord, LoopRole, LoopRound, LoopTurn, Verdict } from "../core/loop.ts";
+export type { CritiqueLoopDef, LoopExecution, LoopOutcome, LoopOutput, LoopStateDef, LoopRecord, LoopRole, LoopRound, LoopTurn, Verdict } from "../core/loop.ts";
 export type { PartValue, Prompt, PromptInput, PromptPart, PromptValue } from "../core/prompt.ts";
-export type { CrashRetry, TurnResult, TurnSpec } from "../core/turns.ts";
+export type { CrashRetry, ExecutionBudget, TurnResult, TurnSpec } from "../core/turns.ts";
 export type {
   AgentStart,
   ApprovalRequest,

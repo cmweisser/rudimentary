@@ -111,7 +111,7 @@ export interface ReviewResponse {
 
 export interface RoutineResult {
   routineId: string;
-  status: "done" | "cancelled";
+  status: "done" | "cancelled" | "failed";
   data: Json;
 }
 
@@ -217,8 +217,9 @@ export interface Waits {
    * Wait for a routine (one this routine started, usually) to be `done` or `cancelled`.
    * With a timeout, the result is a `WaitResult` and the routine is left running when it times out.
    */
-  routine(routineId: string): Promise<RoutineResult>;
-  routine(routineId: string, options: { timeout: Duration }): Promise<WaitResult<RoutineResult>>;
+  /** `failures`: also return a failed child once all its writers have stopped. */
+  routine(routineId: string, options?: { failures: true }): Promise<RoutineResult>;
+  routine(routineId: string, options: { timeout: Duration; failures?: boolean }): Promise<WaitResult<RoutineResult>>;
   /** Wait for a custom wait kind contributed by a module. */
   custom(kind: string, spec: Json, options?: { timeout?: Duration }): Promise<WaitResult<Json>>;
 }
@@ -247,6 +248,10 @@ export type AgentStart = Omit<AgentSpec, "resume" | "fork" | "prompt"> & {
   fork?: string;
   /** Labels to find the session by later (`ctx.sessions.list({ tags })`), e.g. `{ loop: "cheap", role: "maker" }`. */
   tags?: Record<string, string>;
+  /** Pools acquired for this session only, after any conversation wait; released only on confirmed exit. Do not also declare these in state `uses`. */
+  uses?: string[];
+  /** Warn once when pool admission takes this long; queueing has no execution deadline. */
+  queueWarningAfter?: Duration;
 };
 
 export interface StateContext<S extends string, I, D> {
@@ -266,11 +271,17 @@ export interface StateContext<S extends string, I, D> {
     run(spec: AgentStart): Promise<SessionResult>;
     /** Stop a session (kill its process), if the runner can. */
     stop(sessionId: string): Promise<void>;
+    /** Confirmed session runtime, journaled. Only call after it has ended. */
+    elapsed(sessionId: string): Promise<number>;
   };
   readonly routines: {
     /** Start another routine, linked to this one as its parent. Journaled; deduplicated by key like any start. */
     start(workflow: string, request: StartRequest): Promise<string>;
+    /** Cancel an owned child. The routine wait resolves only after its writers have stopped. */
+    cancel(routineId: string, reason?: string): Promise<void>;
   };
+  /** Journaled engine-clock time, for durable budget calculations. */
+  now(): Promise<number>;
   /** Read a version of a document stored on this routine (the latest by default). Documents are artifacts; see `artifacts`. */
   document(name: string, version?: number): Promise<{ version: number; body: string } | null>;
   /** This routine's artifacts: immutable, versioned outputs of its states and agents. */
@@ -325,6 +336,8 @@ export interface StateDef<S extends string, I, D> {
   retry?: RetryPolicy;
   /** Pool slots held while the routine is in this state; it queues until they are free. */
   uses?: Uses<I, D>;
+  /** Pools reserved separately for each session started in this state. These override matching state `uses`. */
+  sessionUses?: Uses<I, D>;
 }
 
 /** Pool names, fixed or computed from the routine (e.g. `agents/${ctx.input.workspace}`). */
@@ -465,6 +478,8 @@ export interface StartRequest {
   title?: string;
   /** Higher goes first when routines queue for pool slots. Default 0. */
   priority?: number;
+  /** Stop this child when its parent is cancelled. Only applies to ctx.routines.start. */
+  owned?: boolean;
   /**
    * With a key: if the open routine with that key has failed, cancel it and
    * start a new one, instead of returning it. For starts that mean "do this

@@ -90,7 +90,7 @@ export interface Store {
     /** Leases not yet released. */
     held(filter?: { pool?: string; routineId?: string }): LeaseRecord[];
     /** Release a routine's leases: all of them, or only those of one scope (and visit). */
-    release(routineId: string, at: number, filter?: { scope?: LeaseRecord["scope"]; beforeVisit?: number }): number;
+    release(routineId: string, at: number, filter?: { scope?: LeaseRecord["scope"]; beforeVisit?: number; sessionId?: string; pool?: string }): number;
     /** Leases of a pool acquired at or after `since`, released or not. */
     acquiredSince(pool: string, since: number): number;
     /** Forget released leases older than `before`. */

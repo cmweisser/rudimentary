@@ -178,7 +178,9 @@ export interface LeaseRecord {
   routineId: string;
   visit: number;
   /** visit: released when the routine leaves the state. routine: held until it finishes. */
-  scope: "visit" | "routine";
+  scope: "visit" | "routine" | "session";
+  /** Session reservation; null/absent for legacy state and routine leases. */
+  sessionId?: string | null;
   acquiredAt: number;
   releasedAt: number | null;
 }
