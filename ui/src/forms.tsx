@@ -87,7 +87,7 @@ const OTHER = "\u0000other";
 function Suggest({ id, options, value, onChange }: { id: string; options: string[]; value: string; onChange: (v: string) => void }) {
   const [typing, setTyping] = useState(() => value !== "" && !options.includes(value));
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-col gap-2">
       <select
         id={id}
         className={`${CONTROL} max-w-sm`}
@@ -108,7 +108,7 @@ function Suggest({ id, options, value, onChange }: { id: string; options: string
         ))}
         <option value={OTHER}>other…</option>
       </select>
-      {typing && <input aria-label="your value" className={`${CONTROL} max-w-sm flex-1`} autoFocus placeholder="type a value" value={value} onChange={(e) => onChange(e.target.value)} />}
+      {typing && <input aria-label="your value" className={`${CONTROL} max-w-sm`} autoFocus placeholder="type a value" value={value} onChange={(e) => onChange(e.target.value)} />}
     </div>
   );
 }
