@@ -3,8 +3,9 @@ import type { Json, JsonSchema } from "./api.ts";
 
 /**
  * A form for a JSON schema as zod's toJSONSchema writes it: strings, numbers,
- * integers, booleans, enums, arrays of strings (one per line), nested
- * objects. Anything else is edited as JSON. Labels come from `description`.
+ * integers, booleans, enums, strings with suggestions (a menu, plus "other…"
+ * to type one), arrays of strings (one per line), nested objects. Anything
+ * else is edited as JSON. Labels come from `description`.
  */
 
 interface Draft {
@@ -75,6 +76,43 @@ function grow(el: HTMLTextAreaElement | null) {
 export const CONTROL =
   "w-full rounded-lg border border-line bg-bg px-3 py-2 text-[15px] leading-relaxed text-fg shadow-[inset_0_1px_2px_rgb(0_0_0/0.04)] outline-none transition-[border-color,box-shadow] placeholder:text-muted/70 focus:border-accent focus:ring-3 focus:ring-[color-mix(in_oklab,var(--accent)_22%,transparent)]";
 
+/** The menu entry that switches a suggestions field to typing. */
+const OTHER = "\u0000other";
+
+/**
+ * An open choice: the suggestions in a menu, and "other…" for a text box. A
+ * value that is not one of them (typed earlier, or preset) opens in the text
+ * box; switching to "other…" keeps the picked value there to edit.
+ */
+function Suggest({ id, options, value, onChange }: { id: string; options: string[]; value: string; onChange: (v: string) => void }) {
+  const [typing, setTyping] = useState(() => value !== "" && !options.includes(value));
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        id={id}
+        className={`${CONTROL} max-w-sm`}
+        value={typing ? OTHER : value}
+        onChange={(e) => {
+          if (e.target.value === OTHER) setTyping(true);
+          else {
+            setTyping(false);
+            onChange(e.target.value);
+          }
+        }}
+      >
+        <option value="">—</option>
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+        <option value={OTHER}>other…</option>
+      </select>
+      {typing && <input aria-label="your value" className={`${CONTROL} max-w-sm flex-1`} autoFocus placeholder="type a value" value={value} onChange={(e) => onChange(e.target.value)} />}
+    </div>
+  );
+}
+
 function Fields({
   schema,
   draft,
@@ -107,7 +145,10 @@ function Fields({
         const set = (v: string) => onChange({ ...draft, [k]: v });
         const id = `${prefix}${k}`;
         let input;
-        if (p.enum || p.type === "boolean") {
+        if (p.type === "string" && p.suggestions?.length) {
+          const options = p.suggestions.map((o) => (typeof o === "string" ? o : JSON.stringify(o)));
+          input = <Suggest id={id} options={options} value={text} onChange={set} />;
+        } else if (p.enum || p.type === "boolean") {
           const options = p.enum ? p.enum.map((o) => (typeof o === "string" ? o : JSON.stringify(o))) : ["true", "false"];
           const label = (o: string) => (p.type === "boolean" ? (o === "true" ? "yes" : "no") : o);
           // A few options read best as buttons; many as a menu.

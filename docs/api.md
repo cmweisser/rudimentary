@@ -252,6 +252,31 @@ const answers = await ctx.wait.input({
 
 `.describe()` on a field becomes its label.
 
+**Open choices.** An enum is a closed list. When there are a few likely
+answers but any other is fine too, use `suggest(options, field?)`: a string
+field whose form shows the options in a menu, with **other…** to type a value
+instead. The options travel as `suggestions` in the field's JSON schema; the
+server accepts any string the field's own schema accepts.
+
+```ts
+schema: z.object({
+  category: suggest(["expenses:Food", "expenses:Leisure"]).default("expenses:Food").describe("Which category is **Ataj**?"),
+}),
+```
+
+**Questions from agents.** An agent that needs a decision sends questions in
+its signal as `agentQuestion` (`AgentQuestion`): `{ id, question, why?,
+options?, default? }`, `options` being its suggested answers and `default` the
+one it would pick. `questionFields(questions)` turns them into form fields keyed
+by `id`: a menu of the options (with **other…**) where it gave any, a text
+field otherwise, preset to its default or else required.
+
+```ts
+const turn = z.object({ summary: z.string(), questions: z.array(agentQuestion).default([]) });
+// … the agent signalled `turn` …
+const answers = await ctx.wait.input({ title: "The agent asks", schema: z.object(questionFields(t.questions)) });
+```
+
 **Reviews.** `wait.review` stores `body` as a new version of the named
 document on the routine and asks for a decision on it. The reviewer can
 comment on single lines or line ranges as well as on the whole document.
@@ -1230,7 +1255,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 |---|---|
 | `WorkflowDef`, `StateDef`, `StateContext`, `Transition` | [Workflows](#workflows), [the state context](#the-state-context-ctx) |
 | `Waits`, `WaitResult`, `ApprovalRequest`, `ApprovalResponse`, `SessionResult`, `RoutineResult` | [Waits](#waits) |
-| `InputRequest`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
+| `InputRequest`, `AgentQuestion`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
 | `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
 | `EventHandler` | [Event handlers](#event-handlers) |
 | `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `SessionUsage`, `TurnSpec`, `TurnResult`, `CrashRetry`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |

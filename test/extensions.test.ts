@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { defineConfig, defineJob, defineModule, defineTopic, defineWorkflow, eventTrigger, job, pool, renderReview, z } from "../src/sdk/index.ts";
+import { agentQuestion, defineConfig, defineJob, defineModule, defineTopic, defineWorkflow, eventTrigger, job, pool, questionFields, renderReview, suggest, z } from "../src/sdk/index.ts";
 import type { Config, PoolDef } from "../src/sdk/index.ts";
 import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
@@ -128,6 +128,44 @@ describe("forms, reviews and typed signals", () => {
     rt.engine.answer(item.id, { values: { db: "pg" } }, "test");
     await until(() => state(rt, routine.id)?.status === "done", "done");
     expect(state(rt, routine.id)?.data).toEqual({ answer: "pg:" });
+  });
+
+  it("turns an agent's questions into a form: options as suggestions, any typed value accepted", async () => {
+    const asked = [
+      { id: "category", question: "Which category is **Ataj**?", options: ["expenses:Food", "expenses:Leisure"], default: "expenses:Food" },
+      { id: "note", question: "Anything else?", default: "-" },
+      { id: "pick", question: "Must answer", options: ["a", "b"] },
+    ];
+    const wf = defineWorkflow({
+      name: "suggest",
+      input: z.object({}),
+      data: z.object({ got: z.record(z.string(), z.string()).default({}) }),
+      initial: "ask",
+      states: {
+        ask: {
+          next: ["done"],
+          async run(ctx) {
+            const v = await ctx.wait.input({ title: "Questions", schema: z.object({ ...questionFields(asked), extra: suggest(["x", "y"]).default("x") }) });
+            await ctx.patch({ got: v });
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const rt = track(runtime(cfg([], wf)));
+    rt.start();
+    const { routine } = rt.engine.start("suggest", { input: {} }, "test");
+    const item = await until(() => rt.store.attention.list({ status: "open" })[0], "form");
+    const props = (item.spec as { schema: { properties: Record<string, Record<string, unknown>> } }).schema.properties;
+    expect(props["category"]).toMatchObject({ type: "string", suggestions: ["expenses:Food", "expenses:Leisure"], default: "expenses:Food", description: "Which category is **Ataj**?" });
+    expect(props["note"]?.["suggestions"]).toBeUndefined();
+    expect(props["extra"]).toMatchObject({ suggestions: ["x", "y"], default: "x" });
+    expect(() => rt.engine.answer(item.id, { values: { category: "expenses:Food" } }, "test")).toThrow(/invalid values/); // pick has no default
+    rt.engine.answer(item.id, { values: { category: "expenses:Business Investment", pick: "c" } }, "test");
+    await until(() => state(rt, routine.id)?.status === "done", "done");
+    expect(state(rt, routine.id)?.data).toEqual({ got: { category: "expenses:Business Investment", note: "-", pick: "c", extra: "x" } });
+    expect(() => agentQuestion.parse({ id: "Bad Id", question: "?" })).toThrow();
   });
 
   it("reviews a document with line comments across rounds, and renders them for an agent", async () => {

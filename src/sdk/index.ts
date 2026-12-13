@@ -17,6 +17,8 @@ export {
   space,
 } from "../core/define.ts";
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
+export { agentQuestion, questionFields, suggest } from "../core/questions.ts";
+export type { AgentQuestion } from "../core/questions.ts";
 export { agentTurn, agentTurns, DEFAULT_CRASH_RETRY } from "../core/turns.ts";
 export { isPrompt, joinPrompts, promptParts, promptText, renderParts, renderPrompt } from "../core/prompt.ts";
 export { critiqueLoop, critiqueSource, loopRecord, LOOP_OUTCOMES } from "../core/loop.ts";

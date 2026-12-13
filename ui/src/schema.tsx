@@ -38,6 +38,7 @@ function typeLabel(s: JsonSchema): string {
 function constraints(s: JsonSchema): string[] {
   const out: string[] = [];
   if (s.format) out.push(s.format);
+  if (s.suggestions?.length) out.push(`suggested: ${s.suggestions.map((v) => JSON.stringify(v)).join(", ")}`);
   if (s.pattern) out.push(`/${s.pattern}/`);
   if (s.minLength !== undefined) out.push(`min length ${String(s.minLength)}`);
   if (s.maxLength !== undefined) out.push(`max length ${String(s.maxLength)}`);

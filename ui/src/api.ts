@@ -190,6 +190,8 @@ export interface JsonSchema {
   default?: Json;
   const?: Json;
   enum?: Json[];
+  /** Values offered in a menu; any other string is allowed too (`suggest`). */
+  suggestions?: Json[];
   items?: JsonSchema;
   anyOf?: JsonSchema[];
   oneOf?: JsonSchema[];
