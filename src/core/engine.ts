@@ -838,7 +838,9 @@ export class Engine {
       return toJson(typeof out === "string" ? { to: out } : out);
     })) as unknown as Transition<string>;
     if (!st.next?.includes(t.to)) throw new Error(`${r.state} returned ${t.to}, which is not in next: [${st.next?.join(", ") ?? ""}]`);
+    ctx.enterPhase(`guard:${t.to}`);
     const refusal = await this.checkGuard(def, r, t.to, ctx);
+    ctx.checkPhaseEnd();
     if (refusal) throw new Error(`guard of ${t.to} refused: ${refusal}`);
     await ctx.phase("exit", () => st.onExit?.(ctx));
     ctx.throwIfAborted();
@@ -936,7 +938,8 @@ export class Engine {
   private async checkGuard(def: AnyWorkflow, r: RoutineRecord, to: string, ctx?: Ctx): Promise<string | undefined> {
     const target = def.states[to];
     if (!target?.guard) return undefined;
-    const c = ctx ?? new Ctx(this, this.d, r, def, new AbortController().signal);
+    // A manual guard shares the visit with the live driver, not its operation sequence.
+    const c = ctx ?? new Ctx(this, this.d, r, def, new AbortController().signal, { recordOps: false });
     const verdict = await target.guard(c);
     return verdict === true ? undefined : verdict;
   }
@@ -1122,6 +1125,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   private readonly engine: Engine;
   private readonly d: EngineDeps;
   private readonly def: AnyWorkflow;
+  private readonly recordOps: boolean;
   private phaseName = "init";
   private counter = 0;
   private tailUnbound = false;
@@ -1131,12 +1135,13 @@ class Ctx implements StateContext<string, unknown, unknown> {
     return this.divergence;
   }
 
-  constructor(engine: Engine, d: EngineDeps, record: RoutineRecord, def: AnyWorkflow, signal: AbortSignal) {
+  constructor(engine: Engine, d: EngineDeps, record: RoutineRecord, def: AnyWorkflow, signal: AbortSignal, { recordOps = true } = {}) {
     this.engine = engine;
     this.d = d;
     this.record = record;
     this.def = def;
     this.signal = signal;
+    this.recordOps = recordOps;
     if (!d.store.journal.get(record.id, record.visit, VERSION_KEY)) {
       d.store.journal.put({ routineId: record.id, visit: record.visit, key: VERSION_KEY, result: versionOf(def), at: d.clock.now() });
     }
@@ -1274,20 +1279,23 @@ class Ctx implements StateContext<string, unknown, unknown> {
     });
   }
 
+  enterPhase(name: string): void {
+    this.phaseName = name;
+    this.counter = 0;
+    this.tailUnbound = false;
+  }
+
   /** Run a whole hook once per visit. */
   async phase(name: string, fn: () => unknown): Promise<Json> {
     this.throwIfReplayDiverged();
     const key = `__${name}`;
     const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
     if (done) return done.result;
-    this.phaseName = name;
-    this.counter = 0;
-    this.tailUnbound = false;
+    this.enterPhase(name);
     const out = await fn();
-    this.throwIfReplayDiverged();
-    const result = toJson(out);
     this.throwIfAborted();
-    this.checkTail();
+    this.checkPhaseEnd();
+    const result = toJson(out);
     this.putJournal(key, result);
     return result;
   }
@@ -1308,14 +1316,16 @@ class Ctx implements StateContext<string, unknown, unknown> {
     this.throwIfReplayDiverged();
     const n = this.counter++;
     const key = `${this.phaseName}/${n}:${op}:${name}`;
+    if (!this.recordOps) return { key, recorded: false };
     const expected = this.recordedOp(n);
     if (!expected) this.putJournal(opRecordKey(this.phaseName, n), { op, name });
     else if (!compareOp(expected, op, name)) this.diverged(n, expected, { op, name });
     return { key, recorded: expected !== undefined };
   }
 
-  private checkTail(): void {
-    if (this.tailUnbound) return;
+  checkPhaseEnd(): void {
+    this.throwIfReplayDiverged();
+    if (!this.recordOps || this.tailUnbound) return;
     const expected = this.recordedOp(this.counter);
     if (expected) this.diverged(this.counter, expected);
   }

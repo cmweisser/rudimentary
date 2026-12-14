@@ -556,7 +556,7 @@ describe("nondeterminism", () => {
 });
 
 describe("guards", () => {
-  it.fails("a guard's step runs once across a restart at a hold", async () => {
+  it("a guard's step runs once across a restart at a hold", async () => {
     const dataDir = directory();
     let checks = 0;
     const wf = defineWorkflow({
@@ -595,6 +595,8 @@ describe("guards", () => {
     const id = start(rt, wf);
     await waitAt(rt, id, "run/0:wait:resume");
     await expect(rt.engine.transition(id, "x", { by: "test" })).rejects.toThrow("guard of x refused: not X");
+    expect(rt.store.journal.get(id, 1, "init/0:step:check-x")?.result).toBe(1);
+    expect(rt.store.journal.list(id, 1).some((entry) => entry.key.startsWith("__op/") && isRecord(entry.result) && entry.result["name"] === "check-x")).toBe(false);
     rt.bus.publish("resume", {}, "test");
     expect(await finished(rt, id)).toMatchObject({ status: "done", state: "y", error: null });
     expect(effects).toEqual(["x", "y"]);
