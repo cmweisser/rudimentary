@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
-import { defineConfig, defineModule, defineTopic, defineWorkflow, type StateContext, z } from "../src/sdk/index.ts";
-import { isRecord } from "../src/core/json.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defineConfig, defineModule, defineTopic, defineWorkflow, type StateContext, type WorkflowDef, z } from "../src/sdk/index.ts";
+import { isRecord, type Json } from "../src/core/json.ts";
 import { fingerprintOf } from "../src/core/replay.ts";
 import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
@@ -182,27 +182,22 @@ describe("replay", () => {
   });
 
   it("the routine detail does not list engine bookkeeping", async () => {
-    const wf = legacyWorkflow(() => undefined);
-    const rt = makeRuntime(wf);
-    const id = seedLegacy(rt, wf);
-    rt.start();
-    expect((await finished(rt, id)).status).toBe("done");
-    expect(rt.store.journal.get(id, 1, "__run")).toBeDefined();
+    const rt = makeRuntime(original);
+    const id = start(rt, original);
+    await waitAt(rt, id, "run/1:wait:resume");
+    expect(rt.store.journal.get(id, 1, "__enter")).toBeDefined();
     expect(rt.queries.visits(id)?.[0]?.journal.map((j) => j.key)).toEqual(["run/0:step:a"]);
-    expect(rt.queries.routine(id)?.journal).toEqual([]);
+    expect(rt.queries.routine(id)?.journal.map((j) => j.key)).toEqual(["run/0:step:a"]);
   });
 });
 
 type RunCtx = StateContext<"run" | "x", unknown, unknown>;
 
 function runWorkflow(run: (ctx: RunCtx) => Promise<"x" | ReturnType<RunCtx["go"]>>, version = "1", retry?: { max: number; backoff: number }) {
-  return {
-    ...defineWorkflow({
-      name: "changed", input: z.object({}), initial: "run",
-      states: { run: { next: ["x"], run, ...(retry ? { retry } : {}) }, x: { terminal: true } },
-    }),
-    version,
-  };
+  return defineWorkflow({
+    name: "changed", version, input: z.object({}), initial: "run",
+    states: { run: { next: ["x"], run, ...(retry ? { retry } : {}) }, x: { terminal: true } },
+  });
 }
 
 async function restart(before: Workflow, after: Workflow, waitKey: string) {
@@ -232,25 +227,40 @@ const original = runWorkflow(async (ctx) => {
 const versionKey = "__version";
 const hexFingerprint = /^[0-9a-f]{16}$/;
 
-function expectVersion(rt: Rt, id: string, visit: number, version: string): void {
-  const result = rt.store.journal.get(id, visit, versionKey)?.result;
-  expect(result).toHaveProperty("declared", version);
-  expect(isRecord(result) ? result["fingerprint"] : undefined).toMatch(hexFingerprint);
+function expectVersion<S extends string, I, D>(result: Json | undefined, wf: WorkflowDef<S, I, D>): void {
+  expect(result).toEqual({ declared: wf.version, fingerprint: fingerprintOf(wf) });
+}
+
+/** Snapshot from the entry event, before the next Ctx can supply a missing row. */
+function versionsAt(rt: Rt, topic: string, visit: number): (Json | undefined)[] {
+  const seen: (Json | undefined)[] = [];
+  const publish = rt.bus.publish.bind(rt.bus);
+  vi.spyOn(rt.bus, "publish").mockImplementation((eventTopic, payload, ...args) => {
+    if (eventTopic === topic && isRecord(payload) && typeof payload["routineId"] === "string") {
+      seen.push(rt.store.journal.get(payload["routineId"], visit, versionKey)?.result);
+    }
+    return publish(eventTopic, payload, ...args);
+  });
+  return seen;
 }
 
 describe("version", () => {
   it("a visit records the declared version and a fingerprint", () => {
     const rt = makeRuntime(original);
-    const id = rt.engine.start(original.name, { input: {} }, "test").routine.id;
-    expectVersion(rt, id, 1, "1");
+    const seen = versionsAt(rt, "routine.started", 1);
+    rt.engine.start(original.name, { input: {} }, "test");
+    expect(seen).toHaveLength(1);
+    expectVersion(seen[0], original);
   });
 
   it("the next visit records it too", async () => {
     const wf = runWorkflow(() => Promise.resolve("x"), "2");
     const rt = makeRuntime(wf);
+    const seen = versionsAt(rt, "routine.transition", 2);
     const id = start(rt, wf);
     expect(await finished(rt, id)).toMatchObject({ status: "done", visit: 2 });
-    expectVersion(rt, id, 2, "2");
+    expect(seen).toHaveLength(1);
+    expectVersion(seen[0], wf);
   });
 
   it("the fingerprint changes when a state body changes and not otherwise", () => {
@@ -269,7 +279,7 @@ describe("version", () => {
     const id = seedLegacy(rt, wf);
     rt.start();
     expect(await finished(rt, id)).toMatchObject({ status: "done", visit: 2 });
-    expectVersion(rt, id, 1, "current");
+    expectVersion(rt.store.journal.get(id, 1, versionKey)?.result, wf);
   });
 
   it("a version change alone does not stop replay", async () => {
