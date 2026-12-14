@@ -1,9 +1,19 @@
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { expect, it, vi } from "vitest";
+import { isRecord } from "../src/core/json.ts";
 import { defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
 import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
-const sequence = ["step:build:/output", "wait:signal:ready", "step:agent:inspect"] as const;
+// The merge-base proof predates replay.ts. Inspect journal contents in that
+// checkout so it fails on the missing operation record, not on module loading.
+const replay = existsSync(new URL("../src/core/replay.ts", import.meta.url))
+  ? await import("../src/core/replay.ts")
+  : undefined;
+const sequence = [
+  { op: "step", name: "build:/output" },
+  { op: "wait", name: "signal:ready" },
+  { op: "step", name: "agent:inspect" },
+] as const;
 const cases = [
   { label: "a matching sequence", conflict: null },
   { label: "a step at a position bound to a different name", conflict: { n: 0, op: "step", name: "prepare" } },
@@ -53,19 +63,29 @@ it.for(cases)("guards cached results on replay: $label", async ({ conflict }, { 
   const first = boot();
   first.start();
   const { id } = first.engine.start(workflow.name, { input: {} }, "test").routine;
-  await until(() => first.store.waits.byKey(id, 1, "run/1:wait:signal:ready"), "ready wait");
+  const signalPending = () => first.store.waits.pending({ routineId: id, topic: "routine.signal" }).length === 1;
+  await until(signalPending, "ready signal wait");
   first.engine.signal(id, "ready", "cached signal", "test");
-  await until(() => first.store.waits.byKey(id, 1, "run/3:wait:signal:finish"), "finish wait");
+  await until(() => received.length === sequence.length && signalPending(), "finish signal wait");
   const cached = received.splice(0);
   await close(first);
 
   const second = boot();
   if (conflict) {
     const { n, op, name } = conflict;
+    const actual = sequence[n];
+    const record = replay
+      ? second.store.journal.get(id, 1, replay.opRecordKey("run", n))
+      : second.store.journal.list(id, 1).find(({ result }) =>
+        isRecord(result) && result["op"] === actual.op && result["name"] === actual.name);
+    if (!record) {
+      throw new Error(`Missing recorded operation at run/${n}: replay needs a recorded op and name to verify cached results. If storage changed, update the stale fixture.`);
+    }
+    expect(record.result, `Stale fixture: expected the original op and name at run/${n} before planting a conflict.`).toMatchObject(actual);
     // Model an orphaned result left behind by a previous replay path. The full
     // result key still hits, but the recorded sequence now binds this position
     // to another operation. Leave the actual step, wait and agent rows intact.
-    second.store.journal.put({ routineId: id, visit: 1, key: `__op/run/${n}`, result: { op, name }, at: Date.now() });
+    second.store.journal.put({ ...record, result: { op, name } });
   }
   expect(second.start().recovered).toBe(1);
   second.engine.signal(id, "finish", null, "test");
@@ -81,7 +101,8 @@ it.for(cases)("guards cached results on replay: $label", async ({ conflict }, { 
     expect.soft(received, `Cached result escaped at run/${n}: check the recorded op and name before returning a result.`)
       .toEqual(cached.slice(0, n));
     expect.soft(routine.status).toBe("failed");
-    expect(routine.error).toContain(`non-deterministic replay at step run/${n}: expected ${op}:${name}, got ${sequence[n]}`);
+    const actual = sequence[n];
+    expect(routine.error ?? "").toContain(`non-deterministic replay at step run/${n}: expected ${op}:${name}, got ${actual.op}:${actual.name}`);
   } else {
     expect(received).toEqual(cached);
     expect(routine).toMatchObject({ status: "done", error: null });
