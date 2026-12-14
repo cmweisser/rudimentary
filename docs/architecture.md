@@ -59,10 +59,19 @@ that cannot be rebuilt from those rows.
 - **Routine**: workflow, current state, `visit` (incremented on every state
   entry), input, data, status (`active | failed | done | cancelled`),
   attempts, last error.
-- **Journal** `(routine, visit, key) → result`: the outcome of every effect
-  in a visit. Keys are `<phase>/<n>:<op>:<name>`; `phase` is `enter`, `run`
-  or `exit`, and a whole finished phase is journaled too, so a completed
-  `run` is not re-entered after a crash between it and the transition.
+- **Journal** `(routine, visit, key) → result`: effect results use
+  `<phase>/<n>:<op>:<name>`. Completed `enter`, `run` and `exit` hooks have
+  their own entries, so a completed `run` is not re-entered after a crash
+  between it and the transition. Automatic guards use a `guard:<target>`
+  phase; manual guards keep their original keys and are not sequence-checked.
+  The engine writes `__op/<phase>/<n>` with `{ op, name }` before the
+  operation (including waits, whose results are in the waits table). It
+  compares the entry before reusing a result or running an effect. If a
+  recorded step has no result and must run again, the engine clears the
+  recorded suffix so a changed outcome can take a different path, even
+  across a second restart. `__version` keeps the declared version (or
+  `null`) and a fingerprint per visit for diagnosis. Both are internal
+  journal records, not a schema change.
 - **Wait**: a pending condition with a kind (`event`, `timer`, `approval`,
   `file`, `session`, …), a spec, an optional deadline, and the bus sequence
   number when it was created.
@@ -80,9 +89,11 @@ need.
 Convergence: a failing state is retried per its `retry` policy (attempts are
 persisted, so restarts do not reset them); when retries run out the routine
 becomes `failed` and a failure item appears under "Needs you". Retry keeps
-the journal, so finished steps are not redone. An agent session that never
-shows up in `ais state` counts as ended after a grace period, so a routine
-waiting on it moves on instead of hanging.
+the journal, so finished steps are not redone. A sequence mismatch skips
+normal retries and fails the visit; see the
+[in-flight policy](api.md#changing-a-workflow-with-routines-in-flight).
+An agent session that never shows up in `ais state` counts as ended after
+a grace period, so a routine waiting on it moves on instead of hanging.
 
 ## Events and triggers
 
