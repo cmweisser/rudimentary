@@ -15,9 +15,9 @@ describe("docs/api.md", () => {
     expect(names.length).toBeGreaterThan(20);
   });
 
-  it.fails("api.md states the in-flight policy", () => {
+  it("api.md states the in-flight policy", () => {
     expect(doc).toMatch(/^#+ Changing a workflow with routines in flight$/m);
-    expect(doc).toContain("non-deterministic replay");
+    expect(doc.split("### Changing a workflow with routines in flight")[1]?.split("\n## ")[0]).toContain("non-deterministic replay");
   });
 
   it.each(names)("describes %s", (name) => {

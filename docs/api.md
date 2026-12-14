@@ -883,10 +883,34 @@ rules:
    again on every replay.
 2. **Deterministic in between.** Between those calls, the same input must lead
    to the same calls in the same order. Read `ctx.input` and `ctx.data`; take
-   time, random numbers and file contents inside a `step`.
+   time, random numbers and file contents inside a `step`. See
+   [Changing a workflow with routines in flight](#changing-a-workflow-with-routines-in-flight).
 3. **At least once.** A crash between an effect and its journal entry repeats
    the effect. Make steps idempotent where it matters (check before you
    create; use keys).
+
+### Changing a workflow with routines in flight
+
+A visit resumes on the workflow code that is currently loaded. For each durable
+operation, the engine records its phase, position, operation and name before
+running it, then checks the sequence on replay. If the sequence still matches,
+the routine can continue. If it differs, the routine fails with
+`non-deterministic replay` before executing the mismatched operation. An
+unfinished step can run again; the sequence after it is not binding because
+its result can legitimately lead to a different branch. Older visits without
+these records adopt the current definition and record operations as they run.
+
+Each visit keeps the declared `version` (if any) and a fingerprint of the
+workflow name, version, initial state, state edges, terminal flags, and the
+source of `run`, `onEnter`, `onExit` and `guard`. The fingerprint does not cover
+helpers the hooks call or values they capture. Neither a version nor a
+fingerprint change blocks replay by itself, and a change to a step body under
+the same name does not invalidate its recorded result.
+
+The failure message shows the recorded and running versions. **Retry** keeps
+the same journal and does not resolve a mismatch. **Run again from scratch**
+re-enters the state on the new code with a fresh journal, so its effects can
+run again. The engine does not keep old code or migrate visits between versions.
 
 ## Topics and events
 
