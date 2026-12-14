@@ -231,6 +231,12 @@ const ended = ctx.wait.session(sessionId);
 const first = await Promise.race([done.then(() => "signal"), ended.then(() => "ended")]);
 ```
 
+The winner of the race is not recorded. If a losing wait also resolves
+before a restart, replay can pick a different winner (with equally ready
+promises, array order breaks the tie). If this changes which durable
+operation comes next, the visit fails with `non-deterministic replay` rather
+than running the wrong branch.
+
 ## Forms and reviews
 
 Both put an item in "Needs you" and park the routine until a human answers.
