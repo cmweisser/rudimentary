@@ -2,6 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { defineConfig, defineModule, defineTopic, defineWorkflow, type StateContext, z } from "../src/sdk/index.ts";
 import { isRecord } from "../src/core/json.ts";
+import { fingerprintOf } from "../src/core/replay.ts";
 import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
 type Rt = ReturnType<typeof runtime>;
@@ -252,10 +253,7 @@ describe("version", () => {
     expectVersion(rt, id, 2, "2");
   });
 
-  it.fails("the fingerprint changes when a state body changes and not otherwise", async () => {
-    // Use a dynamic path until replay.ts exists, so the baseline suite can load.
-    const path = "../src/core/replay.ts";
-    const { fingerprintOf } = await import(path) as { fingerprintOf: (def: Workflow) => string };
+  it("the fingerprint changes when a state body changes and not otherwise", () => {
     const originalHash = fingerprintOf(original);
     expect(originalHash).toMatch(hexFingerprint);
     expect(fingerprintOf({ ...original, states: { x: original.states.x, run: { ...original.states.run } } })).toBe(originalHash);
