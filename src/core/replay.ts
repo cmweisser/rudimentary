@@ -9,6 +9,12 @@ export function versionOf(def: AnyWorkflow): VisitVersion {
   return { declared: def.version ?? null, fingerprint: fingerprintOf(def) };
 }
 
+export function readVersion(result: Json | undefined): VisitVersion | undefined {
+  if (!isRecord(result)) return undefined;
+  const { declared, fingerprint } = result;
+  return (declared === null || typeof declared === "string") && typeof fingerprint === "string" ? { declared, fingerprint } : undefined;
+}
+
 export function opRecordKey(phase: string, n: number): string {
   return `__op/${phase}/${String(n)}`;
 }

@@ -281,7 +281,7 @@ describe("version", () => {
 });
 
 describe("nondeterminism", () => {
-  it.fails("a step inserted before an existing one fails the routine", async () => {
+  it("a step inserted before an existing one fails the routine", async () => {
     let effects = 0;
     const changed = runWorkflow(async (ctx) => {
       await ctx.step("new", () => ++effects);
@@ -297,7 +297,7 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/non-deterministic replay at step run\/0: expected step:a, got step:new/);
   });
 
-  it.fails("a renamed step fails the routine", async () => {
+  it("a renamed step fails the routine", async () => {
     let effects = 0;
     const changed = runWorkflow(async (ctx) => {
       await ctx.step("a2", () => ++effects);
@@ -314,7 +314,7 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/expected step:a, got step:a2/);
   });
 
-  it.fails("a removed step fails the routine", async () => {
+  it("a removed step fails the routine", async () => {
     let secondChecks = 0;
     const before = runWorkflow(async (ctx) => {
       await ctx.step("checks", () => "first");
@@ -336,7 +336,7 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/expected step:build, got step:checks/);
   });
 
-  it.fails("a removed last step fails when the phase ends", async () => {
+  it("a removed last step fails when the phase ends", async () => {
     const changed = runWorkflow(async (ctx) => {
       await ctx.step("a", () => "a result");
       return "x";
@@ -348,7 +348,7 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/non-deterministic replay at step run\/1: expected wait:resume, got end of phase/);
   });
 
-  it.fails("an op inserted before a wait does not open a second wait", async () => {
+  it("an op inserted before a wait does not open a second wait", async () => {
     const before = runWorkflow(async (ctx) => {
       await ctx.wait.event("resume");
       return "x";
@@ -360,7 +360,7 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/expected wait:resume, got step:a/);
   });
 
-  it.fails("the failure is not retried", async () => {
+  it("the failure is not retried", async () => {
     const changed = runWorkflow(async (ctx) => {
       await ctx.step("new", () => null);
       throw new Error("continued after mismatch");
@@ -373,7 +373,7 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/expected step:a, got step:new/);
   });
 
-  it.fails("a state that catches the error still fails and cannot be retried into the wrong branch", async () => {
+  it("a state that catches the error still fails and cannot be retried into the wrong branch", async () => {
     let caught = 0;
     let effects = 0;
     const changed = runWorkflow(async (ctx) => {
@@ -395,7 +395,7 @@ describe("nondeterminism", () => {
     expect(rt.store.journal.get(id, 1, "__run")).toBeUndefined();
   });
 
-  it.fails.each(["enter", "exit"] as const)("a caught error in on%s does not journal the hook", async (phase) => {
+  it.each(["enter", "exit"] as const)("a caught error in on%s does not journal the hook", async (phase) => {
     let effects = 0;
     function workflow(hook: (ctx: RunCtx) => Promise<void>) {
       return defineWorkflow({
@@ -421,7 +421,7 @@ describe("nondeterminism", () => {
     expect(r.error).toContain(`at step ${phase}/0: expected step:a, got step:new`);
   });
 
-  it.fails("a terminal state's onEnter that diverges fails, not finishes", async () => {
+  it("a terminal state's onEnter that diverges fails, not finishes", async () => {
     function workflow(onEnter: (ctx: StateContext<"x", unknown, unknown>) => Promise<void>) {
       return defineWorkflow({ name: "terminal", input: z.object({}), initial: "x", states: { x: { terminal: true, onEnter } } });
     }
@@ -444,7 +444,7 @@ describe("nondeterminism", () => {
     return "x";
   }, "2");
 
-  it.fails("the error names the recorded and the running version", async () => {
+  it("the error names the recorded and the running version", async () => {
     const { rt, id } = await restart(original, recoveryFlow, "run/1:wait:resume");
     const r = await finished(rt, id);
     expect.soft(r.status).toBe("failed");
@@ -452,7 +452,7 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/running version "2"/);
   });
 
-  it.fails("the error says how to recover", async () => {
+  it("the error says how to recover", async () => {
     const { rt, id } = await restart(original, recoveryFlow, "run/1:wait:resume");
     const r = await finished(rt, id);
     expect.soft(r.status).toBe("failed");
@@ -463,7 +463,7 @@ describe("nondeterminism", () => {
     expect(rt.store.journal.get(id, 2, "run/0:step:new")?.result).toBe("new result");
   });
 
-  it.fails("records steps and agent starts before their effects, and records waits by position", async () => {
+  it("records steps and agent starts before their effects, and records waits by position", async () => {
     const seen: unknown[] = [];
     class RecordingRunner extends FakeRunner {
       override start(spec: Parameters<FakeRunner["start"]>[0]) {
@@ -602,7 +602,7 @@ describe("guards", () => {
 });
 
 describe("races", () => {
-  it.fails("a race whose loser resolved later fails on replay", async () => {
+  it("a race whose loser resolved later fails on replay", async () => {
     const dataDir = directory();
     let now = Date.now();
     const options = { dataDir, adapters: { clock: { now: () => now } } };

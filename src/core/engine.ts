@@ -30,7 +30,7 @@ import { NO_CONTROL, type AttentionItem, type DocumentRecord, type EventRecord, 
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
-import { VERSION_KEY, versionOf } from "./replay.ts";
+import { compareOp, NonDeterministicReplay, opRecordKey, readOp, readVersion, VERSION_KEY, versionOf, type Operation } from "./replay.ts";
 import type { AgentSpec, Conversation } from "../ports/runner.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
@@ -799,6 +799,7 @@ export class Engine {
           ]);
         }
         if (isAborted(signal)) return;
+        ctx.throwIfReplayDiverged();
         if (outcome.kind === "handler") {
           visit.abort();
           this.rejectResolvers(id);
@@ -816,11 +817,12 @@ export class Engine {
           // Stopped for a person: Continue resolves this; a move by hand abandons the visit instead.
           await this.park(ctx, HOLD, "hold", toJson({ from: r.state, to: outcome.t.to, reason: outcome.t.reason ?? "" }), {});
           if (isAborted(signal)) return;
+          ctx.throwIfReplayDiverged();
         }
         this.commit(this.mustGet(id), outcome.t.to, outcome.t.reason ?? "", "workflow");
       } catch (e) {
         if (isAborted(signal) || e instanceof Cancelled) return;
-        if (!(await this.afterFailure(r, def, st, e, signal))) return;
+        if (!(await this.afterFailure(r, def, st, ctx.replayError ?? e, signal))) return;
       } finally {
         signal.removeEventListener("abort", abortVisit);
       }
@@ -914,8 +916,8 @@ export class Engine {
     e: unknown,
     signal: AbortSignal,
   ): Promise<boolean> {
-    // No retry policy makes a model appear: fail now, with Retry in "Needs you" for when it is back.
-    const policy = isModelUnavailable(e) ? { max: 0 } : (st.retry ?? def.retry ?? { max: 0 });
+    // Reusing the same journal cannot repair divergence, nor can a retry policy make a model appear.
+    const policy = e instanceof NonDeterministicReplay || isModelUnavailable(e) ? { max: 0 } : (st.retry ?? def.retry ?? { max: 0 });
     const attempts = r.attempts + 1;
     const message = errorText(e);
     const now = this.d.clock.now();
@@ -1122,6 +1124,12 @@ class Ctx implements StateContext<string, unknown, unknown> {
   private readonly def: AnyWorkflow;
   private phaseName = "init";
   private counter = 0;
+  private tailUnbound = false;
+  private divergence: NonDeterministicReplay | undefined;
+
+  get replayError(): NonDeterministicReplay | undefined {
+    return this.divergence;
+  }
 
   constructor(engine: Engine, d: EngineDeps, record: RoutineRecord, def: AnyWorkflow, signal: AbortSignal) {
     this.engine = engine;
@@ -1268,34 +1276,88 @@ class Ctx implements StateContext<string, unknown, unknown> {
 
   /** Run a whole hook once per visit. */
   async phase(name: string, fn: () => unknown): Promise<Json> {
+    this.throwIfReplayDiverged();
     const key = `__${name}`;
     const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
     if (done) return done.result;
     this.phaseName = name;
     this.counter = 0;
-    const result = toJson(await fn());
+    this.tailUnbound = false;
+    const out = await fn();
+    this.throwIfReplayDiverged();
+    const result = toJson(out);
     this.throwIfAborted();
-    this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result, at: this.d.clock.now() });
+    this.checkTail();
+    this.putJournal(key, result);
     return result;
   }
 
-  private nextKey(op: string, name: string): string {
-    return `${this.phaseName}/${this.counter++}:${op}:${name}`;
+  private putJournal(key: string, result: Json): void {
+    this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result, at: this.d.clock.now() });
+  }
+
+  private recordedOp(n: number): Operation | undefined {
+    return readOp(this.d.store.journal.get(this.record.id, this.record.visit, opRecordKey(this.phaseName, n))?.result);
+  }
+
+  private nextKey(op: Operation["op"], name: string): string {
+    return this.nextOp(op, name).key;
+  }
+
+  private nextOp(op: Operation["op"], name: string): { key: string; recorded: boolean } {
+    this.throwIfReplayDiverged();
+    const n = this.counter++;
+    const key = `${this.phaseName}/${n}:${op}:${name}`;
+    const expected = this.recordedOp(n);
+    if (!expected) this.putJournal(opRecordKey(this.phaseName, n), { op, name });
+    else if (!compareOp(expected, op, name)) this.diverged(n, expected, { op, name });
+    return { key, recorded: expected !== undefined };
+  }
+
+  private checkTail(): void {
+    if (this.tailUnbound) return;
+    const expected = this.recordedOp(this.counter);
+    if (expected) this.diverged(this.counter, expected);
+  }
+
+  /** A replay that re-executes an unfinished step can legitimately take another branch. */
+  private unbindTail(): void {
+    if (this.tailUnbound) return;
+    this.tailUnbound = true;
+    const start = this.counter;
+    if (!this.recordedOp(start)) return;
+    // Persist the discarded suffix: a second restart after the step succeeds must not see it either.
+    this.d.store.tx(() => {
+      for (let n = start; this.recordedOp(n); n++) this.putJournal(opRecordKey(this.phaseName, n), null);
+    });
+  }
+
+  private diverged(n: number, expected: Operation, actual?: Operation): never {
+    const running = versionOf(this.def);
+    const recorded = readVersion(this.d.store.journal.get(this.record.id, this.record.visit, VERSION_KEY)?.result) ?? running;
+    this.divergence ??= new NonDeterministicReplay(`${this.phaseName}/${n}`, expected, actual, recorded, running);
+    throw this.divergence;
+  }
+
+  throwIfReplayDiverged(): void {
+    if (this.divergence) throw this.divergence;
   }
 
   throwIfAborted(): void {
     if (this.signal.aborted) throw new Cancelled();
+    this.throwIfReplayDiverged();
   }
 
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
   async step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T> {
     this.throwIfAborted();
-    const key = this.nextKey("step", name);
+    const { key, recorded } = this.nextOp("step", name);
     const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
     if (done) return done.result as T;
+    if (recorded) this.unbindTail();
     const result = toJson(await fn());
     this.throwIfAborted();
-    this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result, at: this.d.clock.now() });
+    this.putJournal(key, result);
     return result as T;
   }
 
@@ -1395,9 +1457,10 @@ class Ctx implements StateContext<string, unknown, unknown> {
     // A fork reads the conversation, so it waits for its writers too; forks themselves are not writers of it.
     if (source !== undefined) await this.conversationFree(source, spec.description);
     // A fixed key (not nested counter-based steps) keeps replay stable when admission parks.
-    const key = this.nextKey("step", `agent:${spec.description}`);
-    const recorded = this.d.store.journal.get(this.record.id, this.record.visit, key);
-    if (recorded) return recorded.result as string;
+    const { key, recorded } = this.nextOp("step", `agent:${spec.description}`);
+    const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
+    if (done) return done.result as string;
+    if (recorded) this.unbindTail();
     const idKey = `${key}/id`;
     const reservation = this.d.store.journal.get(this.record.id, this.record.visit, idKey);
     const id = typeof reservation?.result === "string" ? reservation.result : newId();
@@ -1428,6 +1491,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
           pools: missing.map((pool) => ({ pool, scope: "session", sessionId: id })),
           ...(spec.queueWarningAfter === undefined ? {} : { warningAfterMs: parseDuration(spec.queueWarningAfter) }),
         }), {});
+        this.throwIfReplayDiverged();
       }
       this.throwIfAborted();
     } catch (e) {
