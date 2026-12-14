@@ -69,6 +69,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | field | type | |
 |---|---|---|
 | `name` | `string` | unique across all loaded modules |
+| `version` | `string?` | optional label for replay diagnostics |
 | `title`, `description` | `string?` | shown in the UI |
 | `input` | `z.ZodType<I>` | the start input; rejected with 400 / an error if it does not match |
 | `data` | `z.ZodType<D>?` | the routine's own state; checked on every `patch`. Defaults apply, so `z.array(...).default([])` starts empty |

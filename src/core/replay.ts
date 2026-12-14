@@ -32,7 +32,7 @@ export class NonDeterministicReplay extends Error {
 const fingerprints = new WeakMap<object, string>();
 
 /** An informational fingerprint of the definition, not of helpers or captured values. */
-export function fingerprintOf<S extends string, I, D>(def: WorkflowDef<S, I, D> & { version?: string }): string {
+export function fingerprintOf<S extends string, I, D>(def: WorkflowDef<S, I, D>): string {
   const cached = fingerprints.get(def);
   if (cached !== undefined) return cached;
   const source = (fn: unknown) => typeof fn === "function" ? Function.prototype.toString.call(fn) : null;

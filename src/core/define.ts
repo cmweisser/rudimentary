@@ -365,6 +365,8 @@ export interface EventHandler<S extends string, I, D> {
 
 export interface WorkflowDef<S extends string, I, D> {
   name: string;
+  /** Optional version label recorded at each visit for replay diagnostics. */
+  version?: string;
   title?: string;
   description?: string;
   input: z.ZodType<I>;
