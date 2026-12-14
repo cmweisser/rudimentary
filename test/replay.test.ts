@@ -239,13 +239,13 @@ function expectVersion(rt: Rt, id: string, visit: number, version: string): void
 }
 
 describe("version", () => {
-  it.fails("a visit records the declared version and a fingerprint", () => {
+  it("a visit records the declared version and a fingerprint", () => {
     const rt = makeRuntime(original);
     const id = rt.engine.start(original.name, { input: {} }, "test").routine.id;
     expectVersion(rt, id, 1, "1");
   });
 
-  it.fails("the next visit records it too", async () => {
+  it("the next visit records it too", async () => {
     const wf = runWorkflow(() => Promise.resolve("x"), "2");
     const rt = makeRuntime(wf);
     const id = start(rt, wf);
@@ -263,7 +263,7 @@ describe("version", () => {
     expect(fingerprintOf(runWorkflow(() => Promise.resolve("x")))).not.toBe(originalHash);
   });
 
-  it.fails("a visit begun without a record adopts the current version", async () => {
+  it("a visit begun without a record adopts the current version", async () => {
     const wf = { ...legacyWorkflow(() => undefined), version: "current" };
     const rt = makeRuntime(wf);
     const id = seedLegacy(rt, wf);

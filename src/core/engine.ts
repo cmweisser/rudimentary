@@ -30,6 +30,7 @@ import { NO_CONTROL, type AttentionItem, type DocumentRecord, type EventRecord, 
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
+import { VERSION_KEY, versionOf } from "./replay.ts";
 import type { AgentSpec, Conversation } from "../ports/runner.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
@@ -302,6 +303,7 @@ export class Engine {
       };
       store.routines.insert(r);
       store.journal.put({ routineId: r.id, visit: 1, key: "__seq", result: store.events.lastSeq(), at: now });
+      store.journal.put({ routineId: r.id, visit: 1, key: VERSION_KEY, result: versionOf(def), at: now });
       store.history.append({ routineId: r.id, at: now, kind: "start", from: null, to: r.state, message: "started", by }, r.data);
       return { routine: r, created: true };
     });
@@ -945,6 +947,8 @@ export class Engine {
       if (!this.d.store.sessions.list({ routineId: r.id, open: true }).some((s) => s.visit <= r.visit)) this.d.store.leases.release(r.id, now, { scope: "visit" });
       this.d.store.routines.update(r.id, { state: to, visit: r.visit + 1, attempts: 0, error: null, progress: null, updatedAt: now });
       this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: "__seq", result: this.d.store.events.lastSeq(), at: now });
+      const def = this.d.registry.workflows.get(r.workflow);
+      if (def) this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: VERSION_KEY, result: versionOf(def), at: now });
       // What the next state receives: the data as the visit left it.
       const data = this.d.store.routines.get(r.id)?.data ?? r.data;
       this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by }, data);
@@ -1125,6 +1129,9 @@ class Ctx implements StateContext<string, unknown, unknown> {
     this.record = record;
     this.def = def;
     this.signal = signal;
+    if (!d.store.journal.get(record.id, record.visit, VERSION_KEY)) {
+      d.store.journal.put({ routineId: record.id, visit: record.visit, key: VERSION_KEY, result: versionOf(def), at: d.clock.now() });
+    }
     this.routine = { id: record.id, workflow: record.workflow, key: record.key, state: record.state, visit: record.visit, space: record.space };
     this.space = {
       name: record.space,

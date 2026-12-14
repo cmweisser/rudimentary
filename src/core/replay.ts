@@ -1,8 +1,13 @@
-import type { StateDef, WorkflowDef } from "./define.ts";
+import type { AnyWorkflow, StateDef, WorkflowDef } from "./define.ts";
 import { isRecord, type Json } from "./json.ts";
 
 export type Operation = { op: "step" | "wait"; name: string };
 export type VisitVersion = { declared: string | null; fingerprint: string };
+export const VERSION_KEY = "__version";
+
+export function versionOf(def: AnyWorkflow): VisitVersion {
+  return { declared: def.version ?? null, fingerprint: fingerprintOf(def) };
+}
 
 export function opRecordKey(phase: string, n: number): string {
   return `__op/${phase}/${String(n)}`;
