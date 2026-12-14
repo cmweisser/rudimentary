@@ -271,6 +271,18 @@ describe("version", () => {
     const newVersion = { ...original, version: "2" };
     expect(fingerprintOf(newVersion)).not.toBe(originalHash);
     expect(fingerprintOf(runWorkflow(() => Promise.resolve("x")))).not.toBe(originalHash);
+    const variants: Record<string, typeof original> = {
+      name: { ...original, name: "renamed" },
+      initial: { ...original, initial: "x" },
+      next: { ...original, states: { ...original.states, run: { ...original.states.run, next: [] } } },
+      terminal: { ...original, states: { ...original.states, x: { ...original.states.x, terminal: false } } },
+      guard: { ...original, states: { ...original.states, x: { ...original.states.x, guard: () => true } } },
+      onEnter: { ...original, states: { ...original.states, x: { ...original.states.x, onEnter: () => undefined } } },
+      onExit: { ...original, states: { ...original.states, run: { ...original.states.run, onExit: () => undefined } } },
+    };
+    for (const [field, changed] of Object.entries(variants)) {
+      expect.soft(fingerprintOf(changed), field).not.toBe(originalHash);
+    }
   });
 
   it("a visit begun without a record adopts the current version", async () => {
@@ -370,6 +382,23 @@ describe("nondeterminism", () => {
     expect(r.error).toMatch(/expected wait:resume, got step:a/);
   });
 
+  it("a step cannot replace a wait of the same name", async () => {
+    let effects = 0;
+    const before = runWorkflow(async (ctx) => {
+      await ctx.wait.event("resume");
+      return "x";
+    });
+    const after = runWorkflow(async (ctx) => {
+      await ctx.step("resume", () => ++effects);
+      return "x";
+    });
+    const { rt, id } = await restart(before, after, "run/0:wait:resume");
+    const r = await finished(rt, id);
+    expect.soft(effects).toBe(0);
+    expect.soft(r.status).toBe("failed");
+    expect(r.error).toContain("non-deterministic replay at step run/0: expected wait:resume, got step:resume");
+  });
+
   it("the failure is not retried", async () => {
     const changed = runWorkflow(async (ctx) => {
       await ctx.step("new", () => null);
@@ -381,6 +410,24 @@ describe("nondeterminism", () => {
     expect.soft(rt.store.history.list(id).filter((h) => h.kind === "error")).toHaveLength(1);
     expect.soft(r.status).toBe("failed");
     expect(r.error).toMatch(/expected step:a, got step:new/);
+  });
+
+  it("a wrapped replay error still fails with the original mismatch and is not retried", async () => {
+    const changed = runWorkflow(async (ctx) => {
+      try {
+        await ctx.step("new", () => null);
+      } catch (e) {
+        throw new Error("wrapped", { cause: e });
+      }
+      return "x";
+    }, "2", { max: 3, backoff: 1 });
+    const { rt, id } = await restart(original, changed, "run/1:wait:resume");
+    const r = await finished(rt, id);
+    expect.soft(r).toMatchObject({ status: "failed", attempts: 1 });
+    const errors = rt.store.history.list(id).filter((h) => h.kind === "error");
+    expect.soft(errors).toHaveLength(1);
+    expect.soft(errors[0]?.message).toBe(r.error);
+    expect(r.error).toContain("non-deterministic replay at step run/0: expected step:a, got step:new");
   });
 
   it("a state that catches the error still fails and cannot be retried into the wrong branch", async () => {
@@ -530,6 +577,39 @@ describe("nondeterminism", () => {
     expect(merges).toBe(2);
   });
 
+  it("an unfinished agent start can take a different path after it succeeds on replay", async () => {
+    const dataDir = directory();
+    const spec = { profile: "claude", mode: "batch", description: "inspect" } as const;
+    const wf = runWorkflow(async (ctx) => {
+      try {
+        await ctx.agent.start(spec);
+      } catch {
+        await ctx.step("no agent", () => null);
+        await ctx.wait.event("resume");
+        return "x";
+      }
+      await ctx.step("agent ready", () => "ready");
+      return "x";
+    });
+    const runner = new FakeRunner();
+    const startAgent = vi.spyOn(runner, "start").mockRejectedValueOnce(new Error("runner unavailable"));
+    const options = { dataDir, adapters: { runners: [runner] } };
+    const first = makeRuntime(wf, options);
+    const id = start(first, wf);
+    await waitAt(first, id, "run/2:wait:resume");
+    expect(first.store.journal.get(id, 1, "__op/run/0")?.result).toEqual({ op: "step", name: "agent:inspect" });
+    expect(first.store.journal.get(id, 1, "run/0:step:agent:inspect")).toBeUndefined();
+    expect(first.store.journal.get(id, 1, "run/1:step:no agent")).toBeDefined();
+    await close(first);
+
+    const second = makeRuntime(wf, options);
+    expect(second.start().recovered).toBe(1);
+    expect(await finished(second, id)).toMatchObject({ status: "done", error: null });
+    expect(startAgent).toHaveBeenCalledTimes(2);
+    expect(runner.started).toHaveLength(1);
+    expect(second.store.journal.get(id, 1, "run/1:step:agent ready")?.result).toBe("ready");
+  });
+
   it("an unbound tail does not bind again on a second restart", async () => {
     let healthy = false;
     let merges = 0;
@@ -589,6 +669,45 @@ describe("guards", () => {
     second.engine.continue(id, "test");
     expect(await finished(second, id)).toMatchObject({ status: "done", error: null });
     expect(checks).toBe(1);
+  });
+
+  it("removing the last step of a held guard fails on replay", async () => {
+    const dataDir = directory();
+    let checks = 0;
+    function workflow(guard: (ctx: RunCtx) => Promise<true>) {
+      return defineWorkflow({
+        name: "hold-tail", input: z.object({}), initial: "run",
+        states: {
+          run: { next: ["x"], async run(ctx) { await ctx.wait.event("resume"); return "x"; } },
+          x: { terminal: true, guard },
+        },
+      });
+    }
+    const before = workflow(async (ctx) => {
+      await ctx.step("a", () => ++checks);
+      await ctx.step("b", () => ++checks);
+      return true;
+    });
+    const after = workflow(async (ctx) => {
+      await ctx.step("a", () => ++checks);
+      return true;
+    });
+    const first = makeRuntime(before, { dataDir });
+    const id = start(first, before);
+    first.engine.setControl(id, { step: true }, "test");
+    await waitAt(first, id, "run/0:wait:resume");
+    first.bus.publish("resume", {}, "test");
+    await waitAt(first, id, "__hold");
+    expect(checks).toBe(2);
+    await close(first);
+
+    const second = makeRuntime(after, { dataDir });
+    expect(second.start().recovered).toBe(1);
+    second.engine.continue(id, "test");
+    const r = await finished(second, id);
+    expect.soft(checks).toBe(2);
+    expect.soft(r).toMatchObject({ status: "failed", state: "run" });
+    expect(r.error).toContain("non-deterministic replay at step guard:x/1: expected step:b, got end of phase");
   });
 
   it("a refused manual move to X, then the routine moving to Y through a guard with a step, does not fail", async () => {
