@@ -1,5 +1,6 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { Json, JsonSchema } from "./api.ts";
+import { loadDraft, mergeDraft, saveDraft, type FormDraft } from "./drafts.ts";
 
 /**
  * A form for a JSON schema as zod's toJSONSchema writes it: strings, numbers,
@@ -8,9 +9,7 @@ import type { Json, JsonSchema } from "./api.ts";
  * else is edited as JSON. Labels come from `description`.
  */
 
-interface Draft {
-  [key: string]: string | Draft;
-}
+type Draft = FormDraft;
 
 function initialDraft(schema: JsonSchema, initial: Json | undefined): Draft {
   const out: Draft = {};
@@ -233,6 +232,7 @@ export function JsonForm({
   extra,
   numbered = false,
   pad = true,
+  storageKey,
 }: {
   numbered?: boolean;
   /** Off where the form sits in an already padded box. */
@@ -243,8 +243,15 @@ export function JsonForm({
   busy: boolean;
   onSubmit: (values: Record<string, Json>) => void;
   extra?: ReactNode;
+  /** Keep what is typed in the browser under this key, so a refresh does not lose it. The caller clears it once the answers are accepted. */
+  storageKey?: string;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => initialDraft(schema, initial));
+  const pristine = useMemo(() => initialDraft(schema, initial), [schema, initial]);
+  const [draft, setDraft] = useState<Draft>(() => (storageKey ? mergeDraft(pristine, loadDraft(storageKey)) : pristine));
+  // Each keystroke rewrites one small entry; cheap enough to skip debouncing.
+  useEffect(() => {
+    if (storageKey) saveDraft(storageKey, draft, pristine);
+  }, [storageKey, draft, pristine]);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
   return (

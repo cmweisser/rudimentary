@@ -19,6 +19,7 @@ import {
 } from "./api.ts";
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
+import { answerKey, clearDraft, pruneAnswerDrafts } from "./drafts.ts";
 import { JsonForm } from "./forms.tsx";
 import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
@@ -112,9 +113,12 @@ function InputForm({ item, onDone, pad = true }: { item: Attention; onDone?: () 
         {...(spec.initial === undefined || spec.initial === null ? {} : { initial: spec.initial })}
         submit="send answers"
         busy={busy}
+        storageKey={answerKey(item.id)}
         onSubmit={(values) =>
           run(async () => {
             await api(`/api/attention/${item.id}/resolve`, { values });
+            // Only once the answers are in: a failed send keeps them for another try.
+            clearDraft(answerKey(item.id));
             onDone?.();
           })
         }
@@ -164,6 +168,10 @@ function AnswerRoute({ id }: { id: string }) {
   useEffect(() => {
     if (found && !item) setItem(found);
   }, [found, item]);
+  // Unscoped, this is every open item: saved answers for anything else are stale.
+  useEffect(() => {
+    if (data) pruneAnswerDrafts(data.items.map((i) => i.id));
+  }, [data]);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   if (sent)
