@@ -85,7 +85,8 @@ nav { display: flex; gap: 4px; align-items: center; padding: 10px 16px; backgrou
 nav a { color: var(--muted); padding: 4px 10px; border-radius: 6px; white-space: nowrap; }
 nav a.active { color: var(--text); background: var(--chip); }
 .brand { font-weight: 700; margin-right: 12px; letter-spacing: -0.01em; }
-.running { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 4px; white-space: nowrap; cursor: default; }
+/* The commits the server runs: top right, one per line. */
+.running { margin-left: auto; padding-left: 12px; display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; line-height: 1.35; color: var(--muted); white-space: nowrap; cursor: default; }
 main { max-width: 1180px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
@@ -116,6 +117,8 @@ tr.clickable:hover { background: var(--chip); }
   main { padding: 12px 10px; gap: 12px; }
   nav { flex-wrap: wrap; overflow-x: visible; padding: 8px 10px; row-gap: 2px; position: static; }
   nav .brand { flex-basis: 100%; margin: 0 0 2px 6px; }
+  nav { position: relative; }
+  .running { position: absolute; top: 8px; right: 10px; }
   nav a { padding: 4px 8px; }
   /* Wide tables scroll inside their card instead of being cut off. */
   .card table { display: block; overflow-x: auto; }
