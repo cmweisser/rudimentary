@@ -7,7 +7,7 @@ import type { DocumentRecord, EventRecord, RoutineRecord, SessionRecord } from "
 import { promptParts, promptText } from "../../prompt.ts";
 import { compareOp, NonDeterministicReplay, opRecordKey, readOp, readVersion, VERSION_KEY, versionOf, type Operation } from "../../replay.ts";
 import { Cancelled, changed, jsonSchemaOf, newId, parseWith, poolNames, type EngineDeps } from "../kit.ts";
-import { isModelUnavailable, startInvokedKey, type SessionManager } from "../sessions.ts";
+import type { SessionManager } from "../sessions.ts";
 import type { ParkOptions, WaitRegistry } from "../waits.ts";
 
 export interface RoutineCommands {
@@ -424,71 +424,70 @@ export class Ctx implements StateContext<string, unknown, unknown> {
       this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
       throw e;
     }
-    let invoked = false;
-    try {
-      // Admission metadata is engine-only, never sent to a runner.
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { runner: runnerName, resume, fork, tags, uses: _uses, queueWarningAfter: _warning, ...rest } = spec;
-      let runner = this.d.registry.runner(runnerName);
-      let prev: SessionRecord | undefined;
-      if (source !== undefined) {
-        prev = this.d.store.sessions.get(source);
-        if (!prev) throw new Error(`cannot ${resume === undefined ? "fork" : "resume"} unknown session ${source}`);
-        if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${source} ran on ${prev.runner}, not ${runnerName}`);
-        runner = this.d.registry.runner(prev.runner);
-      }
-      const { prompt: given, ...place } = rest;
-      const text = given === undefined ? undefined : promptText(given);
-      const base: AgentSpec = { ...place, ...(text === undefined ? {} : { prompt: text }) };
-      if (wanted.length > 0) this.d.store.kv.set(startInvokedKey(id), this.d.clock.now());
-      invoked = true;
-      const ref = await runner.start(prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref });
-      const now = this.d.clock.now();
-      const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
-      const s: SessionRecord = {
-        id,
-        routineId: this.record.id,
-        visit: this.record.visit,
-        runner: runner.name,
-        ref,
-        description: spec.description,
-        mode: spec.mode,
-        status: "starting",
-        exitCode: null,
-        attention: null,
-        attentionAt: null,
-        attachHint: null,
-        startedAt: now,
-        updatedAt: now,
-        resumes: resume ?? null,
-        takeover: false,
-        forkOf: fork ?? null,
-        profile: prev?.profile || spec.profile,
-        model: asked === null ? (prev?.model ?? null) : null,
-        modelRequested: asked ?? prev?.modelRequested ?? null,
-        cwd: prev?.cwd ?? null,
-        tags: tags ?? {},
-        usage: null,
-      };
-      this.d.store.sessions.insert(s);
-      if (given !== undefined) this.d.store.sessions.setPrompt(s.id, promptParts(given));
-      this.d.changes.emit({ kind: "session", id: s.id });
-      this.throwIfAborted();
-      this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result: s.id, at: now });
-      return s.id;
-    } catch (e) {
-      // No writer exists if the runner was never asked, or refused before spawning
-      // (model unavailable). Any other runner failure is an unknown outcome:
-      // reconcileReservation holds the capacity for a grace period, then frees it.
-      const spawned = this.d.store.sessions.get(id);
-      if (spawned && this.signal.aborted) await this.d.registry.runners.get(spawned.runner)?.stop?.(spawned.ref);
-      if (!spawned && (!invoked || isModelUnavailable(e))) {
-        this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
-        this.d.store.kv.set(startInvokedKey(id), null);
-      }
-      this.deps.admission.admit();
-      throw e;
-    }
+    return this.deps.sessions.launch({
+      sessionId: id,
+      routineId: this.record.id,
+      reserved: wanted.length > 0,
+      signal: this.signal,
+      onFailed: () => { this.deps.admission.admit(); },
+      prepare: () => {
+        // Admission metadata is engine-only, never sent to a runner.
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { runner: runnerName, resume, fork, tags, uses: _uses, queueWarningAfter: _warning, ...rest } = spec;
+        let runner = this.d.registry.runner(runnerName);
+        let prev: SessionRecord | undefined;
+        if (source !== undefined) {
+          prev = this.d.store.sessions.get(source);
+          if (!prev) throw new Error(`cannot ${resume === undefined ? "fork" : "resume"} unknown session ${source}`);
+          if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${source} ran on ${prev.runner}, not ${runnerName}`);
+          runner = this.d.registry.runner(prev.runner);
+        }
+        const { prompt: given, ...place } = rest;
+        const text = given === undefined ? undefined : promptText(given);
+        const base: AgentSpec = { ...place, ...(text === undefined ? {} : { prompt: text }) };
+        return {
+          runner,
+          spec: prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref },
+          build: (ref, now) => {
+            const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
+            return {
+              id,
+              routineId: this.record.id,
+              visit: this.record.visit,
+              runner: runner.name,
+              ref,
+              description: spec.description,
+              mode: spec.mode,
+              status: "starting",
+              exitCode: null,
+              attention: null,
+              attentionAt: null,
+              attachHint: null,
+              startedAt: now,
+              updatedAt: now,
+              resumes: resume ?? null,
+              takeover: false,
+              forkOf: fork ?? null,
+              profile: prev?.profile || spec.profile,
+              model: asked === null ? (prev?.model ?? null) : null,
+              modelRequested: asked ?? prev?.modelRequested ?? null,
+              cwd: prev?.cwd ?? null,
+              tags: tags ?? {},
+              usage: null,
+            };
+          },
+          persist: (s) => {
+            this.d.store.sessions.insert(s);
+            if (given !== undefined) this.d.store.sessions.setPrompt(s.id, promptParts(given));
+          },
+        };
+      },
+      recorded: (s, now) => {
+        this.throwIfReplayDiverged();
+        this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result: s.id, at: now });
+        return s.id;
+      },
+    });
   }
 
   /**

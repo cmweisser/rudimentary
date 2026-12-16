@@ -20,7 +20,7 @@ it.fails("Engine is split along its seams", () => {
   expect(source("src/core/engine.ts")).not.toMatch(/\bclass Ctx\b/);
 });
 
-it.fails("one path starts a session", () => {
+it("one path starts a session", () => {
   const sessions = "src/core/engine/sessions.ts";
   const files = coreFiles();
   const matches = (pattern: RegExp) => files.flatMap((file) => [...source(file).matchAll(pattern)].map(() => file));

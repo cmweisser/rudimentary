@@ -12,7 +12,7 @@ import { Cancelled, FINISHED, changed, delay, errorText, isAborted, newId, parse
 import { Ctx, type CtxDeps, type RoutineCommands } from "./engine/ctx/index.ts";
 import { RoutineLifecycle } from "./engine/lifecycle.ts";
 import { Admission } from "./engine/admission.ts";
-import { SessionManager, START_UNKNOWN_GRACE_MS, isModelUnavailable, startInvokedKey } from "./engine/sessions.ts";
+import { SessionManager, isModelUnavailable } from "./engine/sessions.ts";
 import { WaitRegistry } from "./engine/waits.ts";
 import { writersStopped } from "./engine/writers.ts";
 
@@ -25,9 +25,6 @@ const HOLD = "__hold";
 function holds(c: RoutineControl, to: string): boolean {
   return c.step || c.breakpoints.includes(to);
 }
-
-/** Prefix of the description of a session started by `takeOver`. */
-const TAKE_OVER = "take over: ";
 
 type Driver = { controller: AbortController; done: Promise<void> };
 type AnyHandler = EventHandler<string, unknown, unknown>;
@@ -48,7 +45,6 @@ export class Engine implements RoutineCommands {
   private readonly waits: WaitRegistry;
   private readonly lifecycle: RoutineLifecycle;
   private readonly ctxDeps: CtxDeps;
-  private readonly takeoverStarting = new Set<string>();
   private readonly admission: Admission;
   private readonly d: EngineDeps;
   private readonly sessions: SessionManager;
@@ -56,8 +52,8 @@ export class Engine implements RoutineCommands {
 
   constructor(deps: EngineDeps) {
     this.d = deps;
-    this.sessions = new SessionManager(deps);
     this.pools = new Pools(deps.store, deps.registry, deps.clock);
+    this.sessions = new SessionManager(deps, this.pools);
     this.waits = new WaitRegistry(deps, () => { this.admission.scheduleAdmit(); });
     this.admission = new Admission(deps, this.pools, this.waits, this.sessions);
     this.lifecycle = new RoutineLifecycle(deps, this.waits, this.sessions, this.admission, (id, by, reason) => this.cancel(id, by, reason));
@@ -239,69 +235,8 @@ export class Engine implements RoutineCommands {
    * the agent's `turn` signal. Refused while the routine has a session
    * running, so one conversation never has two writers.
    */
-  async takeOver(sessionId: string, by: string): Promise<SessionRecord> {
-    const prev = this.d.store.sessions.get(sessionId);
-    if (!prev) throw new NotFound(`no session ${sessionId}`);
-    if (prev.status !== "ended") throw new Invalid(`session ${sessionId} is still ${prev.status}; take it over once it has ended`);
-    if (this.takeoverStarting.has(prev.routineId)) throw new Invalid("a take-over is already starting");
-    const running = this.d.store.sessions.list({ routineId: prev.routineId, open: true });
-    if (running.length > 0) throw new Invalid(`routine ${prev.routineId} has a session running (${running.map((s) => s.description).join(", ")})`);
-    const runner = this.d.registry.runner(prev.runner);
-    const description = prev.description.startsWith(TAKE_OVER) ? prev.description : `${TAKE_OVER}${prev.description}`;
-    const routine = this.d.store.routines.get(prev.routineId);
-    const id = newId();
-    this.sessions.reconcileLeases();
-    const held = this.d.store.leases.held({ routineId: prev.routineId });
-    if (held.some((l) => l.scope === "session")) throw new Invalid("a session reservation is still awaiting confirmed cleanup");
-    const hasAgents = this.d.registry.pools.has("agents") || this.d.registry.pools.has(`${routine?.space ?? ""}:agents`);
-    const wanted: SlotRequest[] = (hasAgents ? this.d.registry.slots(routine?.space ?? null, "agents") : [])
-      .filter((pool) => !held.some((l) => l.pool === pool))
-      .map((pool) => ({ pool, scope: "session", sessionId: id }));
-    const refusal = this.pools.reserve(prev.routineId, routine?.visit ?? prev.visit, wanted);
-    if (refusal) throw new Invalid(`take-over waits for capacity: ${refusal}; try again when a slot is free`);
-    // The runner resumes the conversation where it ran, with its own profile.
-    this.takeoverStarting.add(prev.routineId);
-    let ref: Json;
-    try {
-      if (wanted.length > 0) this.d.store.kv.set(startInvokedKey(id), this.d.clock.now());
-      ref = await runner.start({ profile: "", mode: "interactive", description, resume: prev.ref });
-    } catch (e) {
-      if (isModelUnavailable(e)) {
-        this.d.store.leases.release(prev.routineId, this.d.clock.now(), { sessionId: id });
-        this.d.store.kv.set(startInvokedKey(id), null);
-      } else if (wanted.length > 0) {
-        void this.d.notifier.notify(`Take-over start outcome unknown for ${prev.routineId}; its capacity is held for ${String(START_UNKNOWN_GRACE_MS / 60_000)}m, then released`).catch(() => undefined);
-      }
-      throw e;
-    } finally {
-      this.takeoverStarting.delete(prev.routineId);
-    }
-    const now = this.d.clock.now();
-    const s: SessionRecord = {
-      ...prev,
-      id,
-      visit: routine?.visit ?? prev.visit,
-      ref,
-      description,
-      mode: "interactive",
-      status: "starting",
-      exitCode: null,
-      attention: null,
-      attentionAt: null,
-      attachHint: null,
-      startedAt: now,
-      updatedAt: now,
-      resumes: prev.id,
-      takeover: true,
-      forkOf: null,
-    };
-    this.d.store.tx(() => {
-      this.d.store.sessions.insert(s);
-      this.d.store.history.append({ routineId: s.routineId, at: now, kind: "log", from: null, to: null, message: `took over ${prev.description}`, by });
-    });
-    this.d.changes.emit({ kind: "session", id: s.id });
-    this.changed(s.routineId);
-    return s;
+  takeOver(sessionId: string, by: string): Promise<SessionRecord> {
+    return this.sessions.takeOver(sessionId, by);
   }
 
   /**
