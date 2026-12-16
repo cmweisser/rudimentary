@@ -1,0 +1,94 @@
+import { z } from "zod";
+import type { Bus } from "../bus.ts";
+import type { Changes } from "../changes.ts";
+import type { Uses } from "../define.ts";
+import { isRecord, toJson, type Json } from "../json.ts";
+import type { RoutineRecord } from "../model.ts";
+import { Invalid, type Registry } from "../registry.ts";
+import type { Store } from "../../ports/store.ts";
+import type { Clock, Exec, FileSystem, Logger, Notifier } from "../../ports/system.ts";
+
+export interface EngineDeps {
+  store: Store;
+  registry: Registry;
+  bus: Bus;
+  changes: Changes;
+  clock: Clock;
+  exec: Exec;
+  fs: FileSystem;
+  notifier: Notifier;
+  logger: Logger;
+  /** How an agent reaches this instance, e.g. `rudimentary signal {routine} {name}`. */
+  signalCommand: (routineId: string, name: string) => string;
+  /** A directory for a routine's files, e.g. what its agents write for it. Made when first written to. */
+  workDir: (routineId: string) => string;
+}
+
+/** Thrown into a coroutine whose visit was abandoned (moved, retried, cancelled). */
+export class Cancelled extends Error {
+  constructor() {
+    super("visit cancelled");
+  }
+}
+
+export const FINISHED = new Set(["done", "cancelled"]);
+
+export function newId(): string {
+  return globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12);
+}
+
+/** Notifications name the space, so you can tell projects apart without opening the dashboard. */
+export function prefix(r: RoutineRecord): string {
+  return r.space === null ? "rudimentary: " : `rudimentary [${r.space}]: `;
+}
+
+export function poolNames(uses: Uses<unknown, unknown> | undefined, view: { input: unknown; data: unknown }): string[] {
+  if (!uses) return [];
+  return [...new Set(typeof uses === "function" ? uses(view) : uses)];
+}
+
+/** JSON schema for display (forms, `rudimentary show`); null for schemas zod cannot express. */
+export function jsonSchemaOf(schema: z.ZodType): Json {
+  try {
+    return toJson(z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }));
+  } catch {
+    return null;
+  }
+}
+
+export function specWhere(spec: Json): Json | undefined {
+  return isRecord(spec) ? spec["where"] : undefined;
+}
+
+export function parseWith<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Invalid(`invalid ${what}: ${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
+
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+export function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+/** Reads the flag through a call so narrowing from an earlier check does not stick across awaits. */
+export function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+export function changed(d: EngineDeps, routineId: string): void {
+  d.changes.emit({ kind: "routine", id: routineId });
+}

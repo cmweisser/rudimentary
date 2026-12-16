@@ -1,6 +1,4 @@
 import { z } from "zod";
-import type { Bus } from "./bus.ts";
-import type { Changes } from "./changes.ts";
 import type {
   AgentStart,
   AnyWorkflow,
@@ -18,7 +16,6 @@ import type {
   StateContext,
   StateDef,
   Transition,
-  Uses,
   WaitResult,
   Waits,
 } from "./define.ts";
@@ -29,11 +26,13 @@ import { promptParts, promptText } from "./prompt.ts";
 import { NO_CONTROL, type AttentionItem, type DocumentRecord, type EventRecord, type RoutineControl, type RoutineRecord, type SessionRecord, type WaitRecord } from "./model.ts";
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
-import { Invalid, NotFound, visibleIn, type Registry } from "./registry.ts";
+import { Invalid, NotFound, visibleIn } from "./registry.ts";
 import { compareOp, NonDeterministicReplay, opRecordKey, readOp, readVersion, VERSION_KEY, versionOf, type Operation } from "./replay.ts";
 import type { AgentSpec, Conversation } from "../ports/runner.ts";
-import type { Store } from "../ports/store.ts";
-import type { Clock, Exec, FileSystem, Logger, Notifier } from "../ports/system.ts";
+import { Cancelled, FINISHED, changed, delay, errorText, isAborted, jsonSchemaOf, newId, parseWith, poolNames, prefix, specWhere, type EngineDeps } from "./engine/kit.ts";
+import { runningInConversation, writersStopped } from "./engine/writers.ts";
+
+export { Cancelled, errorText, newId, type EngineDeps } from "./engine/kit.ts";
 
 /** The wait a routine is held at before a move, in step mode or at a breakpoint. */
 const HOLD = "__hold";
@@ -44,29 +43,6 @@ function holds(c: RoutineControl, to: string): boolean {
 
 /** Prefix of the description of a session started by `takeOver`. */
 const TAKE_OVER = "take over: ";
-
-export interface EngineDeps {
-  store: Store;
-  registry: Registry;
-  bus: Bus;
-  changes: Changes;
-  clock: Clock;
-  exec: Exec;
-  fs: FileSystem;
-  notifier: Notifier;
-  logger: Logger;
-  /** How an agent reaches this instance, e.g. `rudimentary signal {routine} {name}`. */
-  signalCommand: (routineId: string, name: string) => string;
-  /** A directory for a routine's files, e.g. what its agents write for it. Made when first written to. */
-  workDir: (routineId: string) => string;
-}
-
-/** Thrown into a coroutine whose visit was abandoned (moved, retried, cancelled). */
-export class Cancelled extends Error {
-  constructor() {
-    super("visit cancelled");
-  }
-}
 
 type Resolver = { routineId: string; resolve: (v: Json) => void; reject: (e: unknown) => void };
 type Driver = { controller: AbortController; done: Promise<void> };
@@ -86,18 +62,12 @@ type ParkOptions = {
   validator?: z.ZodType;
 };
 
-const FINISHED = new Set(["done", "cancelled"]);
-
 /** How long a session reservation is held after a runner start failed with an unknown outcome. Longer than any runner start may take. */
 export const START_UNKNOWN_GRACE_MS = 5 * 60_000;
 
 /** Set just before a runner is asked to start the session: from then on, a writer may exist. */
 function startInvokedKey(sessionId: string): string {
   return `start-invoked:${sessionId}`;
-}
-
-export function newId(): string {
-  return globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 }
 
 /**
@@ -133,7 +103,7 @@ export class Engine {
     const active = this.d.store.routines.list({ status: ["active"] });
     for (const r of active) this.drive(r.id);
     for (const r of this.d.store.routines.list({ status: ["cancelled"] })) {
-      if (!this.writersStopped(r.id)) this.resumeCancellation(r);
+      if (!writersStopped(this.d.store, r.id)) this.resumeCancellation(r);
     }
     this.scheduleAdmit();
     return active.length;
@@ -165,7 +135,7 @@ export class Engine {
     }
     for (const id of cleanupCandidates) {
       const r = this.d.store.routines.get(id);
-      if (!r || !FINISHED.has(r.status) || this.writersStopped(r.id) || this.d.clock.now() - r.updatedAt < 30_000 || this.d.store.kv.get(`cleanup-warning:${r.id}`)) continue;
+      if (!r || !FINISHED.has(r.status) || writersStopped(this.d.store, r.id) || this.d.clock.now() - r.updatedAt < 30_000 || this.d.store.kv.get(`cleanup-warning:${r.id}`)) continue;
       this.d.store.kv.set(`cleanup-warning:${r.id}`, true);
       this.d.store.routines.update(r.id, { progress: { phase: "cleanup blocked" } });
       void this.d.notifier.notify(`${r.title}: cleanup blocked; writers have not confirmed exit and capacity remains reserved`).catch(() => undefined);
@@ -184,7 +154,7 @@ export class Engine {
       }
       const r = this.d.store.routines.get(l.routineId);
       const open = this.d.store.sessions.list({ routineId: l.routineId, open: true });
-      if ((!r || r.status !== "active") && this.writersStopped(l.routineId)) this.d.store.leases.release(l.routineId, now);
+      if ((!r || r.status !== "active") && writersStopped(this.d.store, l.routineId)) this.d.store.leases.release(l.routineId, now);
       else if (r && l.scope === "visit" && l.visit < r.visit && !open.some((s) => s.visit <= l.visit)) {
         this.d.store.leases.release(l.routineId, now, { scope: "visit", beforeVisit: l.visit + 1 });
       }
@@ -211,13 +181,6 @@ export class Engine {
       return;
     }
     if (!r || r.status !== "active" || r.visit > visit) this.d.store.leases.release(routineId, now, { sessionId });
-  }
-
-  private writersStopped(id: string): boolean {
-    if (this.d.store.leases.held({ routineId: id }).some((l) => l.scope === "session" && l.sessionId && !this.d.store.sessions.get(l.sessionId))) return false;
-    if (this.d.store.sessions.list({ routineId: id, open: true }).length > 0) return false;
-    return this.d.store.routines.list({ parentId: id }).filter((r) => this.d.store.kv.get(`owned:${r.id}`) === true)
-      .every((r) => FINISHED.has(r.status) && this.writersStopped(r.id));
   }
 
   private scheduleAdmit(): void {
@@ -387,7 +350,7 @@ export class Engine {
     this.d.store.tx(() => {
       this.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
-      if (this.writersStopped(r.id)) this.d.store.leases.release(r.id, now);
+      if (writersStopped(this.d.store, r.id)) this.d.store.leases.release(r.id, now);
       this.d.store.routines.update(r.id, { status: "cancelled", progress: null, updatedAt: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "cancel", from: r.state, to: null, message: reason, by });
     });
@@ -516,24 +479,7 @@ export class Engine {
    * with a writer is not evidence that it stopped.
    */
   runningInConversation(sessionId: string): SessionRecord[] {
-    const s = this.d.store.sessions.get(sessionId);
-    if (!s) return [];
-    const root = this.conversationRoot(s);
-    return this.d.store.sessions
-      .list({ routineId: s.routineId, open: true })
-      .filter((o) => this.conversationRoot(o) === root);
-  }
-
-  private conversationRoot(s: SessionRecord): string {
-    let cur = s;
-    const seen = new Set<string>();
-    while (cur.resumes && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      const prev = this.d.store.sessions.get(cur.resumes);
-      if (!prev) return cur.resumes;
-      cur = prev;
-    }
-    return cur.id;
+    return runningInConversation(this.d.store, sessionId);
   }
 
   /** A space's name, checked against the config (unknown names are refused). */
@@ -713,7 +659,7 @@ export class Engine {
     if (w.kind === "routine") {
       const id = field(w.spec, "routineId");
       const child = this.d.store.routines.get(id);
-      if (!child || ((FINISHED.has(child.status) || (child.status === "failed" && isRecord(w.spec) && w.spec["failures"] === true)) && this.writersStopped(id))) this.resolveWait(w.id, toJson({ timedOut: false, value: routineResult(id, child) }));
+      if (!child || ((FINISHED.has(child.status) || (child.status === "failed" && isRecord(w.spec) && w.spec["failures"] === true)) && writersStopped(this.d.store, id))) this.resolveWait(w.id, toJson({ timedOut: false, value: routineResult(id, child) }));
       return;
     }
     if (w.kind !== "event" || !w.topic) return;
@@ -976,7 +922,7 @@ export class Engine {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
       this.d.store.routines.update(r.id, { status, progress: null, updatedAt: now });
-      if (this.writersStopped(r.id)) this.d.store.leases.release(r.id, now);
+      if (writersStopped(this.d.store, r.id)) this.d.store.leases.release(r.id, now);
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine", { space: r.space });
     this.wakeRoutineWaiters(r.id);
@@ -988,7 +934,7 @@ export class Engine {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
       this.d.store.routines.update(r.id, { status: "failed", error: message, updatedAt: now });
-      if (this.writersStopped(r.id)) this.d.store.leases.release(r.id, now);
+      if (writersStopped(this.d.store, r.id)) this.d.store.leases.release(r.id, now);
       this.dismissFailures(r.id);
       this.d.store.attention.insert({
         id: newId(),
@@ -1097,7 +1043,7 @@ export class Engine {
 
   /** @internal */
   changed(routineId: string): void {
-    this.d.changes.emit({ kind: "routine", id: routineId });
+    changed(this.d, routineId);
   }
 
   private mustGet(id: string): RoutineRecord {
@@ -1700,60 +1646,8 @@ class Ctx implements StateContext<string, unknown, unknown> {
 
 /* ======================================================================= */
 
-/** Notifications name the space, so you can tell projects apart without opening the dashboard. */
-function prefix(r: RoutineRecord): string {
-  return r.space === null ? "rudimentary: " : `rudimentary [${r.space}]: `;
-}
-
-function poolNames(uses: Uses<unknown, unknown> | undefined, view: { input: unknown; data: unknown }): string[] {
-  if (!uses) return [];
-  return [...new Set(typeof uses === "function" ? uses(view) : uses)];
-}
-
 function routineResult(routineId: string, r: RoutineRecord | undefined): RoutineResult {
   return { routineId, status: r?.status === "done" ? "done" : r?.status === "failed" ? "failed" : "cancelled", data: r?.data ?? null };
-}
-
-/** JSON schema for display (forms, `rudimentary show`); null for schemas zod cannot express. */
-function jsonSchemaOf(schema: z.ZodType): Json {
-  try {
-    return toJson(z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }));
-  } catch {
-    return null;
-  }
-}
-
-function specWhere(spec: Json): Json | undefined {
-  return isRecord(spec) ? spec["where"] : undefined;
-}
-
-function parseWith<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new Invalid(`invalid ${what}: ${z.prettifyError(parsed.error)}`);
-  return parsed.data;
-}
-
-/** Reads the flag through a call so narrowing from an earlier check does not stick across awaits. */
-function isAborted(signal: AbortSignal): boolean {
-  return signal.aborted;
-}
-
-export function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(t);
-        resolve();
-      },
-      { once: true },
-    );
-  });
 }
 
 /** The runner's `ModelUnavailableError`, told by name so core needs no runtime import from the ports. */
