@@ -171,6 +171,8 @@ export interface Workflow {
   title: string;
   description: string;
   initial: string;
+  /** The spaces it may run in (null: global); null when it may run anywhere. */
+  spaces: (string | null)[] | null;
   input: JsonSchema;
   data: JsonSchema | null;
   /** Topics it declares it publishes; null when it does not say. */
