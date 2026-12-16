@@ -78,6 +78,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `titleOf` | `(input: I) => string` | |
 | `retry` | `RetryPolicy?` | `{ max, backoff? }`: attempts after the first failure, with exponential backoff from `backoff` |
 | `uses` | `Uses<I, D>?` | pool slots held for the routine's whole life; see [Pools](#pools-concurrency-and-rate-limits) |
+| `spaces` | `(string \| null)[]?` | the spaces its routines may run in (`null`: global). A start anywhere else is refused with 400 before a routine exists; the dashboard offers only these. Left out: any space and global |
 | `on` | `EventHandler[]?` | react to events in any state; see [Event handlers](#event-handlers) |
 | `emits` | `string[]?` | topics `ctx.publish` may use; checked at startup, shown on the workflow's page. When given, publishing anything else fails |
 

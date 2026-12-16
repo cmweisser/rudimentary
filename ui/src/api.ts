@@ -326,6 +326,22 @@ export interface SpaceSummary extends SpaceCounts {
   color: string | null;
 }
 
+/** One piece of what the server runs; null fields are unknown (not a git checkout, no package.json). */
+export interface Build {
+  name: string;
+  version: string | null;
+  sha: string | null;
+  date: string | null;
+  dirty: boolean;
+}
+
+/** /api/about: rudimentary, the config (null when it is in rudimentary's checkout), read when the server started. */
+export interface About {
+  rudimentary: Build;
+  config: Build | null;
+  startedAt: string;
+}
+
 export interface SpacesView {
   spaces: SpaceSummary[];
   /** Routines, jobs and pools in no space. */

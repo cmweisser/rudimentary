@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { createHttpServer } from "../adapters/http/server.ts";
 import { defaultDataDir, findConfig, loadConfig } from "./config.ts";
 import { createRuntime } from "./runtime.ts";
+import { describeRunning } from "./version.ts";
 
 const HELP = `rudimentary — durable workflow state machines for agent routines
 
@@ -86,6 +87,7 @@ async function start(args: string[]): Promise<number> {
     writeFileSync(tokenFile, token ?? "", { mode: 0o600 });
   }
   const rt = createRuntime({ config, dataDir, signalCommand: agentCommand(host, port, tokenFile) });
+  const about = describeRunning(configPath);
   const http = createHttpServer({
     engine: rt.engine,
     scheduler: rt.scheduler,
@@ -93,6 +95,7 @@ async function start(args: string[]): Promise<number> {
     bus: rt.bus,
     changes: rt.changes,
     uiDir: fileURLToPath(new URL("../../dist/ui", import.meta.url)),
+    about,
     ...(token ? { token } : {}),
   });
   const { recovered } = rt.start();
@@ -100,6 +103,7 @@ async function start(args: string[]): Promise<number> {
   rt.logger.info("rudimentary started", {
     config: configPath,
     data: dataDir,
+    version: [about.rudimentary, ...(about.config ? [about.config] : [])].map((b) => `${b.name} ${b.sha?.slice(0, 7) ?? b.version ?? "?"}${b.dirty ? "+dirty" : ""}`).join(", "),
     url: `http://${host}:${port}`,
     modules: rt.registry.modules,
     workflows: [...rt.registry.workflows.keys()],

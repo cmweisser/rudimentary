@@ -85,6 +85,7 @@ nav { display: flex; gap: 4px; align-items: center; padding: 10px 16px; backgrou
 nav a { color: var(--muted); padding: 4px 10px; border-radius: 6px; white-space: nowrap; }
 nav a.active { color: var(--text); background: var(--chip); }
 .brand { font-weight: 700; margin-right: 12px; letter-spacing: -0.01em; }
+.running { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 4px; white-space: nowrap; cursor: default; }
 main { max-width: 1180px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
