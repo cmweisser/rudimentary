@@ -37,8 +37,8 @@ export default {
         let seenStart = false;
 
         function check(node, receiver) {
-          // Resolve the port member, not the spelling of the receiver. Other
-          // operations named start (Engine.start, ctx.agent.start) are fine.
+          // Match the AgentRunner port declaration, not just its method shape.
+          // A structural type that redeclares start hides the port member.
           const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
           const start = checker.getPropertyOfType(type, "start");
           if (!start?.declarations?.some((decl) => ts.isMethodSignature(decl) &&

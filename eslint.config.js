@@ -30,12 +30,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ["src/core/**/*.ts"],
+    files: ["src/**/*.ts"],
     plugins: { core },
-    rules: {
-      "core/small-core-module": "error",
-      "core/single-session-launch": "error",
-    },
+    rules: { "core/single-session-launch": "error" },
+  },
+  {
+    files: ["src/core/**/*.ts"],
+    rules: { "core/small-core-module": "error" },
   },
   {
     files: ["ui/**/*.{ts,tsx}"],

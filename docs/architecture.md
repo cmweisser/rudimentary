@@ -71,8 +71,9 @@ a workflow queues for a slot, while take-over reserves one immediately or
 refuses. Their existing failure notifications and admission nudges stay distinct.
 
 `npm run lint` (also part of `npm run check`) caps each core TypeScript file
-at 520 lines; split growing files by responsibility. It also checks that
-only `SessionManager.launch` accesses `AgentRunner.start`, and only once.
+at 520 lines; split growing files by responsibility. Across `src/**/*.ts`,
+it allows only one access that resolves to the `AgentRunner.start` port
+method, in `SessionManager.launch`.
 New launch paths should prepare their request and call `sessions.launch(...)`
 instead of accessing the runner's start method directly.
 
