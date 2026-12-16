@@ -29,6 +29,7 @@ import { Invalid, NotFound } from "./registry.ts";
 import { compareOp, NonDeterministicReplay, opRecordKey, readOp, readVersion, VERSION_KEY, versionOf, type Operation } from "./replay.ts";
 import type { AgentSpec, Conversation } from "../ports/runner.ts";
 import { Cancelled, FINISHED, changed, delay, errorText, isAborted, jsonSchemaOf, newId, parseWith, poolNames, prefix, specWhere, type EngineDeps } from "./engine/kit.ts";
+import { Admission } from "./engine/admission.ts";
 import { SessionManager, START_UNKNOWN_GRACE_MS, startInvokedKey } from "./engine/sessions.ts";
 import { WaitRegistry, type ParkOptions } from "./engine/waits.ts";
 import { writersStopped } from "./engine/writers.ts";
@@ -65,8 +66,7 @@ export class Engine {
   /** @internal */
   readonly waits: WaitRegistry;
   private readonly takeoverStarting = new Set<string>();
-  private stopped = false;
-  private admitQueued = false;
+  private readonly admission: Admission;
   private readonly d: EngineDeps;
   private readonly sessions: SessionManager;
   readonly pools: Pools;
@@ -75,7 +75,8 @@ export class Engine {
     this.d = deps;
     this.sessions = new SessionManager(deps);
     this.pools = new Pools(deps.store, deps.registry, deps.clock);
-    this.waits = new WaitRegistry(deps, () => { this.scheduleAdmit(); });
+    this.waits = new WaitRegistry(deps, () => { this.admission.scheduleAdmit(); });
+    this.admission = new Admission(deps, this.pools, this.waits, this.sessions);
   }
 
   /* ------------------------------------------------------------ lifecycle */
@@ -87,54 +88,17 @@ export class Engine {
     for (const r of this.d.store.routines.list({ status: ["cancelled"] })) {
       if (!writersStopped(this.d.store, r.id)) this.resumeCancellation(r);
     }
-    this.scheduleAdmit();
+    this.admission.scheduleAdmit();
     return active.length;
   }
 
   /** Hand out free pool slots to routines queued for them. The scheduler calls it every tick, too. */
   admit(): void {
-    this.sessions.reconcileLeases();
-    this.pools.admit(
-      (w) => {
-        this.resolveWait(w.id, { granted: true });
-      },
-      (w, progress) => {
-        this.updateWaitProgress(w, progress);
-        const warning = isRecord(w.spec) ? w.spec["warningAfterMs"] : undefined;
-        const key = `queue-warning:${w.id}`;
-        if (typeof warning === "number" && this.d.clock.now() - w.createdAt >= warning && !this.d.store.kv.get(key)) {
-          this.d.store.kv.set(key, true);
-          const r = this.d.store.routines.get(w.routineId);
-          void this.d.notifier.notify(`${r?.title ?? w.routineId}: still queued for an agent slot; execution budget has not started`).catch((e: unknown) => this.d.logger.warn("queue notification failed", { error: errorText(e) }));
-        }
-      },
-    );
-    for (const w of this.d.store.waits.pending({ kind: "routine" })) this.waits.catchUp(w);
-    const cleanupCandidates = new Set(this.d.store.sessions.list({ open: true }).map((s) => s.routineId));
-    for (const id of cleanupCandidates) {
-      const parent = this.d.store.routines.get(id)?.parentId;
-      if (parent) cleanupCandidates.add(parent);
-    }
-    for (const id of cleanupCandidates) {
-      const r = this.d.store.routines.get(id);
-      if (!r || !FINISHED.has(r.status) || writersStopped(this.d.store, r.id) || this.d.clock.now() - r.updatedAt < 30_000 || this.d.store.kv.get(`cleanup-warning:${r.id}`)) continue;
-      this.d.store.kv.set(`cleanup-warning:${r.id}`, true);
-      this.d.store.routines.update(r.id, { progress: { phase: "cleanup blocked" } });
-      void this.d.notifier.notify(`${r.title}: cleanup blocked; writers have not confirmed exit and capacity remains reserved`).catch(() => undefined);
-    }
-  }
-
-  private scheduleAdmit(): void {
-    if (this.admitQueued) return;
-    this.admitQueued = true;
-    queueMicrotask(() => {
-      this.admitQueued = false;
-      if (!this.stopped) this.admit();
-    });
+    this.admission.admit();
   }
 
   async shutdown(): Promise<void> {
-    this.stopped = true;
+    this.admission.stop();
     const all = [...this.drivers.values()];
     for (const drv of all) drv.controller.abort();
     this.waits.rejectAll();
@@ -283,7 +247,7 @@ export class Engine {
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "cancelled" }, "engine", { space: r.space });
     this.waits.wakeRoutineWaiters(r.id);
-    this.scheduleAdmit();
+    this.admission.scheduleAdmit();
     this.resumeCancellation(r);
     this.changed(r.id);
   }
@@ -439,7 +403,7 @@ export class Engine {
     const now = this.d.clock.now();
     this.d.store.routines.update(id, { priority, updatedAt: now });
     this.d.store.history.append({ routineId: id, at: now, kind: "log", from: null, to: null, message: `priority ${String(r.priority)} → ${String(priority)}`, by });
-    this.scheduleAdmit();
+    this.admission.scheduleAdmit();
     this.changed(id);
   }
 
@@ -522,7 +486,7 @@ export class Engine {
   /* --------------------------------------------------------------- driving */
 
   private drive(id: string): void {
-    if (this.stopped || this.drivers.has(id)) return;
+    if (this.admission.isStopped || this.drivers.has(id)) return;
     const controller = new AbortController();
     const drv: Driver = { controller, done: Promise.resolve() };
     drv.done = this.loop(id, controller.signal)
@@ -742,7 +706,7 @@ export class Engine {
     });
     this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by }, "engine", { space: r.space });
     this.cancelVisitChildren(r);
-    this.scheduleAdmit();
+    this.admission.scheduleAdmit();
     this.changed(r.id);
   }
 
@@ -762,7 +726,7 @@ export class Engine {
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine", { space: r.space });
     this.waits.wakeRoutineWaiters(r.id);
-    this.scheduleAdmit();
+    this.admission.scheduleAdmit();
     this.changed(r.id);
   }
 
@@ -788,7 +752,7 @@ export class Engine {
       });
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "failed" }, "engine", { space: r.space });
-    this.scheduleAdmit();
+    this.admission.scheduleAdmit();
     void this.d.notifier.notify(`${prefix(r)}${r.title} failed in ${r.state}: ${message.slice(0, 120)}`);
     this.changed(r.id);
   }
