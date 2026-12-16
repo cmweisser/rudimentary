@@ -1,15 +1,16 @@
-import type { z } from "zod";
 import type { AgentSpec } from "../../../ports/runner.ts";
-import type { AgentStart, AnyWorkflow, ApprovalResponse, Artifact, ArtifactRef, Artifacts, ReviewResponse, RoutineResult, SessionInfo, Sessions, SessionResult, StartRequest, StateContext, Transition, WaitResult, Waits } from "../../define.ts";
-import { parseDuration, type Duration } from "../../duration.ts";
-import { field, isRecord, toJson, type Json } from "../../json.ts";
-import type { DocumentRecord, EventRecord, RoutineRecord, SessionRecord } from "../../model.ts";
+import type { AgentStart, AnyWorkflow, Artifact, ArtifactRef, Artifacts, SessionInfo, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
+import { parseDuration } from "../../duration.ts";
+import { isRecord, toJson, type Json } from "../../json.ts";
+import type { DocumentRecord, RoutineRecord, SessionRecord } from "../../model.ts";
 import { promptParts, promptText } from "../../prompt.ts";
 import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
-import { changed, jsonSchemaOf, newId, parseWith, poolNames, type EngineDeps } from "../kit.ts";
+import { changed, newId, parseWith, poolNames, type EngineDeps } from "../kit.ts";
 import type { SessionManager } from "../sessions.ts";
-import type { ParkOptions, WaitRegistry } from "../waits.ts";
+import type { WaitRegistry } from "../waits.ts";
 import { VisitJournal } from "./journal.ts";
+import type { VisitEnv } from "./env.ts";
+import { makeWaits } from "./waits.ts";
 
 export interface RoutineCommands {
   start(workflow: string, req: StartRequest, by: string, opts?: { parentId?: string; space?: string | null }): { routine: RoutineRecord; created: boolean };
@@ -41,6 +42,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
   private readonly d: EngineDeps;
   private readonly def: AnyWorkflow;
   private readonly journal: VisitJournal;
+  private readonly env: VisitEnv;
 
   constructor(deps: CtxDeps, record: RoutineRecord, def: AnyWorkflow, signal: AbortSignal, { recordOps = true } = {}) {
     this.deps = deps;
@@ -68,7 +70,9 @@ export class Ctx implements StateContext<string, unknown, unknown> {
       this.data = record.data;
       d.store.journal.put({ routineId: record.id, visit: record.visit, key: "__data", result: record.data, at: d.clock.now() });
     }
-    this.wait = this.makeWaits();
+    const currentData = () => this.data;
+    this.env = { d, record, def, signal, input: this.input, journal: this.journal, get data() { return currentData(); } };
+    this.wait = makeWaits(this.env, deps.waits);
     this.agent = {
       start: (spec) => this.startAgent(spec),
       run: async (spec) => {
@@ -442,97 +446,5 @@ export class Ctx implements StateContext<string, unknown, unknown> {
       if (busy.length === 0) return;
       for (const id of busy) await this.wait.session(id);
     }
-  }
-
-  private makeWaits(): Waits {
-    const timeoutAt = (t: Duration | undefined) => (t === undefined ? null : this.d.clock.now() + parseDuration(t));
-    const timed = <T>(raw: Json) => raw as unknown as WaitResult<T>;
-    const park = (kind: string, name: string, spec: Json, opts: ParkOptions) => {
-      this.journal.throwIfAborted();
-      return this.deps.waits.park(this, this.journal.nextKey("wait", name), kind, spec, opts);
-    };
-    return {
-      event: async <P>(topic: string, options: { where?: Json; timeout?: Duration; after?: number } = {}) => {
-        if (!this.d.registry.topics.has(topic)) throw new Error(`unknown topic: ${topic}`);
-        const spec = { topic, where: options.where ?? null };
-        const since = options.after === undefined ? {} : { sinceSeq: options.after };
-        return timed<EventRecord & { payload: P }>(await park("event", topic, spec, { topic, dueAt: timeoutAt(options.timeout), ...since }));
-      },
-      signal: async <T>(name: string, options: { timeout?: Duration; schema?: z.ZodType<T> } = {}): Promise<WaitResult<T>> => {
-        const schema = options.schema;
-        const spec = toJson({
-          topic: "routine.signal",
-          where: { routineId: this.record.id, name },
-          ...(schema ? { validated: true, schema: jsonSchemaOf(schema) } : {}),
-        });
-        const raw = timed<EventRecord>(
-          await park("event", `signal:${name}`, spec, {
-            topic: "routine.signal",
-            dueAt: timeoutAt(options.timeout),
-            ...(schema ? { validator: schema } : {}),
-          }),
-        );
-        if (raw.timedOut) return raw;
-        const payload = raw.value.payload;
-        const data = isRecord(payload) ? (payload["data"] ?? null) : null;
-        return { timedOut: false, value: schema ? schema.parse(data) : (data as T) };
-      },
-      sleep: async (duration) => {
-        await park("timer", "sleep", null, { dueAt: this.d.clock.now() + parseDuration(duration) });
-      },
-      until: async (at) => {
-        await park("timer", "until", null, { dueAt: typeof at === "number" ? at : at.getTime() });
-      },
-      file: async (path, options = {}) => timed<string>(await park("file", path, { path }, { dueAt: timeoutAt(options.timeout) })),
-      process: async (pid, options = {}) => timed<null>(await park("process", String(pid), { pid }, { dueAt: timeoutAt(options.timeout) })),
-      session: async (sessionId, options = {}) =>
-        timed<SessionResult>(await park("session", sessionId, { sessionId }, { dueAt: timeoutAt(options.timeout) })),
-      approval: async (req) => {
-        const options = req.options ?? ["approve", "rework"];
-        const attention = { title: req.title, body: req.body ?? "", options };
-        return (await park("approval", req.title, toJson(attention), {
-          attention: { kind: "approval", ...attention, spec: null },
-        })) as unknown as ApprovalResponse;
-      },
-      input: async <T>(req: { title: string; body?: string; schema: z.ZodType<T>; initial?: Json }): Promise<T> => {
-        const spec = toJson({ schema: jsonSchemaOf(req.schema), initial: req.initial ?? null });
-        const raw = await park("input", req.title, spec, {
-          attention: { kind: "input", title: req.title, body: req.body ?? "", options: [], spec },
-          validator: req.schema,
-        });
-        return req.schema.parse(raw);
-      },
-      review: async (req) => {
-        const options = req.options ?? ["approve", "rework"];
-        const { version } = await this.step(`document:${req.document}`, () => {
-          const doc = this.d.store.documents.put(this.record.id, req.document, req.body, this.d.clock.now(), { state: this.record.state, visit: this.record.visit, meta: { ...req.meta, review: true } });
-          return { version: doc.version };
-        });
-        const previous = this.d.store.attention
-          .list({ routineId: this.record.id })
-          .find((a) => a.kind === "review" && a.status === "resolved" && field(a.spec, "document") === req.document);
-        const spec = toJson({
-          document: req.document,
-          version,
-          format: req.format ?? "markdown",
-          description: req.description ?? "",
-          previous: previous ? { version: isRecord(previous.spec) ? previous.spec["version"] : null, review: previous.response, replies: req.replies ?? [] } : null,
-        });
-        const raw = await park("review", req.document, spec, {
-          attention: { kind: "review", title: req.title, body: req.body, options, spec },
-        });
-        return raw as unknown as ReviewResponse;
-      },
-      routine: (async (routineId: string, options?: { timeout?: Duration; failures?: boolean }) => {
-        const res = timed<RoutineResult>(await park("routine", routineId, { routineId, failures: options?.failures ?? false }, { dueAt: timeoutAt(options?.timeout) }));
-        if (options?.timeout !== undefined) return res;
-        if (res.timedOut) throw new Error("unreachable: routine wait without timeout timed out");
-        return res.value;
-      }) as Waits["routine"],
-      custom: async (kind, spec, options = {}) => {
-        if (!this.d.registry.providers.has(kind)) throw new Error(`no wait provider for kind ${kind}`);
-        return timed<Json>(await park(kind, kind, spec, { dueAt: timeoutAt(options.timeout) }));
-      },
-    };
   }
 }
