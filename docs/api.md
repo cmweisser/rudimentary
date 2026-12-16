@@ -188,6 +188,8 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 | `wait.custom(kind, spec, { timeout? })` | a module's wait provider says so | the provider's result |
 
 `Duration` is milliseconds or a string: `"90s"`, `"5m"`, `"1h30m"`, `"2d"`.
+`parseDuration(d)` turns one into milliseconds (and throws on an invalid one),
+for a workflow that counts with its own durations.
 
 `where` is a `Where`: a partial shape of the payload. Scalars must be equal,
 objects match field by field, and an array matches when the payload's array

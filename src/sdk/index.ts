@@ -68,6 +68,7 @@ export type {
   WorkflowDef,
 } from "../core/define.ts";
 export type { Duration } from "../core/duration.ts";
+export { parseDuration } from "../core/duration.ts";
 export type { Json } from "../core/json.ts";
 export type { Where } from "../core/match.ts";
 export type { EventRecord } from "../core/model.ts";
