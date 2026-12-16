@@ -5,10 +5,11 @@ import { parseDuration, type Duration } from "../../duration.ts";
 import { field, isRecord, toJson, type Json } from "../../json.ts";
 import type { DocumentRecord, EventRecord, RoutineRecord, SessionRecord } from "../../model.ts";
 import { promptParts, promptText } from "../../prompt.ts";
-import { compareOp, NonDeterministicReplay, opRecordKey, readOp, readVersion, VERSION_KEY, versionOf, type Operation } from "../../replay.ts";
-import { Cancelled, changed, jsonSchemaOf, newId, parseWith, poolNames, type EngineDeps } from "../kit.ts";
+import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
+import { changed, jsonSchemaOf, newId, parseWith, poolNames, type EngineDeps } from "../kit.ts";
 import type { SessionManager } from "../sessions.ts";
 import type { ParkOptions, WaitRegistry } from "../waits.ts";
+import { VisitJournal } from "./journal.ts";
 
 export interface RoutineCommands {
   start(workflow: string, req: StartRequest, by: string, opts?: { parentId?: string; space?: string | null }): { routine: RoutineRecord; created: boolean };
@@ -39,15 +40,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
   private readonly deps: CtxDeps;
   private readonly d: EngineDeps;
   private readonly def: AnyWorkflow;
-  private readonly recordOps: boolean;
-  private phaseName = "init";
-  private counter = 0;
-  private tailUnbound = false;
-  private divergence: NonDeterministicReplay | undefined;
-
-  get replayError(): NonDeterministicReplay | undefined {
-    return this.divergence;
-  }
+  private readonly journal: VisitJournal;
 
   constructor(deps: CtxDeps, record: RoutineRecord, def: AnyWorkflow, signal: AbortSignal, { recordOps = true } = {}) {
     this.deps = deps;
@@ -56,7 +49,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     this.record = record;
     this.def = def;
     this.signal = signal;
-    this.recordOps = recordOps;
+    this.journal = new VisitJournal(d, record, def, signal, recordOps);
     if (!d.store.journal.get(record.id, record.visit, VERSION_KEY)) {
       d.store.journal.put({ routineId: record.id, visit: record.visit, key: VERSION_KEY, result: versionOf(def), at: d.clock.now() });
     }
@@ -106,24 +99,24 @@ export class Ctx implements StateContext<string, unknown, unknown> {
       ref(this.d.store.documents.put(record.id, name, body, this.d.clock.now(), { dedupe: false, state: record.state, visit: record.visit, meta: meta ?? {} }));
     this.artifacts = {
       put: (name, body, meta) =>
-        this.typedStep(`artifact:${name}`, () => {
+        this.journal.typedStep(`artifact:${name}`, () => {
           const a = put(name, body, meta);
           changed(this.d, record.id);
           return a;
         }),
       putFile: (name, path, meta) =>
-        this.typedStep(`artifact:${name}`, async () => {
+        this.journal.typedStep(`artifact:${name}`, async () => {
           if (!(await this.d.fs.exists(path))) throw new Error(`artifact ${name}: no file at ${path}`);
           const a = put(name, await this.d.fs.readText(path), { ...meta, file: path });
           changed(this.d, record.id);
           return a;
         }),
       get: (name, version) =>
-        this.typedStep(`artifact get:${name}:${version === undefined ? "latest" : String(version)}`, (): Artifact | null => {
+        this.journal.typedStep(`artifact get:${name}:${version === undefined ? "latest" : String(version)}`, (): Artifact | null => {
           const doc = this.d.store.documents.get(record.id, name, version);
           return doc ? { ...ref(doc), body: doc.body } : null;
         }),
-      list: (filter) => this.typedStep(`artifact list:${filter?.prefix ?? ""}`, () => this.d.store.documents.list(record.id, filter ?? {}).map(ref)),
+      list: (filter) => this.journal.typedStep(`artifact list:${filter?.prefix ?? ""}`, () => this.d.store.documents.list(record.id, filter ?? {}).map(ref)),
     };
     const info = (s: SessionRecord): SessionInfo => ({
       id: s.id,
@@ -149,7 +142,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     };
     this.sessions = {
       list: (f = {}) =>
-        this.typedStep("sessions", () =>
+        this.journal.typedStep("sessions", () =>
           this.d.store.sessions
             .list({ routineId: record.id })
             .filter((s) => (f.visit === undefined || s.visit === f.visit) && (f.status === undefined || s.status === f.status))
@@ -157,12 +150,12 @@ export class Ctx implements StateContext<string, unknown, unknown> {
             .sort((a, b) => a.startedAt - b.startedAt)
             .map(info),
         ),
-      get: (id) => this.typedStep(`session:${id}`, () => {
+      get: (id) => this.journal.typedStep(`session:${id}`, () => {
         const s = own(id);
         return s ? info(s) : null;
       }),
       transcript: (id) =>
-        this.typedStep(`transcript:${id}`, async () => {
+        this.journal.typedStep(`transcript:${id}`, async () => {
           if (!own(id)) throw new Error(`session ${id} is not one of this routine's`);
           return (await this.deps.sessions.transcript(id)).text;
         }),
@@ -183,6 +176,35 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     };
   }
 
+  get replayError(): NonDeterministicReplay | undefined {
+    return this.journal.replayError;
+  }
+
+  enterPhase(name: string): void {
+    this.journal.enterPhase(name);
+  }
+
+  phase(name: string, fn: () => unknown): Promise<Json> {
+    return this.journal.phase(name, fn);
+  }
+
+  checkPhaseEnd(): void {
+    this.journal.checkPhaseEnd();
+  }
+
+  throwIfReplayDiverged(): void {
+    this.journal.throwIfReplayDiverged();
+  }
+
+  throwIfAborted(): void {
+    this.journal.throwIfAborted();
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
+  step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T> {
+    return this.journal.step(name, fn);
+  }
+
   now(): Promise<number> {
     return this.step("now", () => this.d.clock.now());
   }
@@ -194,114 +216,17 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     });
   }
 
-  enterPhase(name: string): void {
-    this.phaseName = name;
-    this.counter = 0;
-    this.tailUnbound = false;
-  }
-
-  /** Run a whole hook once per visit. */
-  async phase(name: string, fn: () => unknown): Promise<Json> {
-    this.throwIfReplayDiverged();
-    const key = `__${name}`;
-    const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
-    if (done) return done.result;
-    this.enterPhase(name);
-    const out = await fn();
-    this.throwIfAborted();
-    this.checkPhaseEnd();
-    const result = toJson(out);
-    this.putJournal(key, result);
-    return result;
-  }
-
-  private putJournal(key: string, result: Json): void {
-    this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result, at: this.d.clock.now() });
-  }
-
-  private recordedOp(n: number): Operation | undefined {
-    return readOp(this.d.store.journal.get(this.record.id, this.record.visit, opRecordKey(this.phaseName, n))?.result);
-  }
-
-  private nextKey(op: Operation["op"], name: string): string {
-    return this.nextOp(op, name).key;
-  }
-
-  private nextOp(op: Operation["op"], name: string): { key: string; recorded: boolean } {
-    this.throwIfReplayDiverged();
-    const n = this.counter++;
-    const key = `${this.phaseName}/${n}:${op}:${name}`;
-    if (!this.recordOps) return { key, recorded: false };
-    const expected = this.recordedOp(n);
-    if (!expected) this.putJournal(opRecordKey(this.phaseName, n), { op, name });
-    else if (!compareOp(expected, op, name)) this.diverged(n, expected, { op, name });
-    return { key, recorded: expected !== undefined };
-  }
-
-  checkPhaseEnd(): void {
-    this.throwIfReplayDiverged();
-    if (!this.recordOps || this.tailUnbound) return;
-    const expected = this.recordedOp(this.counter);
-    if (expected) this.diverged(this.counter, expected);
-  }
-
-  /** A replay that re-executes an unfinished step can legitimately take another branch. */
-  private unbindTail(): void {
-    if (this.tailUnbound) return;
-    this.tailUnbound = true;
-    const start = this.counter;
-    if (!this.recordedOp(start)) return;
-    // Persist the discarded suffix: a second restart after the step succeeds must not see it either.
-    this.d.store.tx(() => {
-      for (let n = start; this.recordedOp(n); n++) this.putJournal(opRecordKey(this.phaseName, n), null);
-    });
-  }
-
-  private diverged(n: number, expected: Operation, actual?: Operation): never {
-    const running = versionOf(this.def);
-    const recorded = readVersion(this.d.store.journal.get(this.record.id, this.record.visit, VERSION_KEY)?.result) ?? running;
-    this.divergence ??= new NonDeterministicReplay(`${this.phaseName}/${n}`, expected, actual, recorded, running);
-    throw this.divergence;
-  }
-
-  throwIfReplayDiverged(): void {
-    if (this.divergence) throw this.divergence;
-  }
-
-  throwIfAborted(): void {
-    if (this.signal.aborted) throw new Cancelled();
-    this.throwIfReplayDiverged();
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
-  async step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T> {
-    this.throwIfAborted();
-    const { key, recorded } = this.nextOp("step", name);
-    const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
-    if (done) return done.result as T;
-    if (recorded) this.unbindTail();
-    const result = toJson(await fn());
-    this.throwIfAborted();
-    this.putJournal(key, result);
-    return result as T;
-  }
-
   /**
    * Say where the state is, for the dashboard. Not journaled: a replay says
    * it again, which leaves it as it was. Ignored once the visit is over.
    */
   progress(value: Json): Promise<void> {
-    this.throwIfAborted();
+    this.journal.throwIfAborted();
     const now = this.d.store.routines.get(this.record.id);
     if (now?.visit !== this.record.visit || now.status !== "active") return Promise.resolve();
     this.d.store.routines.update(this.record.id, { progress: value, updatedAt: this.d.clock.now() });
     changed(this.d, this.record.id);
     return Promise.resolve();
-  }
-
-  /** `step` for a result that is JSON in fact but not by its type (records with known fields). */
-  typedStep<T>(name: string, fn: () => Promise<T> | T): Promise<T> {
-    return this.step(name, async () => toJson(await fn())) as Promise<unknown> as Promise<T>;
   }
 
   async patch(update: object): Promise<void> {
@@ -373,7 +298,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
   }
 
   waitForever(): Promise<never> {
-    return this.deps.waits.park(this, this.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
+    return this.deps.waits.park(this, this.journal.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
   }
 
   private async startAgent(spec: AgentStart): Promise<string> {
@@ -382,10 +307,10 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     // A fork reads the conversation, so it waits for its writers too; forks themselves are not writers of it.
     if (source !== undefined) await this.conversationFree(source, spec.description);
     // A fixed key (not nested counter-based steps) keeps replay stable when admission parks.
-    const { key, recorded } = this.nextOp("step", `agent:${spec.description}`);
+    const { key, recorded } = this.journal.nextOp("step", `agent:${spec.description}`);
     const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
     if (done) return done.result as string;
-    if (recorded) this.unbindTail();
+    if (recorded) this.journal.unbindTail();
     const idKey = `${key}/id`;
     const reservation = this.d.store.journal.get(this.record.id, this.record.visit, idKey);
     const id = typeof reservation?.result === "string" ? reservation.result : newId();
@@ -416,9 +341,9 @@ export class Ctx implements StateContext<string, unknown, unknown> {
           pools: missing.map((pool) => ({ pool, scope: "session", sessionId: id })),
           ...(spec.queueWarningAfter === undefined ? {} : { warningAfterMs: parseDuration(spec.queueWarningAfter) }),
         }), {});
-        this.throwIfReplayDiverged();
+        this.journal.throwIfReplayDiverged();
       }
-      this.throwIfAborted();
+      this.journal.throwIfAborted();
     } catch (e) {
       // Admission was abandoned before the runner was invoked.
       this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
@@ -483,7 +408,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
         };
       },
       recorded: (s, now) => {
-        this.throwIfReplayDiverged();
+        this.journal.throwIfReplayDiverged();
         this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result: s.id, at: now });
         return s.id;
       },
@@ -523,8 +448,8 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     const timeoutAt = (t: Duration | undefined) => (t === undefined ? null : this.d.clock.now() + parseDuration(t));
     const timed = <T>(raw: Json) => raw as unknown as WaitResult<T>;
     const park = (kind: string, name: string, spec: Json, opts: ParkOptions) => {
-      this.throwIfAborted();
-      return this.deps.waits.park(this, this.nextKey("wait", name), kind, spec, opts);
+      this.journal.throwIfAborted();
+      return this.deps.waits.park(this, this.journal.nextKey("wait", name), kind, spec, opts);
     };
     return {
       event: async <P>(topic: string, options: { where?: Json; timeout?: Duration; after?: number } = {}) => {
