@@ -10,6 +10,24 @@ import type { Queries, SpaceFilter } from "../../core/queries.ts";
 import { Invalid, NotFound } from "../../core/registry.ts";
 import type { Scheduler } from "../../core/scheduler.ts";
 
+/** A piece of what the server runs: its name, package version and git commit, each null when unknown. */
+export interface Build {
+  name: string;
+  version: string | null;
+  sha: string | null;
+  /** The commit's date, ISO 8601. */
+  date: string | null;
+  /** Tracked files changed since that commit. */
+  dirty: boolean;
+}
+
+/** What /api/about reports: rudimentary, the config (null when it lives in rudimentary's checkout), and since when. */
+export interface About {
+  rudimentary: Build;
+  config: Build | null;
+  startedAt: string;
+}
+
 export interface HttpDeps {
   engine: Engine;
   scheduler: Scheduler;
@@ -18,6 +36,8 @@ export interface HttpDeps {
   changes: Changes;
   /** Built dashboard to serve at /. */
   uiDir?: string;
+  /** What is running, for /api/about. */
+  about?: About;
   /** When set, every /api request needs `Authorization: Bearer <token>` (or ?token= for the event stream). */
   token?: string;
 }
@@ -88,6 +108,7 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     return d.engine.space(space);
   };
 
+  app.get("/api/about", () => d.about ?? null);
   app.get("/api/spaces", () => d.queries.spaces());
   app.get("/api/overview", (req) => d.queries.overview(spaceOf(req)));
   app.get("/api/workflows", () => d.queries.workflows());

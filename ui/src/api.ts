@@ -171,6 +171,8 @@ export interface Workflow {
   title: string;
   description: string;
   initial: string;
+  /** The spaces it may run in (null: global); null when it may run anywhere. */
+  spaces: (string | null)[] | null;
   input: JsonSchema;
   data: JsonSchema | null;
   /** Topics it declares it publishes; null when it does not say. */
@@ -322,6 +324,22 @@ export interface SpaceSummary extends SpaceCounts {
   title: string;
   description: string;
   color: string | null;
+}
+
+/** One piece of what the server runs; null fields are unknown (not a git checkout, no package.json). */
+export interface Build {
+  name: string;
+  version: string | null;
+  sha: string | null;
+  date: string | null;
+  dirty: boolean;
+}
+
+/** /api/about: rudimentary, the config (null when it is in rudimentary's checkout), read when the server started. */
+export interface About {
+  rudimentary: Build;
+  config: Build | null;
+  startedAt: string;
 }
 
 export interface SpacesView {

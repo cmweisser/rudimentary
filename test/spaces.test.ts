@@ -332,6 +332,27 @@ describe("spaces", () => {
     expect(again.store.routines.get(later)?.space).toBeNull();
   });
 
+  it("starts a workflow restricted to some spaces only there, refusing before anything is created", async () => {
+    const onlyA = defineWorkflow({ ...work, name: "only-a", spaces: ["a"] });
+    const aOrGlobal = defineWorkflow({ ...work, name: "a-or-global", spaces: ["a", null] });
+    const rt = track(runtime(cfg({ modules: [mod, defineModule({ name: "r", workflows: [onlyA, aOrGlobal] })] })));
+    rt.start();
+    expect(rt.engine.start("only-a", { input: {}, space: "a" }, "test").created).toBe(true);
+    expect(() => rt.engine.start("only-a", { input: {} }, "test")).toThrow(/only-a runs only in a, not in global/);
+    expect(() => rt.engine.start("only-a", { input: {}, space: "b" }, "test")).toThrow(/runs only in a, not in b/);
+    expect(rt.engine.start("a-or-global", { input: {} }, "test").created).toBe(true);
+    expect(routines(rt).map((r) => [r.workflow, r.space])).toEqual(expect.arrayContaining([["only-a", "a"], ["a-or-global", null]]));
+    expect(routines(rt)).toHaveLength(2);
+
+    const app = createHttpServer(rt);
+    const res = await app.inject({ method: "POST", url: "/api/routines", payload: { workflow: "only-a", input: {} } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json<{ error: string }>().error).toMatch(/runs only in a/);
+    const listed = (await app.inject({ method: "GET", url: "/api/workflows" })).json<{ name: string; spaces: (string | null)[] | null }[]>();
+    expect(listed.find((w) => w.name === "only-a")?.spaces).toEqual(["a"]);
+    expect(listed.find((w) => w.name === "work")?.spaces).toBeNull();
+  });
+
   it("checks space names and references at load time", () => {
     expect(() => runtime(cfg({ spaces: [space("Bad Name")] }))).toThrow(/use lowercase letters/);
     expect(() => runtime(cfg({ spaces: [space("global")] }))).toThrow(/reserved/);
@@ -339,6 +360,9 @@ describe("spaces", () => {
     expect(() => runtime(cfg({ spaces: [space("a", { pools: [pool("x:y", {})] })] }))).toThrow(/reserved for spaces/);
     // A pool used by a workflow may be declared in a space only.
     expect(() => runtime(cfg({ pools: [], spaces: [space("a", { pools: [pool("agents", {})] })] }))).not.toThrow();
+    const restricted = (spaces: (string | null)[]) => defineModule({ name: "r", workflows: [defineWorkflow({ ...work, name: "r", spaces })] });
+    expect(() => runtime(cfg({ modules: [mod, restricted(["zzz"])] }))).toThrow(/workflow r: unknown space zzz/);
+    expect(() => runtime(cfg({ modules: [mod, restricted([])] }))).toThrow(/spaces is empty/);
   });
 });
 

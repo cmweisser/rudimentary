@@ -91,6 +91,12 @@ export interface WorkflowDef<S extends string, I, D> {
   retry?: RetryPolicy;
   /** Pool slots held for the routine's whole life. */
   uses?: Uses<I, D>;
+  /**
+   * The spaces its routines may run in, by name; `null` for global. Starting
+   * one anywhere else is refused before anything is created, and the
+   * dashboard offers only these. Omitted: any space, and global.
+   */
+  spaces?: readonly (string | null)[];
   on?: readonly EventHandler<NoInfer<S>, I, D>[];
   /**
    * Topics this workflow publishes with `ctx.publish`. Checked against the

@@ -4,7 +4,9 @@ import { JsonCode, Md } from "./rich.tsx";
 import { waitLabel } from "./waits.ts";
 import {
   api,
+  type About,
   type Attention,
+  type Build,
   type JobsView,
   type Json,
   type JsonSchema,
@@ -675,6 +677,25 @@ function RoutinePage({ id }: { id: string }) {
   );
 }
 
+/** The commits the server runs, short, so you can tell whether an update is live; the details on hover. */
+function Running() {
+  const about = useLive<About | null>("/api/about").data;
+  if (!about) return null;
+  const builds = [about.rudimentary, ...(about.config ? [about.config] : [])];
+  const short = (b: Build) => `${b.sha ? b.sha.slice(0, 7) : `v${b.version ?? "?"}`}${b.dirty ? "+" : ""}`;
+  const label = builds.filter((b) => b.sha || b.version).map((b, i) => (i === 0 ? short(b) : `${b.name} ${short(b)}`));
+  if (label.length === 0) return null;
+  const detail = (b: Build) =>
+    [b.name, b.version && `v${b.version}`, b.sha && `@ ${b.sha}`, b.date && `(${new Date(b.date).toLocaleString()})`, b.dirty && "with uncommitted changes", !b.sha && !b.version && "not in git"]
+      .filter(Boolean)
+      .join(" ");
+  return (
+    <span className="running mono" title={[...builds.map(detail), `running since ${new Date(about.startedAt).toLocaleString()}`].join("\n")}>
+      {label.join(" · ")}
+    </span>
+  );
+}
+
 function App() {
   const route = useRoute();
   const [, page, arg] = route;
@@ -695,7 +716,9 @@ function App() {
   return (
     <SpacesContext.Provider value={spaces}>
       <nav className={tint ? "in-space" : ""} style={tint ? spaceStyle(tint) : undefined}>
-        <span className="brand">rudimentary</span>
+        <span className="brand">
+          rudimentary <Running />
+        </span>
         {spaces && spaces.spaces.length > 0 && <SpaceSwitcher view={spaces} />}
         {nav.map(([p, label]) => (
           <a key={p} href={to(`/${p}`)} className={(page ?? "") === p ? "active" : ""}>

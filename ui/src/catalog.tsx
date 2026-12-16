@@ -5,8 +5,8 @@ import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
 import { StateMap } from "./statemap.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
-import { currentSpace, spaceParam, to } from "./route.ts";
-import { SpaceTag } from "./space.tsx";
+import { currentSpace, spaceParam, to, toSpace } from "./route.ts";
+import { SpaceTag, useSpaces } from "./space.tsx";
 import { JsonCode } from "./rich.tsx";
 
 /* --------------------------------------------------------------- shared */
@@ -105,8 +105,6 @@ export function WorkflowPage({ name }: { name: string }) {
   const { data, error } = useLive<Workflow[]>("/api/workflows");
   const topics = useLive<Topic[]>("/api/topics");
   const jobs = useLive<JobsView>("/api/jobs");
-  const [run, actionError, busy] = useAction();
-  const [key, setKey] = useState("");
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const w = data.find((x) => x.name === name);
@@ -122,6 +120,7 @@ export function WorkflowPage({ name }: { name: string }) {
         <div className="row">
           <span className="muted mono small">{w.name}</span>
           <span className="small">starts in <strong>{w.initial}</strong></span>
+          {w.spaces && <span className="small">runs only in <strong>{w.spaces.map((sp) => sp ?? "global").join(", ")}</strong></span>}
         </div>
         {w.description && <p>{w.description}</p>}
       </div>
@@ -197,20 +196,84 @@ export function WorkflowPage({ name }: { name: string }) {
         </div>
       </Card>
 
+      <StartCard w={w} />
+    </>
+  );
+}
+
+/** The spaces a workflow may start in, "global" for none; every space and global when it does not say. */
+function startable(w: Workflow, spaces: string[]): string[] {
+  return (w.spaces ?? [...spaces, null]).map((sp) => sp ?? "global");
+}
+
+/**
+ * Inside a space (or global), a routine starts there. Across all spaces you
+ * pick where it runs: its pools and settings come from that space.
+ */
+function StartCard({ w }: { w: Workflow }) {
+  const [run, actionError, busy] = useAction();
+  const [key, setKey] = useState("");
+  const spaces = useSpaces();
+  const allowed = startable(w, spaces.map((s) => s.name));
+  const current = currentSpace();
+  const only = allowed.length === 1 ? (allowed[0] ?? "") : "";
+  const [picked, setPicked] = useState("");
+  const title = (name: string) => (name === "global" ? "Global (no space)" : (spaces.find((s) => s.name === name)?.title ?? name));
+
+  if (current !== undefined && !allowed.includes(current)) {
+    return (
       <Card title="Start a routine">
-        <JsonForm
-          schema={w.input}
-          submit="start routine"
-          busy={busy}
-          onSubmit={(input) =>
-            run(async () => {
-              // Started from inside a space, the routine runs there (its pools, its settings); across all spaces: global.
-              const space = currentSpace();
-              const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: w.name, input, ...(key ? { key } : {}), ...(space && space !== "global" ? { space } : {}) });
-              location.hash = to(`/routines/${res.routine.id}`);
-            })
-          }
-          extra={
+        <p className="pad small">
+          {w.title} does not run in {title(current)}. Start it from{" "}
+          {allowed.map((sp, i) => (
+            <span key={sp}>
+              {i > 0 && ", "}
+              <a href={toSpace(sp, `/workflows/${encodeURIComponent(w.name)}`)}>{title(sp)}</a>
+            </span>
+          ))}
+          .
+        </p>
+      </Card>
+    );
+  }
+  // Without any spaces configured there is nothing to pick: global.
+  const ask = current === undefined && (spaces.length > 0 || w.spaces !== null);
+  const target = current ?? (ask ? picked || only : "global");
+  return (
+    <Card title="Start a routine">
+      <JsonForm
+        schema={w.input}
+        submit="start routine"
+        busy={busy}
+        onSubmit={(input) =>
+          run(async () => {
+            if (!target) throw new Error("Pick where it runs.");
+            const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: w.name, input, ...(key ? { key } : {}), ...(target !== "global" ? { space: target } : {}) });
+            location.hash = toSpace(current, `/routines/${res.routine.id}`);
+          })
+        }
+        extra={
+          <>
+            {ask && (
+              <label className="flex flex-col gap-2">
+                <span className="text-[15px] leading-snug">
+                  run in
+                  <span className="block text-xs text-muted">the space whose pools and settings it uses</span>
+                </span>
+                <select className={`${CONTROL} max-w-sm`} value={target} onChange={(e) => setPicked(e.target.value)}>
+                  {!only && (
+                    <option value="" disabled>
+                      choose a space…
+                    </option>
+                  )}
+                  {allowed.map((sp) => (
+                    <option key={sp} value={sp}>
+                      {title(sp)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="flex flex-col gap-2">
               <span className="text-[15px] leading-snug">
                 key <span className="ml-1 rounded bg-chip px-1.5 py-px align-middle text-[11px] text-muted">optional</span>
@@ -218,11 +281,11 @@ export function WorkflowPage({ name }: { name: string }) {
               </span>
               <input className={CONTROL} value={key} onChange={(e) => setKey(e.target.value)} />
             </label>
-          }
-        />
-        {actionError && <p className="error pad">{actionError}</p>}
-      </Card>
-    </>
+          </>
+        }
+      />
+      {actionError && <p className="error pad">{actionError}</p>}
+    </Card>
   );
 }
 
