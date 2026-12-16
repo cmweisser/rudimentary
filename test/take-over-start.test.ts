@@ -63,6 +63,40 @@ it.each(["model unavailable", "unknown outcome"])("keeps take-over bookkeeping f
   }
 });
 
+it("allows another take-over after a model refusal", async () => {
+  const { rt, prev, id, runner } = await boot();
+  const error = new ModelUnavailableError("model unavailable");
+  const start = vi.spyOn(runner, "start").mockRejectedValueOnce(error);
+
+  await expect(rt.engine.takeOver(prev.id, "human")).rejects.toBe(error);
+  expect(rt.store.leases.held({ routineId: id })).toEqual([]);
+
+  const retry = await rt.engine.takeOver(prev.id, "human");
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(rt.store.sessions.get(retry.id)).toMatchObject({ resumes: prev.id, takeover: true });
+});
+
+it("does not report an unknown start when recording the take-over fails", async () => {
+  const { rt, prev, id, runner, messages } = await boot();
+  const error = new Error("could not record take-over history");
+  const history = vi.spyOn(rt.store.history, "append").mockImplementationOnce(() => { throw error; });
+
+  const takeOver = rt.engine.takeOver(prev.id, "human");
+  const reservation = rt.store.leases.held({ routineId: id })[0];
+  const key = `start-invoked:${reservation?.sessionId ?? "missing"}`;
+  const invokedAt = rt.store.kv.get(key);
+  await expect(takeOver).rejects.toBe(error);
+
+  expect(reservation?.sessionId).toMatch(/^[a-f0-9]{12}$/);
+  expect(invokedAt).toBe(1000);
+  expect(runner.started).toHaveLength(2); // the original session and the successful runner start
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(messages).toEqual([]); // the real onUnknownOutcome callback would send a notice
+  expect(rt.store.kv.get(key)).toBe(invokedAt);
+  expect(rt.store.leases.held({ routineId: id })).toEqual([reservation]);
+  expect(rt.store.sessions.list({ routineId: id }).map((s) => s.id)).toEqual([prev.id]); // the insert rolled back
+});
+
 it("excludes a second take-over while starting and records a successful continuation without a pool", async () => {
   const { rt, prev, id, runner } = await boot(false);
   const started = Promise.withResolvers<Json>();

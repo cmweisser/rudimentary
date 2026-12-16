@@ -107,6 +107,26 @@ it("stops a session spawned after the visit is abandoned and nudges admission", 
   expect(rt.store.journal.list(id, 1).some((j) => j.key.endsWith(":step:agent:inspect"))).toBe(false);
 });
 
+it("selects a session pool from data patched in the current visit", async () => {
+  const runner = new FakeRunner();
+  const wf = defineWorkflow({ name: "patched-session-pool", input: z.object({}), data: z.object({ pool: z.string().default("") }), initial: "work", states: {
+    work: {
+      next: ["done"],
+      sessionUses: ({ data }) => data.pool ? [data.pool] : [],
+      async run(ctx) {
+        await ctx.patch({ pool: "agents" });
+        await ctx.agent.start(base);
+        return "done";
+      },
+    }, done: { terminal: true },
+  } });
+  const rt = runtime(defineConfig({ modules: [defineModule({ name: "t", workflows: [wf] })], pools: [pool("agents", { limit: 1 })] }), { adapters: { runners: [runner] } });
+  open.push(rt);
+  const id = rt.engine.start(wf.name, { input: {} }, "test").routine.id;
+  const session = await until(() => rt.store.sessions.list({ routineId: id })[0], "session recorded");
+  expect(rt.store.leases.held({ routineId: id })).toMatchObject([{ pool: "agents", scope: "session", sessionId: session.id }]);
+});
+
 it("replays the recorded session id without starting a second session", async () => {
   const runner = new FakeRunner();
   const ids: string[] = [];
