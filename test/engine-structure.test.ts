@@ -35,7 +35,7 @@ it("one path starts a session", () => {
   expect(body).toMatch(/\bisModelUnavailable\(/);
 });
 
-it.fails("no file in src/core over 520 lines", () => {
+it("no file in src/core over 520 lines", () => {
   const counts = coreFiles().map((file) => ({ file, lines: source(file).trimEnd().split("\n").length }));
   expect(counts.filter(({ lines }) => lines > 520)).toEqual([]);
 });
