@@ -1,6 +1,6 @@
-import type { AnyWorkflow, Artifacts, SessionInfo, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
+import type { AnyWorkflow, Artifacts, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
 import { isRecord, toJson, type Json } from "../../json.ts";
-import type { RoutineRecord, SessionRecord } from "../../model.ts";
+import type { RoutineRecord } from "../../model.ts";
 import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
 import { changed, parseWith, type EngineDeps } from "../kit.ts";
 import type { SessionManager } from "../sessions.ts";
@@ -10,6 +10,7 @@ import type { VisitEnv } from "./env.ts";
 import { makeWaits } from "./waits.ts";
 import { makeAgent } from "./agent.ts";
 import { makeArtifacts } from "./artifacts.ts";
+import { makeSessions } from "./sessions.ts";
 
 export interface RoutineCommands {
   start(workflow: string, req: StartRequest, by: string, opts?: { parentId?: string; space?: string | null }): { routine: RoutineRecord; created: boolean };
@@ -74,48 +75,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     this.wait = makeWaits(this.env, deps.waits);
     this.agent = makeAgent(this.env, deps.waits, deps.sessions, deps.admission, this.wait);
     this.artifacts = makeArtifacts(this.env);
-    const info = (s: SessionRecord): SessionInfo => ({
-      id: s.id,
-      description: s.description,
-      mode: s.mode,
-      status: s.status,
-      exitCode: s.exitCode,
-      visit: s.visit,
-      profile: s.profile,
-      model: s.model,
-      modelRequested: s.modelRequested,
-      resumes: s.resumes,
-      forkOf: s.forkOf,
-      takeover: s.takeover,
-      cwd: s.cwd,
-      tags: s.tags,
-      startedAt: s.startedAt,
-      usage: s.usage,
-    });
-    const own = (id: string) => {
-      const s = this.d.store.sessions.get(id);
-      return s?.routineId === record.id ? s : undefined;
-    };
-    this.sessions = {
-      list: (f = {}) =>
-        this.journal.typedStep("sessions", () =>
-          this.d.store.sessions
-            .list({ routineId: record.id })
-            .filter((s) => (f.visit === undefined || s.visit === f.visit) && (f.status === undefined || s.status === f.status))
-            .filter((s) => Object.entries(f.tags ?? {}).every(([k, v]) => s.tags[k] === v))
-            .sort((a, b) => a.startedAt - b.startedAt)
-            .map(info),
-        ),
-      get: (id) => this.journal.typedStep(`session:${id}`, () => {
-        const s = own(id);
-        return s ? info(s) : null;
-      }),
-      transcript: (id) =>
-        this.journal.typedStep(`transcript:${id}`, async () => {
-          if (!own(id)) throw new Error(`session ${id} is not one of this routine's`);
-          return (await this.deps.sessions.transcript(id)).text;
-        }),
-    };
+    this.sessions = makeSessions(this.env, deps.sessions);
     this.routines = {
       cancel: (id, reason = "cancelled by parent") => this.step(`cancel child:${id}`, async () => {
         if (this.d.store.routines.get(id)?.parentId !== record.id || this.d.store.kv.get(`owned:${id}`) !== true) throw new Error(`routine ${id} is not an owned child`);
