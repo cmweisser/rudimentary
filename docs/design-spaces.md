@@ -43,7 +43,7 @@ the credentials and the API token.
 
 ## Where it is enforced
 
-In `Engine.accepts` (event waits, handlers, signals; live and on catch-up)
+In `WaitRegistry.accepts` (event waits, handlers, signals; live and on catch-up)
 and `Scheduler.dispatch` (event triggers). Workflows do not filter for their
 space and cannot get it wrong. A trigger or child routine that tries to
 start something in another space fails with a reason.
