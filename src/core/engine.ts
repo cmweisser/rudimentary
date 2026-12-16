@@ -29,9 +29,11 @@ import { Invalid, NotFound } from "./registry.ts";
 import { compareOp, NonDeterministicReplay, opRecordKey, readOp, readVersion, VERSION_KEY, versionOf, type Operation } from "./replay.ts";
 import type { AgentSpec, Conversation } from "../ports/runner.ts";
 import { Cancelled, FINISHED, changed, delay, errorText, isAborted, jsonSchemaOf, newId, parseWith, poolNames, prefix, specWhere, type EngineDeps } from "./engine/kit.ts";
+import { SessionManager, START_UNKNOWN_GRACE_MS, startInvokedKey } from "./engine/sessions.ts";
 import { WaitRegistry, type ParkOptions } from "./engine/waits.ts";
-import { runningInConversation, writersStopped } from "./engine/writers.ts";
+import { writersStopped } from "./engine/writers.ts";
 
+export { START_UNKNOWN_GRACE_MS } from "./engine/sessions.ts";
 export { Cancelled, errorText, newId, type EngineDeps } from "./engine/kit.ts";
 
 /** The wait a routine is held at before a move, in step mode or at a breakpoint. */
@@ -51,14 +53,6 @@ interface Fired {
   h: AnyHandler;
   result: Json;
 }
-/** How long a session reservation is held after a runner start failed with an unknown outcome. Longer than any runner start may take. */
-export const START_UNKNOWN_GRACE_MS = 5 * 60_000;
-
-/** Set just before a runner is asked to start the session: from then on, a writer may exist. */
-function startInvokedKey(sessionId: string): string {
-  return `start-invoked:${sessionId}`;
-}
-
 /**
  * Runs routines. A routine's current state runs as an ordinary async
  * coroutine; everything with an effect (steps, waits, patches, agent starts)
@@ -74,10 +68,12 @@ export class Engine {
   private stopped = false;
   private admitQueued = false;
   private readonly d: EngineDeps;
+  private readonly sessions: SessionManager;
   readonly pools: Pools;
 
   constructor(deps: EngineDeps) {
     this.d = deps;
+    this.sessions = new SessionManager(deps);
     this.pools = new Pools(deps.store, deps.registry, deps.clock);
     this.waits = new WaitRegistry(deps, () => { this.scheduleAdmit(); });
   }
@@ -97,7 +93,7 @@ export class Engine {
 
   /** Hand out free pool slots to routines queued for them. The scheduler calls it every tick, too. */
   admit(): void {
-    this.reconcileLeases();
+    this.sessions.reconcileLeases();
     this.pools.admit(
       (w) => {
         this.resolveWait(w.id, { granted: true });
@@ -126,47 +122,6 @@ export class Engine {
       this.d.store.routines.update(r.id, { progress: { phase: "cleanup blocked" } });
       void this.d.notifier.notify(`${r.title}: cleanup blocked; writers have not confirmed exit and capacity remains reserved`).catch(() => undefined);
     }
-  }
-
-  /** A lease is capacity, not a promise to stop: only confirmed exits free it. */
-  private reconcileLeases(): void {
-    const now = this.d.clock.now();
-    for (const l of this.d.store.leases.held()) {
-      if (l.scope === "session" && l.sessionId) {
-        const s = this.d.store.sessions.get(l.sessionId);
-        if (s?.status === "ended") this.d.store.leases.release(l.routineId, now, { sessionId: l.sessionId });
-        else if (!s) this.reconcileReservation(l.routineId, l.visit, l.sessionId, now);
-        continue;
-      }
-      const r = this.d.store.routines.get(l.routineId);
-      const open = this.d.store.sessions.list({ routineId: l.routineId, open: true });
-      if ((!r || r.status !== "active") && writersStopped(this.d.store, l.routineId)) this.d.store.leases.release(l.routineId, now);
-      else if (r && l.scope === "visit" && l.visit < r.visit && !open.some((s) => s.visit <= l.visit)) {
-        this.d.store.leases.release(l.routineId, now, { scope: "visit", beforeVisit: l.visit + 1 });
-      }
-    }
-  }
-
-  /**
-   * A session reservation without a session record: admission granted, but
-   * no session was recorded. If the runner was never asked to start one, no
-   * writer can exist; the reservation is kept only while the visit that made
-   * it may still use it (in flight, or replayed after a restart). If the
-   * runner was asked and failed without saying whether it spawned anything,
-   * nothing will ever confirm an exit, so it is held for a grace period that
-   * outlasts any start in flight, then released with a notice.
-   */
-  private reconcileReservation(routineId: string, visit: number, sessionId: string, now: number): void {
-    const invokedAt = this.d.store.kv.get(startInvokedKey(sessionId));
-    const r = this.d.store.routines.get(routineId);
-    if (typeof invokedAt === "number") {
-      if (now - invokedAt < START_UNKNOWN_GRACE_MS) return;
-      this.d.store.leases.release(routineId, now, { sessionId });
-      this.d.store.kv.set(startInvokedKey(sessionId), null);
-      void this.d.notifier.notify(`${r?.title ?? routineId}: an agent start failed without saying whether it spawned a session; its capacity was released after ${String(START_UNKNOWN_GRACE_MS / 60_000)}m. Check for a stray agent.`).catch(() => undefined);
-      return;
-    }
-    if (!r || r.status !== "active" || r.visit > visit) this.d.store.leases.release(routineId, now, { sessionId });
   }
 
   private scheduleAdmit(): void {
@@ -302,14 +257,7 @@ export class Engine {
     const r = this.mustGet(id);
     if (r.status === "done" || r.status === "cancelled") throw new Invalid(`routine is ${r.status}`);
     await this.stopDriver(id);
-    for (const s of this.d.store.sessions.list({ routineId: id, open: true })) {
-      if (s.visit !== r.visit || s.takeover) continue;
-      try {
-        await this.d.registry.runners.get(s.runner)?.stop?.(s.ref);
-      } catch (e) {
-        this.d.logger.warn("could not stop session", { session: s.id, error: errorText(e) });
-      }
-    }
+    await this.sessions.stopVisitSessions(id, r.visit);
     const fresh = this.mustGet(id);
     this.commit(fresh, fresh.state, "run again from scratch", by);
     this.d.store.routines.update(id, { status: "active" });
@@ -346,37 +294,17 @@ export class Engine {
         void this.cancel(child.id, "engine", `parent ${r.id} cancelled`).catch((e: unknown) => this.d.logger.warn("child cancellation failed", { error: errorText(e) }));
       }
     }
-    void this.stopSessions(r.id);
-  }
-
-  private async stopSessions(routineId: string): Promise<void> {
-    for (const s of this.d.store.sessions.list({ routineId, open: true })) {
-      const runner = this.d.registry.runners.get(s.runner);
-      try {
-        if (!runner?.stop) throw new Error("runner cannot stop sessions");
-        await runner.stop(s.ref);
-      } catch (e) {
-        this.d.logger.warn("could not stop session", { session: s.id, error: errorText(e) });
-        void this.d.notifier.notify(`Cleanup blocked for ${routineId}: could not stop session ${s.id}; capacity remains reserved`).catch(() => undefined);
-      }
-    }
+    void this.sessions.stopSessions(r.id);
   }
 
   /** A session's conversation as text, from its runner; null if the runner has none. */
-  async transcript(sessionId: string): Promise<{ session: SessionRecord; text: string | null }> {
-    const session = this.d.store.sessions.get(sessionId);
-    if (!session) throw new NotFound(`no session ${sessionId}`);
-    const runner = this.d.registry.runners.get(session.runner);
-    const text = runner?.transcript ? await runner.transcript(session.ref) : null;
-    return { session, text };
+  transcript(sessionId: string): Promise<{ session: SessionRecord; text: string | null }> {
+    return this.sessions.transcript(sessionId);
   }
 
   /** The session's conversation as turns, tool calls and results whole; null where the runner cannot tell. */
-  async conversation(sessionId: string): Promise<Conversation | null> {
-    const session = this.d.store.sessions.get(sessionId);
-    if (!session) throw new NotFound(`no session ${sessionId}`);
-    const runner = this.d.registry.runners.get(session.runner);
-    return runner?.conversation ? await runner.conversation(session.ref) : null;
+  conversation(sessionId: string): Promise<Conversation | null> {
+    return this.sessions.conversation(sessionId);
   }
 
   /**
@@ -398,7 +326,7 @@ export class Engine {
     const description = prev.description.startsWith(TAKE_OVER) ? prev.description : `${TAKE_OVER}${prev.description}`;
     const routine = this.d.store.routines.get(prev.routineId);
     const id = newId();
-    this.reconcileLeases();
+    this.sessions.reconcileLeases();
     const held = this.d.store.leases.held({ routineId: prev.routineId });
     if (held.some((l) => l.scope === "session")) throw new Invalid("a session reservation is still awaiting confirmed cleanup");
     const hasAgents = this.d.registry.pools.has("agents") || this.d.registry.pools.has(`${routine?.space ?? ""}:agents`);
@@ -458,7 +386,7 @@ export class Engine {
    * with a writer is not evidence that it stopped.
    */
   runningInConversation(sessionId: string): SessionRecord[] {
-    return runningInConversation(this.d.store, sessionId);
+    return this.sessions.runningInConversation(sessionId);
   }
 
   /** A space's name, checked against the config (unknown names are refused). */
