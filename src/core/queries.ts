@@ -297,6 +297,8 @@ export function describeWorkflow(w: AnyWorkflow) {
     title: w.title ?? w.name,
     description: w.description ?? "",
     initial: w.initial,
+    /** Where it may run (null in the list: global); null: anywhere. */
+    spaces: w.spaces ? [...w.spaces] : null,
     input: jsonSchema(w.input),
     data: w.data ? jsonSchema(w.data) : null,
     emits: w.emits ? [...w.emits] : null,

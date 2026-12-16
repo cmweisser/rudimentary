@@ -114,6 +114,10 @@ export class Registry {
           if (!anywhere) throw new Error(`workflow ${w.name}: unknown pool: ${name} (declare it in the config's pools, or a space's)`);
         }
       }
+      for (const sp of wf.spaces ?? []) {
+        if (sp !== null && !this.spaces.has(sp)) throw new Error(`workflow ${w.name}: unknown space ${sp} in spaces (declare it in the config's spaces)`);
+      }
+      if (wf.spaces?.length === 0) throw new Error(`workflow ${w.name}: spaces is empty, so it could run nowhere (leave it out to allow every space)`);
       this.add(this.workflows, w.name, wf, `workflow (module ${m.name})`);
     }
     for (const p of m.waitProviders ?? []) this.add(this.providers, p.kind, p, `wait provider (module ${m.name})`);

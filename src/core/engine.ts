@@ -82,6 +82,10 @@ export class Engine implements RoutineCommands {
       throw new Invalid(`cannot start ${workflow} in space ${req.space} from space ${opts.space}`);
     }
     const space = this.d.registry.space(opts.space ?? req.space)?.name ?? null;
+    if (def.spaces && !def.spaces.includes(space)) {
+      const where = (sp: string | null) => sp ?? "global";
+      throw new Invalid(`${workflow} runs only in ${def.spaces.map(where).join(", ")}, not in ${where(space)}`);
+    }
     const input = parseWith(def.input, req.input, `input for ${workflow}`);
     const data = def.data ? parseWith(def.data, {}, `initial data for ${workflow}`) : {};
     const key = req.key ?? null;
