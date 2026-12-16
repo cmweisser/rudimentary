@@ -1,6 +1,6 @@
-import type { AnyWorkflow, Artifact, ArtifactRef, Artifacts, SessionInfo, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
+import type { AnyWorkflow, Artifacts, SessionInfo, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
 import { isRecord, toJson, type Json } from "../../json.ts";
-import type { DocumentRecord, RoutineRecord, SessionRecord } from "../../model.ts";
+import type { RoutineRecord, SessionRecord } from "../../model.ts";
 import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
 import { changed, parseWith, type EngineDeps } from "../kit.ts";
 import type { SessionManager } from "../sessions.ts";
@@ -9,6 +9,7 @@ import { VisitJournal } from "./journal.ts";
 import type { VisitEnv } from "./env.ts";
 import { makeWaits } from "./waits.ts";
 import { makeAgent } from "./agent.ts";
+import { makeArtifacts } from "./artifacts.ts";
 
 export interface RoutineCommands {
   start(workflow: string, req: StartRequest, by: string, opts?: { parentId?: string; space?: string | null }): { routine: RoutineRecord; created: boolean };
@@ -72,30 +73,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     this.env = { d, record, def, signal, input: this.input, journal: this.journal, get data() { return currentData(); } };
     this.wait = makeWaits(this.env, deps.waits);
     this.agent = makeAgent(this.env, deps.waits, deps.sessions, deps.admission, this.wait);
-    const ref = (d: DocumentRecord): ArtifactRef => ({ name: d.name, version: d.version, sha256: d.sha256, state: d.state, visit: d.visit, meta: d.meta, createdAt: d.createdAt });
-    const put = (name: string, body: string, meta: Record<string, Json> | undefined) =>
-      ref(this.d.store.documents.put(record.id, name, body, this.d.clock.now(), { dedupe: false, state: record.state, visit: record.visit, meta: meta ?? {} }));
-    this.artifacts = {
-      put: (name, body, meta) =>
-        this.journal.typedStep(`artifact:${name}`, () => {
-          const a = put(name, body, meta);
-          changed(this.d, record.id);
-          return a;
-        }),
-      putFile: (name, path, meta) =>
-        this.journal.typedStep(`artifact:${name}`, async () => {
-          if (!(await this.d.fs.exists(path))) throw new Error(`artifact ${name}: no file at ${path}`);
-          const a = put(name, await this.d.fs.readText(path), { ...meta, file: path });
-          changed(this.d, record.id);
-          return a;
-        }),
-      get: (name, version) =>
-        this.journal.typedStep(`artifact get:${name}:${version === undefined ? "latest" : String(version)}`, (): Artifact | null => {
-          const doc = this.d.store.documents.get(record.id, name, version);
-          return doc ? { ...ref(doc), body: doc.body } : null;
-        }),
-      list: (filter) => this.journal.typedStep(`artifact list:${filter?.prefix ?? ""}`, () => this.d.store.documents.list(record.id, filter ?? {}).map(ref)),
-    };
+    this.artifacts = makeArtifacts(this.env);
     const info = (s: SessionRecord): SessionInfo => ({
       id: s.id,
       description: s.description,
