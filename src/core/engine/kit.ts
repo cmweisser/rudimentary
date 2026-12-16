@@ -3,8 +3,8 @@ import type { Bus } from "../bus.ts";
 import type { Changes } from "../changes.ts";
 import type { Uses } from "../define.ts";
 import { isRecord, toJson, type Json } from "../json.ts";
-import type { RoutineRecord } from "../model.ts";
-import { Invalid, type Registry } from "../registry.ts";
+import type { RoutineControl, RoutineRecord } from "../model.ts";
+import { Invalid, NotFound, type Registry } from "../registry.ts";
 import type { Store } from "../../ports/store.ts";
 import type { Clock, Exec, FileSystem, Logger, Notifier } from "../../ports/system.ts";
 
@@ -91,4 +91,17 @@ export function isAborted(signal: AbortSignal): boolean {
 
 export function changed(d: EngineDeps, routineId: string): void {
   d.changes.emit({ kind: "routine", id: routineId });
+}
+
+/** The wait a routine is held at before a move, in step mode or at a breakpoint. */
+export const HOLD = "__hold";
+
+export function holds(c: RoutineControl, to: string): boolean {
+  return c.step || c.breakpoints.includes(to);
+}
+
+export function mustGet(d: EngineDeps, id: string): RoutineRecord {
+  const r = d.store.routines.get(id);
+  if (!r) throw new NotFound(`unknown routine: ${id}`);
+  return r;
 }

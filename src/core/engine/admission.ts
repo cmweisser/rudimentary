@@ -24,10 +24,6 @@ export class Admission {
     this.stopped = true;
   }
 
-  get isStopped(): boolean {
-    return this.stopped;
-  }
-
   /** Hand out free pool slots to routines queued for them. The scheduler calls it every tick, too. */
   admit(): void {
     this.sessions.reconcileLeases();

@@ -14,7 +14,7 @@ function coreFiles(dir = "src/core"): string[] {
 it.fails("Engine is split along its seams", () => {
   const seams = { driver: "RoutineDriver", lifecycle: "RoutineLifecycle", waits: "WaitRegistry", sessions: "SessionManager", admission: "Admission" };
   const files = Object.keys(seams).map((part) => `src/core/engine/${part}.ts`)
-    .concat(["index", "journal", "agent", "waits"].map((facet) => `src/core/engine/ctx/${facet}.ts`));
+    .concat(["index", "journal", "waits", "agent", "artifacts", "sessions", "routines"].map((facet) => `src/core/engine/ctx/${facet}.ts`));
   expect(files.filter((file) => !existsSync(file)), "missing engine parts").toEqual([]);
   for (const [part, name] of Object.entries(seams)) expect(source(`src/core/engine/${part}.ts`)).toMatch(new RegExp(`export class ${name}\\b`));
   expect(source("src/core/engine.ts")).not.toMatch(/\bclass Ctx\b/);
@@ -40,7 +40,7 @@ it.fails("no file in src/core over 520 lines", () => {
   expect(counts.filter(({ lines }) => lines > 520)).toEqual([]);
 });
 
-it.fails("engine modules form a one-way layering", () => {
+it("engine modules form a one-way layering", () => {
   const json = execFileSync("node_modules/.bin/depcruise", ["src/core", "--config", ".dependency-cruiser.cjs", "--output-type", "json"], { encoding: "utf8" });
   const graph = JSON.parse(json) as { modules: { source: string }[]; summary: { violations: unknown[] } };
   const parts = ["kit", "writers", "waits", "sessions", "admission", "lifecycle", "driver", "ctx/index"];
