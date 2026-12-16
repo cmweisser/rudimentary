@@ -110,3 +110,8 @@ export class SessionManager {
     return runningInConversation(this.d.store, sessionId);
   }
 }
+
+/** The runner's `ModelUnavailableError`, told by name so core needs no runtime import from the ports. */
+export function isModelUnavailable(e: unknown): boolean {
+  return e instanceof Error && e.name === "ModelUnavailableError";
+}
