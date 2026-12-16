@@ -8,7 +8,7 @@ import { Invalid, NotFound } from "./registry.ts";
 import { VERSION_KEY, versionOf } from "./replay.ts";
 import type { Conversation } from "../ports/runner.ts";
 import { FINISHED, HOLD, changed, holds, mustGet, newId, parseWith, specWhere, type EngineDeps } from "./engine/kit.ts";
-import type { RoutineCommands } from "./engine/ctx/index.ts";
+import type { RoutineCommands } from "./engine/ctx/routines.ts";
 import { RoutineDriver } from "./engine/driver.ts";
 import { RoutineLifecycle } from "./engine/lifecycle.ts";
 import { Admission } from "./engine/admission.ts";

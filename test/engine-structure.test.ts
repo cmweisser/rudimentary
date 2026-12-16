@@ -11,7 +11,7 @@ function coreFiles(dir = "src/core"): string[] {
   }).sort();
 }
 
-it.fails("Engine is split along its seams", () => {
+it("Engine is split along its seams", () => {
   const seams = { driver: "RoutineDriver", lifecycle: "RoutineLifecycle", waits: "WaitRegistry", sessions: "SessionManager", admission: "Admission" };
   const files = Object.keys(seams).map((part) => `src/core/engine/${part}.ts`)
     .concat(["index", "journal", "waits", "agent", "artifacts", "sessions", "routines"].map((facet) => `src/core/engine/ctx/${facet}.ts`));

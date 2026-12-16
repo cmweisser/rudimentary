@@ -1,4 +1,4 @@
-import type { AnyWorkflow, Artifacts, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
+import type { AnyWorkflow, Artifacts, Sessions, StateContext, Transition, Waits } from "../../define.ts";
 import { isRecord, toJson, type Json } from "../../json.ts";
 import type { RoutineRecord } from "../../model.ts";
 import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
@@ -11,11 +11,7 @@ import { makeWaits } from "./waits.ts";
 import { makeAgent } from "./agent.ts";
 import { makeArtifacts } from "./artifacts.ts";
 import { makeSessions } from "./sessions.ts";
-
-export interface RoutineCommands {
-  start(workflow: string, req: StartRequest, by: string, opts?: { parentId?: string; space?: string | null }): { routine: RoutineRecord; created: boolean };
-  cancel(id: string, by: string, reason?: string): Promise<void>;
-}
+import { makeRoutines, type RoutineCommands } from "./routines.ts";
 
 export interface CtxDeps {
   d: EngineDeps;
@@ -38,14 +34,13 @@ export class Ctx implements StateContext<string, unknown, unknown> {
   readonly sessions: Sessions;
   readonly record: RoutineRecord;
   readonly signal: AbortSignal;
-  private readonly deps: CtxDeps;
+  private readonly waits: WaitRegistry;
   private readonly d: EngineDeps;
   private readonly def: AnyWorkflow;
   private readonly journal: VisitJournal;
-  private readonly env: VisitEnv;
 
   constructor(deps: CtxDeps, record: RoutineRecord, def: AnyWorkflow, signal: AbortSignal, { recordOps = true } = {}) {
-    this.deps = deps;
+    this.waits = deps.waits;
     const { d } = deps;
     this.d = d;
     this.record = record;
@@ -71,25 +66,12 @@ export class Ctx implements StateContext<string, unknown, unknown> {
       d.store.journal.put({ routineId: record.id, visit: record.visit, key: "__data", result: record.data, at: d.clock.now() });
     }
     const currentData = () => this.data;
-    this.env = { d, record, def, signal, input: this.input, journal: this.journal, get data() { return currentData(); } };
-    this.wait = makeWaits(this.env, deps.waits);
-    this.agent = makeAgent(this.env, deps.waits, deps.sessions, deps.admission, this.wait);
-    this.artifacts = makeArtifacts(this.env);
-    this.sessions = makeSessions(this.env, deps.sessions);
-    this.routines = {
-      cancel: (id, reason = "cancelled by parent") => this.step(`cancel child:${id}`, async () => {
-        if (this.d.store.routines.get(id)?.parentId !== record.id || this.d.store.kv.get(`owned:${id}`) !== true) throw new Error(`routine ${id} is not an owned child`);
-        await this.deps.commands.cancel(id, `routine:${record.id}`, reason);
-      }),
-      start: (workflow, req) =>
-        this.step(`start:${workflow}:${req.key ?? ""}`, () => {
-          if (req.space !== undefined && req.space !== record.space) throw new Error(`a routine in ${record.space ?? "global"} cannot start one in ${req.space}`);
-          const id = this.deps.commands.start(workflow, req, `routine:${record.id}`, { parentId: record.id, space: record.space }).routine.id;
-          if (req.owned) this.d.store.kv.set(`owned:${id}`, true);
-          if (req.owned === true) this.d.store.kv.set(`owned-visit:${id}`, record.visit);
-          return id;
-        }),
-    };
+    const env: VisitEnv = { d, record, def, signal, input: this.input, journal: this.journal, get data() { return currentData(); } };
+    this.wait = makeWaits(env, deps.waits);
+    this.agent = makeAgent(env, deps.waits, deps.sessions, deps.admission, this.wait);
+    this.artifacts = makeArtifacts(env);
+    this.sessions = makeSessions(env, deps.sessions);
+    this.routines = makeRoutines(env, deps.commands);
   }
 
   get replayError(): NonDeterministicReplay | undefined {
@@ -214,6 +196,6 @@ export class Ctx implements StateContext<string, unknown, unknown> {
   }
 
   waitForever(): Promise<never> {
-    return this.deps.waits.park(this, this.journal.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
+    return this.waits.park(this, this.journal.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
   }
 }
