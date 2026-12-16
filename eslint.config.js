@@ -1,6 +1,7 @@
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import core from "./tools/eslint/core.js";
 
 export default tseslint.config(
   { ignores: ["dist/", "node_modules/", "bin/"] },
@@ -26,6 +27,14 @@ export default tseslint.config(
         { selector: "CallExpression[callee.name='eval']", message: "No eval: code enters only through modules on disk." },
         { selector: "NewExpression[callee.name='Function']", message: "No new Function: code enters only through modules on disk." },
       ],
+    },
+  },
+  {
+    files: ["src/core/**/*.ts"],
+    plugins: { core },
+    rules: {
+      "core/small-core-module": "error",
+      "core/single-session-launch": "error",
     },
   },
   {
