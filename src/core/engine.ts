@@ -21,15 +21,15 @@ import type {
 } from "./define.ts";
 import { parseDuration, type Duration } from "./duration.ts";
 import { field, isRecord, toJson, type Json } from "./json.ts";
-import { matches } from "./match.ts";
 import { promptParts, promptText } from "./prompt.ts";
-import { NO_CONTROL, type AttentionItem, type DocumentRecord, type EventRecord, type RoutineControl, type RoutineRecord, type SessionRecord, type WaitRecord } from "./model.ts";
+import { NO_CONTROL, type DocumentRecord, type EventRecord, type RoutineControl, type RoutineRecord, type SessionRecord, type WaitRecord } from "./model.ts";
 import { Pools, type SlotRequest } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
-import { Invalid, NotFound, visibleIn } from "./registry.ts";
+import { Invalid, NotFound } from "./registry.ts";
 import { compareOp, NonDeterministicReplay, opRecordKey, readOp, readVersion, VERSION_KEY, versionOf, type Operation } from "./replay.ts";
 import type { AgentSpec, Conversation } from "../ports/runner.ts";
 import { Cancelled, FINISHED, changed, delay, errorText, isAborted, jsonSchemaOf, newId, parseWith, poolNames, prefix, specWhere, type EngineDeps } from "./engine/kit.ts";
+import { WaitRegistry, type ParkOptions } from "./engine/waits.ts";
 import { runningInConversation, writersStopped } from "./engine/writers.ts";
 
 export { Cancelled, errorText, newId, type EngineDeps } from "./engine/kit.ts";
@@ -44,7 +44,6 @@ function holds(c: RoutineControl, to: string): boolean {
 /** Prefix of the description of a session started by `takeOver`. */
 const TAKE_OVER = "take over: ";
 
-type Resolver = { routineId: string; resolve: (v: Json) => void; reject: (e: unknown) => void };
 type Driver = { controller: AbortController; done: Promise<void> };
 type AnyHandler = EventHandler<string, unknown, unknown>;
 /** A handler whose wait resolved, with what it resolved with. */
@@ -52,16 +51,6 @@ interface Fired {
   h: AnyHandler;
   result: Json;
 }
-type ParkOptions = {
-  topic?: string;
-  dueAt?: number | null;
-  /** Events after this sequence number count (default: the latest one now). */
-  sinceSeq?: number;
-  attention?: Pick<AttentionItem, "kind" | "title" | "body" | "options" | "spec">;
-  /** Checks a signal's data or a form's values; kept in memory, registered again on every replay. */
-  validator?: z.ZodType;
-};
-
 /** How long a session reservation is held after a runner start failed with an unknown outcome. Longer than any runner start may take. */
 export const START_UNKNOWN_GRACE_MS = 5 * 60_000;
 
@@ -79,8 +68,8 @@ function startInvokedKey(sessionId: string): string {
  */
 export class Engine {
   private readonly drivers = new Map<string, Driver>();
-  private readonly resolvers = new Map<string, Resolver>();
-  private readonly validators = new Map<string, z.ZodType>();
+  /** @internal */
+  readonly waits: WaitRegistry;
   private readonly takeoverStarting = new Set<string>();
   private stopped = false;
   private admitQueued = false;
@@ -90,10 +79,7 @@ export class Engine {
   constructor(deps: EngineDeps) {
     this.d = deps;
     this.pools = new Pools(deps.store, deps.registry, deps.clock);
-    const d = deps;
-    d.bus.subscribe((e) => {
-      this.onEvent(e);
-    });
+    this.waits = new WaitRegistry(deps, () => { this.scheduleAdmit(); });
   }
 
   /* ------------------------------------------------------------ lifecycle */
@@ -127,7 +113,7 @@ export class Engine {
         }
       },
     );
-    for (const w of this.d.store.waits.pending({ kind: "routine" })) this.catchUp(w);
+    for (const w of this.d.store.waits.pending({ kind: "routine" })) this.waits.catchUp(w);
     const cleanupCandidates = new Set(this.d.store.sessions.list({ open: true }).map((s) => s.routineId));
     for (const id of cleanupCandidates) {
       const parent = this.d.store.routines.get(id)?.parentId;
@@ -196,24 +182,17 @@ export class Engine {
     this.stopped = true;
     const all = [...this.drivers.values()];
     for (const drv of all) drv.controller.abort();
-    for (const [id, r] of this.resolvers) {
-      this.resolvers.delete(id);
-      r.reject(new Cancelled());
-    }
+    this.waits.rejectAll();
     await Promise.race([Promise.allSettled(all.map((x) => x.done)), delay(3000)]);
   }
 
   /** Resolves once no coroutine is running a step (tests use this). */
   async idle(): Promise<void> {
     for (let i = 0; i < 200; i++) {
-      const busy = [...this.drivers.keys()].filter((id) => !this.isParked(id));
+      const busy = [...this.drivers.keys()].filter((id) => !this.waits.isParked(id));
       if (busy.length === 0) return;
       await delay(10);
     }
-  }
-
-  private isParked(routineId: string): boolean {
-    return [...this.resolvers.values()].some((r) => r.routineId === routineId);
   }
 
   /* ---------------------------------------------------------- commands */
@@ -348,14 +327,14 @@ export class Engine {
   private cancelNow(r: RoutineRecord, by: string, reason: string): void {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
-      this.cancelWaits(r.id, r.visit);
+      this.waits.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
       if (writersStopped(this.d.store, r.id)) this.d.store.leases.release(r.id, now);
       this.d.store.routines.update(r.id, { status: "cancelled", progress: null, updatedAt: now });
       this.d.store.history.append({ routineId: r.id, at: now, kind: "cancel", from: r.state, to: null, message: reason, by });
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status: "cancelled" }, "engine", { space: r.space });
-    this.wakeRoutineWaiters(r.id);
+    this.waits.wakeRoutineWaiters(r.id);
     this.scheduleAdmit();
     this.resumeCancellation(r);
     this.changed(r.id);
@@ -563,7 +542,7 @@ export class Engine {
       }
       case "input": {
         const values = isRecord(body) ? body["values"] : undefined;
-        const validator = this.validators.get(a.waitId);
+        const validator = this.waits.validatorFor(a.waitId);
         if (!validator) throw new Invalid("the routine is not running right now; try again in a moment");
         parseWith(validator, values, "values");
         result = toJson(values ?? null);
@@ -595,7 +574,7 @@ export class Engine {
     const r = this.mustGet(routineId);
     for (const w of this.d.store.waits.pending({ routineId, topic: "routine.signal" })) {
       if (field(specWhere(w.spec), "name") !== name) continue;
-      const v = this.validators.get(w.id);
+      const v = this.waits.validatorFor(w.id);
       if (!v) continue;
       const parsed = v.safeParse(data ?? null);
       if (!parsed.success) throw new Invalid(`signal ${name} refused: ${z.prettifyError(parsed.error)}`);
@@ -603,74 +582,13 @@ export class Engine {
     this.d.bus.publish("routine.signal", data === undefined ? { routineId, name } : { routineId, name, data }, by, { external: true, space: r.space });
   }
 
-  /* ------------------------------------------------------- wait plumbing */
-
   /** Resolve a pending wait; the waiting coroutine (if running) continues. */
   resolveWait(waitId: string, result: Json): boolean {
-    const { store, clock } = this.d;
-    const resolved = store.tx(() => {
-      const w = store.waits.get(waitId);
-      if (w?.status !== "pending") return undefined;
-      const now = clock.now();
-      store.waits.update(waitId, { status: "resolved", result, resolvedAt: now });
-      store.journal.put({ routineId: w.routineId, visit: w.visit, key: w.key, result, at: now });
-      const a = store.attention.byWait(waitId);
-      if (a?.status === "open") store.attention.update(a.id, { status: "resolved", response: result, resolvedAt: now });
-      return w;
-    });
-    if (!resolved) return false;
-    const r = this.resolvers.get(waitId);
-    if (r) {
-      this.resolvers.delete(waitId);
-      r.resolve(result);
-    }
-    this.changed(resolved.routineId);
-    return true;
+    return this.waits.resolveWait(waitId, result);
   }
 
   updateWaitProgress(w: WaitRecord, progress: Json): void {
-    if (JSON.stringify(progress) === JSON.stringify(w.progress)) return;
-    this.d.store.waits.update(w.id, { progress });
-    this.changed(w.routineId);
-  }
-
-  private onEvent(e: EventRecord): void {
-    for (const w of this.d.store.waits.pending({ kind: "event", topic: e.topic })) {
-      if (e.seq > w.createdSeq && this.accepts(w, e)) {
-        this.resolveWait(w.id, toJson({ timedOut: false, value: e }));
-      }
-    }
-  }
-
-  /**
-   * Does event `e` satisfy wait `w`? Only events the routine's space can see
-   * count; validated signal waits also need data that matches their schema.
-   */
-  private accepts(w: WaitRecord, e: EventRecord): boolean {
-    if (!matches(e.payload, specWhere(w.spec))) return false;
-    if (e.space !== null && !visibleIn(e.space, this.d.store.routines.get(w.routineId)?.space ?? null)) return false;
-    if (!(isRecord(w.spec) && w.spec["validated"] === true)) return true;
-    const v = this.validators.get(w.id);
-    if (!v) return false; // not re-registered yet after a restart; the catch-up on park decides
-    return v.safeParse(isRecord(e.payload) ? (e.payload["data"] ?? null) : null).success;
-  }
-
-  private catchUp(w: WaitRecord): void {
-    if (w.kind === "routine") {
-      const id = field(w.spec, "routineId");
-      const child = this.d.store.routines.get(id);
-      if (!child || ((FINISHED.has(child.status) || (child.status === "failed" && isRecord(w.spec) && w.spec["failures"] === true)) && writersStopped(this.d.store, id))) this.resolveWait(w.id, toJson({ timedOut: false, value: routineResult(id, child) }));
-      return;
-    }
-    if (w.kind !== "event" || !w.topic) return;
-    const hit = this.d.store.events.after(w.createdSeq, { topic: w.topic }).find((e) => this.accepts(w, e));
-    if (hit) this.resolveWait(w.id, toJson({ timedOut: false, value: hit }));
-  }
-
-  private wakeRoutineWaiters(routineId: string): void {
-    for (const w of this.d.store.waits.pending({ kind: "routine" })) {
-      if (field(w.spec, "routineId") === routineId) this.catchUp(w);
-    }
+    this.waits.updateWaitProgress(w, progress);
   }
 
   /* --------------------------------------------------------------- driving */
@@ -693,20 +611,10 @@ export class Engine {
     const drv = this.drivers.get(id);
     if (!drv) return;
     drv.controller.abort();
-    this.rejectResolvers(id);
+    this.waits.rejectResolvers(id);
     // A step that ignores the abort signal may keep running; don't hang the caller on it.
     await Promise.race([drv.done, delay(5000)]);
     this.drivers.delete(id);
-  }
-
-  private rejectResolvers(routineId: string): void {
-    for (const [wid, r] of this.resolvers) {
-      if (r.routineId === routineId) {
-        this.resolvers.delete(wid);
-        this.validators.delete(wid);
-        r.reject(new Cancelled());
-      }
-    }
   }
 
   private async loop(id: string, signal: AbortSignal): Promise<void> {
@@ -748,7 +656,7 @@ export class Engine {
         ctx.throwIfReplayDiverged();
         if (outcome.kind === "handler") {
           visit.abort();
-          this.rejectResolvers(id);
+          this.waits.rejectResolvers(id);
           const h = outcome.h;
           const reason = h.reason ?? `on ${h.event}`;
           if (h.cancel) {
@@ -761,7 +669,7 @@ export class Engine {
         }
         if (holds(this.mustGet(id).control, outcome.t.to)) {
           // Stopped for a person: Continue resolves this; a move by hand abandons the visit instead.
-          await this.park(ctx, HOLD, "hold", toJson({ from: r.state, to: outcome.t.to, reason: outcome.t.reason ?? "" }), {});
+          await this.waits.park(ctx, HOLD, "hold", toJson({ from: r.state, to: outcome.t.to, reason: outcome.t.reason ?? "" }), {});
           if (isAborted(signal)) return;
           ctx.throwIfReplayDiverged();
         }
@@ -815,7 +723,7 @@ export class Engine {
       const key = `__slot/${String(n)}`;
       const existing = this.d.store.waits.byKey(r.id, r.visit, key);
       if (existing && existing.status !== "pending") continue;
-      await this.park(ctx, key, "slot", toJson({ pools: missing }), {});
+      await this.waits.park(ctx, key, "slot", toJson({ pools: missing }), {});
     }
   }
 
@@ -837,7 +745,7 @@ export class Engine {
       active.map(({ h, i }) => {
         const where = typeof h.where === "function" ? h.where(view) : (h.where ?? null);
         const spec = toJson({ topic: h.event, where });
-        return this.park(ctx, `__on/${String(i)}`, "event", spec, { topic: h.event, ...(typeof since === "number" ? { sinceSeq: since } : {}) }).then((result) => ({ h, result }));
+        return this.waits.park(ctx, `__on/${String(i)}`, "event", spec, { topic: h.event, ...(typeof since === "number" ? { sinceSeq: since } : {}) }).then((result) => ({ h, result }));
       }),
     );
     next.catch(() => undefined);
@@ -893,7 +801,7 @@ export class Engine {
   private commit(r: RoutineRecord, to: string, reason: string, by: string): void {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
-      this.cancelWaits(r.id, r.visit);
+      this.waits.cancelWaits(r.id, r.visit);
       this.dismissFailures(r.id);
       if (!this.d.store.sessions.list({ routineId: r.id, open: true }).some((s) => s.visit <= r.visit)) this.d.store.leases.release(r.id, now, { scope: "visit" });
       this.d.store.routines.update(r.id, { state: to, visit: r.visit + 1, attempts: 0, error: null, progress: null, updatedAt: now });
@@ -925,7 +833,7 @@ export class Engine {
       if (writersStopped(this.d.store, r.id)) this.d.store.leases.release(r.id, now);
     });
     this.d.bus.publish("routine.finished", { routineId: r.id, workflow: r.workflow, status }, "engine", { space: r.space });
-    this.wakeRoutineWaiters(r.id);
+    this.waits.wakeRoutineWaiters(r.id);
     this.scheduleAdmit();
     this.changed(r.id);
   }
@@ -957,88 +865,11 @@ export class Engine {
     this.changed(r.id);
   }
 
-  private cancelWaits(routineId: string, visit: number): void {
-    const now = this.d.clock.now();
-    for (const w of this.d.store.waits.pending({ routineId })) {
-      if (w.visit > visit) continue;
-      this.d.store.waits.update(w.id, { status: "cancelled", resolvedAt: now });
-      // Losers of a Promise.race stay pending forever; rejecting them could surface as unhandled.
-      this.resolvers.delete(w.id);
-      this.validators.delete(w.id);
-      const a = this.d.store.attention.byWait(w.id);
-      if (a?.status === "open") this.d.store.attention.update(a.id, { status: "dismissed", resolvedAt: now });
-    }
-  }
-
   private dismissFailures(routineId: string): void {
     const now = this.d.clock.now();
     for (const a of this.d.store.attention.list({ status: "open", routineId })) {
       if (a.kind === "failure") this.d.store.attention.update(a.id, { status: "dismissed", resolvedAt: now });
     }
-  }
-
-  /* ------------------------------------------------- used by contexts */
-
-  /** @internal Register (or re-attach to) a wait and park the coroutine on it. */
-  async park(ctx: Ctx, key: string, kind: string, spec: Json, opts: ParkOptions): Promise<Json> {
-    const { store, clock } = this.d;
-    const r = ctx.record;
-    let w = store.waits.byKey(r.id, r.visit, key);
-    if (!w) {
-      const now = clock.now();
-      const fresh: WaitRecord = {
-        id: newId(),
-        routineId: r.id,
-        visit: r.visit,
-        key,
-        kind,
-        topic: opts.topic ?? null,
-        spec,
-        status: "pending",
-        result: null,
-        createdSeq: opts.sinceSeq ?? store.events.lastSeq(),
-        dueAt: opts.dueAt ?? null,
-        progress: null,
-        createdAt: now,
-        resolvedAt: null,
-      };
-      const attention = opts.attention;
-      store.tx(() => {
-        store.waits.insert(fresh);
-        if (attention) {
-          store.attention.insert({
-            id: newId(),
-            routineId: r.id,
-            waitId: fresh.id,
-            ...attention,
-            status: "open",
-            response: null,
-            createdAt: now,
-            resolvedAt: null,
-          });
-        }
-      });
-      if (attention) void this.d.notifier.notify(`${prefix(r)}${r.title} needs you: ${attention.title}`);
-      this.changed(r.id);
-      w = fresh;
-    }
-    if (w.status === "resolved") return w.result;
-    if (w.status === "cancelled" || ctx.signal.aborted) throw new Cancelled();
-    const waitId = w.id;
-    if (opts.validator) this.validators.set(waitId, opts.validator);
-    const parked = new Promise<Json>((resolve, reject) => {
-      this.resolvers.set(waitId, {
-        routineId: r.id,
-        resolve: (v) => {
-          this.validators.delete(waitId);
-          resolve(v);
-        },
-        reject,
-      });
-    });
-    this.catchUp(w);
-    if (kind === "slot") this.scheduleAdmit();
-    return parked;
   }
 
   /** @internal */
@@ -1404,7 +1235,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
   }
 
   waitForever(): Promise<never> {
-    return this.engine.park(this, this.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
+    return this.engine.waits.park(this, this.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
   }
 
   private async startAgent(spec: AgentStart): Promise<string> {
@@ -1443,7 +1274,7 @@ class Ctx implements StateContext<string, unknown, unknown> {
         const slotKey = n === 0 ? `${key}/slot` : `${key}/slot/${String(n)}`;
         const existing = this.d.store.waits.byKey(this.record.id, this.record.visit, slotKey);
         if (existing && existing.status !== "pending") continue;
-        await this.engine.park(this, slotKey, "slot", toJson({
+        await this.engine.waits.park(this, slotKey, "slot", toJson({
           pools: missing.map((pool) => ({ pool, scope: "session", sessionId: id })),
           ...(spec.queueWarningAfter === undefined ? {} : { warningAfterMs: parseDuration(spec.queueWarningAfter) }),
         }), {});
@@ -1554,9 +1385,9 @@ class Ctx implements StateContext<string, unknown, unknown> {
   private makeWaits(): Waits {
     const timeoutAt = (t: Duration | undefined) => (t === undefined ? null : this.d.clock.now() + parseDuration(t));
     const timed = <T>(raw: Json) => raw as unknown as WaitResult<T>;
-    const park = (kind: string, name: string, spec: Json, opts: Parameters<Engine["park"]>[4]) => {
+    const park = (kind: string, name: string, spec: Json, opts: ParkOptions) => {
       this.throwIfAborted();
-      return this.engine.park(this, this.nextKey("wait", name), kind, spec, opts);
+      return this.engine.waits.park(this, this.nextKey("wait", name), kind, spec, opts);
     };
     return {
       event: async <P>(topic: string, options: { where?: Json; timeout?: Duration; after?: number } = {}) => {
@@ -1645,10 +1476,6 @@ class Ctx implements StateContext<string, unknown, unknown> {
 }
 
 /* ======================================================================= */
-
-function routineResult(routineId: string, r: RoutineRecord | undefined): RoutineResult {
-  return { routineId, status: r?.status === "done" ? "done" : r?.status === "failed" ? "failed" : "cancelled", data: r?.data ?? null };
-}
 
 /** The runner's `ModelUnavailableError`, told by name so core needs no runtime import from the ports. */
 function isModelUnavailable(e: unknown): boolean {
