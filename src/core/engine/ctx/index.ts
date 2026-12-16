@@ -1,16 +1,14 @@
-import type { AgentSpec } from "../../../ports/runner.ts";
-import type { AgentStart, AnyWorkflow, Artifact, ArtifactRef, Artifacts, SessionInfo, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
-import { parseDuration } from "../../duration.ts";
+import type { AnyWorkflow, Artifact, ArtifactRef, Artifacts, SessionInfo, Sessions, StartRequest, StateContext, Transition, Waits } from "../../define.ts";
 import { isRecord, toJson, type Json } from "../../json.ts";
 import type { DocumentRecord, RoutineRecord, SessionRecord } from "../../model.ts";
-import { promptParts, promptText } from "../../prompt.ts";
 import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
-import { changed, newId, parseWith, poolNames, type EngineDeps } from "../kit.ts";
+import { changed, parseWith, type EngineDeps } from "../kit.ts";
 import type { SessionManager } from "../sessions.ts";
 import type { WaitRegistry } from "../waits.ts";
 import { VisitJournal } from "./journal.ts";
 import type { VisitEnv } from "./env.ts";
 import { makeWaits } from "./waits.ts";
+import { makeAgent } from "./agent.ts";
 
 export interface RoutineCommands {
   start(workflow: string, req: StartRequest, by: string, opts?: { parentId?: string; space?: string | null }): { routine: RoutineRecord; created: boolean };
@@ -73,31 +71,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     const currentData = () => this.data;
     this.env = { d, record, def, signal, input: this.input, journal: this.journal, get data() { return currentData(); } };
     this.wait = makeWaits(this.env, deps.waits);
-    this.agent = {
-      start: (spec) => this.startAgent(spec),
-      run: async (spec) => {
-        const id = await this.startAgent(spec);
-        const res = await this.wait.session(id);
-        if (res.timedOut) throw new Error("unreachable: session wait without timeout timed out");
-        return res.value;
-      },
-      elapsed: (sessionId) => this.step(`elapsed:${sessionId}`, () => {
-        const s = this.d.store.sessions.get(sessionId);
-        if (!s || s.routineId !== record.id || s.status !== "ended") throw new Error(`session ${sessionId} has not confirmed exit`);
-        return Math.max(0, s.updatedAt - s.startedAt);
-      }),
-      stop: async (sessionId) => {
-        await this.step(`stop:${sessionId}`, async () => {
-          const s = this.d.store.sessions.get(sessionId);
-          if (!s || s.routineId !== record.id) throw new Error(`unknown session: ${sessionId}`);
-          if (s.status === "ended") return null;
-          const runner = this.d.registry.runners.get(s.runner);
-          if (!runner?.stop) throw new Error(`runner ${s.runner} cannot stop sessions`);
-          await runner.stop(s.ref);
-          return null;
-        });
-      },
-    };
+    this.agent = makeAgent(this.env, deps.waits, deps.sessions, deps.admission, this.wait);
     const ref = (d: DocumentRecord): ArtifactRef => ({ name: d.name, version: d.version, sha256: d.sha256, state: d.state, visit: d.visit, meta: d.meta, createdAt: d.createdAt });
     const put = (name: string, body: string, meta: Record<string, Json> | undefined) =>
       ref(this.d.store.documents.put(record.id, name, body, this.d.clock.now(), { dedupe: false, state: record.state, visit: record.visit, meta: meta ?? {} }));
@@ -303,148 +277,5 @@ export class Ctx implements StateContext<string, unknown, unknown> {
 
   waitForever(): Promise<never> {
     return this.deps.waits.park(this, this.journal.nextKey("wait", "manual"), "manual", null, {}) as Promise<never>;
-  }
-
-  private async startAgent(spec: AgentStart): Promise<string> {
-    if (spec.resume !== undefined && spec.fork !== undefined) throw new Error(`${spec.description}: resume or fork, not both`);
-    const source = spec.resume ?? spec.fork;
-    // A fork reads the conversation, so it waits for its writers too; forks themselves are not writers of it.
-    if (source !== undefined) await this.conversationFree(source, spec.description);
-    // A fixed key (not nested counter-based steps) keeps replay stable when admission parks.
-    const { key, recorded } = this.journal.nextOp("step", `agent:${spec.description}`);
-    const done = this.d.store.journal.get(this.record.id, this.record.visit, key);
-    if (done) return done.result as string;
-    if (recorded) this.journal.unbindTail();
-    const idKey = `${key}/id`;
-    const reservation = this.d.store.journal.get(this.record.id, this.record.visit, idKey);
-    const id = typeof reservation?.result === "string" ? reservation.result : newId();
-    if (!reservation) this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key: idKey, result: id, at: this.d.clock.now() });
-    const state = this.def.states[this.record.state];
-    const view = { input: this.input, data: this.data };
-    const sessionNames = poolNames(state?.sessionUses, view);
-    const wanted = [...new Set([...spec.uses ?? [], ...sessionNames].flatMap((n) => this.d.registry.slots(this.record.space, n)))];
-    // Upgrade old loop-wide agent leases between turns, never under a live writer.
-    if (this.d.store.sessions.list({ routineId: this.record.id, open: true }).length === 0) {
-      for (const name of sessionNames) for (const pool of this.d.registry.slots(this.record.space, name)) {
-        this.d.store.leases.release(this.record.id, this.d.clock.now(), { scope: "visit", pool });
-      }
-    }
-    const held = this.d.store.leases.held({ routineId: this.record.id });
-    if (wanted.some((pool) => held.some((l) => l.pool === pool && l.scope !== "session"))) throw new Error("session pools must not also be held by the state or routine");
-    try {
-      // A replayed grant is only good while its leases are: a reservation
-      // released in the meantime (an unknown start outcome, say) queues again.
-      for (let n = 0; ; n++) {
-        const have = this.d.store.leases.held({ routineId: this.record.id }).filter((l) => l.sessionId === id).map((l) => l.pool);
-        const missing = wanted.filter((pool) => !have.includes(pool));
-        if (missing.length === 0) break;
-        const slotKey = n === 0 ? `${key}/slot` : `${key}/slot/${String(n)}`;
-        const existing = this.d.store.waits.byKey(this.record.id, this.record.visit, slotKey);
-        if (existing && existing.status !== "pending") continue;
-        await this.deps.waits.park(this, slotKey, "slot", toJson({
-          pools: missing.map((pool) => ({ pool, scope: "session", sessionId: id })),
-          ...(spec.queueWarningAfter === undefined ? {} : { warningAfterMs: parseDuration(spec.queueWarningAfter) }),
-        }), {});
-        this.journal.throwIfReplayDiverged();
-      }
-      this.journal.throwIfAborted();
-    } catch (e) {
-      // Admission was abandoned before the runner was invoked.
-      this.d.store.leases.release(this.record.id, this.d.clock.now(), { sessionId: id });
-      throw e;
-    }
-    return this.deps.sessions.launch({
-      sessionId: id,
-      routineId: this.record.id,
-      reserved: wanted.length > 0,
-      signal: this.signal,
-      onFailed: () => { this.deps.admission.admit(); },
-      prepare: () => {
-        // Admission metadata is engine-only, never sent to a runner.
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { runner: runnerName, resume, fork, tags, uses: _uses, queueWarningAfter: _warning, ...rest } = spec;
-        let runner = this.d.registry.runner(runnerName);
-        let prev: SessionRecord | undefined;
-        if (source !== undefined) {
-          prev = this.d.store.sessions.get(source);
-          if (!prev) throw new Error(`cannot ${resume === undefined ? "fork" : "resume"} unknown session ${source}`);
-          if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${source} ran on ${prev.runner}, not ${runnerName}`);
-          runner = this.d.registry.runner(prev.runner);
-        }
-        const { prompt: given, ...place } = rest;
-        const text = given === undefined ? undefined : promptText(given);
-        const base: AgentSpec = { ...place, ...(text === undefined ? {} : { prompt: text }) };
-        return {
-          runner,
-          spec: prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref },
-          build: (ref, now) => {
-            const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
-            return {
-              id,
-              routineId: this.record.id,
-              visit: this.record.visit,
-              runner: runner.name,
-              ref,
-              description: spec.description,
-              mode: spec.mode,
-              status: "starting",
-              exitCode: null,
-              attention: null,
-              attentionAt: null,
-              attachHint: null,
-              startedAt: now,
-              updatedAt: now,
-              resumes: resume ?? null,
-              takeover: false,
-              forkOf: fork ?? null,
-              profile: prev?.profile || spec.profile,
-              model: asked === null ? (prev?.model ?? null) : null,
-              modelRequested: asked ?? prev?.modelRequested ?? null,
-              cwd: prev?.cwd ?? null,
-              tags: tags ?? {},
-              usage: null,
-            };
-          },
-          persist: (s) => {
-            this.d.store.sessions.insert(s);
-            if (given !== undefined) this.d.store.sessions.setPrompt(s.id, promptParts(given));
-          },
-        };
-      },
-      recorded: (s, now) => {
-        this.journal.throwIfReplayDiverged();
-        this.d.store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result: s.id, at: now });
-        return s.id;
-      },
-    });
-  }
-
-  /**
-   * One writer per conversation: before resuming `sessionId`, wait for every
-   * session still running in its conversation to end (a take-over you still
-   * have open, say). What is running is journaled, so a replay waits on the
-   * same sessions.
-   */
-  private async conversationFree(sessionId: string, description: string): Promise<void> {
-    for (;;) {
-      const busy = await this.step(`conversation free: ${description}`, () => {
-        const running = this.deps.sessions.runningInConversation(sessionId);
-        if (running.length > 0) {
-          this.d.store.history.append({
-            routineId: this.record.id,
-            at: this.d.clock.now(),
-            kind: "log",
-            from: null,
-            to: null,
-            message: `${description} waits for ${running.map((s) => s.description).join(", ")} to end: one writer per conversation`,
-            by: this.record.state,
-          });
-          changed(this.d, this.record.id);
-        }
-        return running.map((s) => s.id);
-      });
-      if (busy.length === 0) return;
-      for (const id of busy) await this.wait.session(id);
-    }
   }
 }
