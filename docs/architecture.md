@@ -51,6 +51,32 @@ The boundary is enforced twice. Inside this repo, dependency-cruiser
 it, the package's `exports` map only lists `rudimentary/sdk` and
 `rudimentary/modules/*`, so Node refuses any deeper import from your repo.
 
+## Engine seams
+
+`src/core/engine.ts` is the command facade used by the app and scheduler.
+It wires together the parts in `src/core/engine/`:
+
+| Part | Owns |
+|---|---|
+| `RoutineDriver` | Visit loop, handlers, guards, failures and retry policy |
+| `RoutineLifecycle` | Durable transitions, completion, failure and cancellation of owned children |
+| `WaitRegistry` | Parking and resolving waits, in-memory validators, event matching and catch-up |
+| `SessionManager` | Lease reconciliation, session launch and take-over, stops, transcripts and conversation writers |
+| `Admission` | Pool grants, queued admission and cleanup warnings |
+| `ctx/` | Visit journal and the workflow-facing facets for waits, agents, artifacts, sessions and routines |
+
+Dependencies point toward the lower layers, never back to the facade.
+Both agent starts and take-overs use `SessionManager.launch` after admission:
+a workflow queues for a slot, while take-over reserves one immediately or
+refuses. Their existing failure notifications and admission nudges stay distinct.
+
+`npm run lint` (also part of `npm run check`) caps each core TypeScript file
+at 520 lines; split growing files by responsibility. Across `src/**/*.ts`,
+it allows only one access that resolves to the `AgentRunner.start` port
+method, in `SessionManager.launch`.
+New launch paths should prepare their request and call `sessions.launch(...)`
+instead of accessing the runner's start method directly.
+
 ## Durability model
 
 Everything that matters is a row in SQLite, and the engine holds no state
@@ -115,7 +141,7 @@ poll.
 A routine and an event each carry a `space` column; null means global. The
 isolation is enforced in two places in `core`, and nowhere else:
 
-- `Engine.accepts` (every event wait, event handler and signal wait, on
+- `WaitRegistry.accepts` (every event wait, event handler and signal wait, on
   publish and on catch-up) drops events from a space other than the
   routine's.
 - `Scheduler.dispatch` (event triggers) does the same for the trigger's

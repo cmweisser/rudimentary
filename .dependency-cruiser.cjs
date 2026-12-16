@@ -11,6 +11,9 @@
 module.exports = {
   forbidden: [
     { name: "no-circular", severity: "error", from: {}, to: { circular: true } },
+    { name: "engine-ctx-below-driver", severity: "error", from: { path: "^src/core/engine/ctx/" }, to: { path: "^src/core/engine/(driver|lifecycle)\\.ts$" } },
+    { name: "engine-lower-layers-stay-low", severity: "error", from: { path: "^src/core/engine/(kit|writers|waits|sessions)\\.ts$" }, to: { path: "^src/core/engine/((driver|lifecycle|admission)\\.ts$|ctx/)" } },
+    { name: "engine-parts-do-not-know-the-facade", severity: "error", from: { path: "^src/core/engine/" }, to: { path: "^src/core/engine\\.ts$" } },
     {
       name: "core-is-pure",
       comment: "core must not do I/O or know about adapters, modules or the app",

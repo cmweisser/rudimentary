@@ -1,0 +1,183 @@
+import type { AgentSpec } from "../../../ports/runner.ts";
+import type { AgentStart, StateContext, Waits } from "../../define.ts";
+import { parseDuration } from "../../duration.ts";
+import { toJson } from "../../json.ts";
+import type { SessionRecord } from "../../model.ts";
+import { promptParts, promptText } from "../../prompt.ts";
+import { changed, newId, poolNames } from "../kit.ts";
+import type { SessionManager } from "../sessions.ts";
+import type { WaitRegistry } from "../waits.ts";
+import type { VisitEnv } from "./env.ts";
+
+export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionManager, admission: { admit(): void }, wait: Waits): StateContext<string, unknown, unknown>["agent"] {
+  const { d, def, record, signal, input, journal } = env;
+
+  async function startAgent(spec: AgentStart): Promise<string> {
+    if (spec.resume !== undefined && spec.fork !== undefined) throw new Error(`${spec.description}: resume or fork, not both`);
+    const source = spec.resume ?? spec.fork;
+    // A fork reads the conversation, so it waits for its writers too; forks themselves are not writers of it.
+    if (source !== undefined) await conversationFree(source, spec.description);
+    // A fixed key (not nested counter-based steps) keeps replay stable when admission parks.
+    const { key, recorded } = journal.nextOp("step", `agent:${spec.description}`);
+    const done = d.store.journal.get(record.id, record.visit, key);
+    if (done) return done.result as string;
+    if (recorded) journal.unbindTail();
+    const idKey = `${key}/id`;
+    const reservation = d.store.journal.get(record.id, record.visit, idKey);
+    const id = typeof reservation?.result === "string" ? reservation.result : newId();
+    if (!reservation) d.store.journal.put({ routineId: record.id, visit: record.visit, key: idKey, result: id, at: d.clock.now() });
+    const state = def.states[record.state];
+    const view = { input: input, data: env.data };
+    const sessionNames = poolNames(state?.sessionUses, view);
+    const wanted = [...new Set([...spec.uses ?? [], ...sessionNames].flatMap((n) => d.registry.slots(record.space, n)))];
+    // Upgrade old loop-wide agent leases between turns, never under a live writer.
+    if (d.store.sessions.list({ routineId: record.id, open: true }).length === 0) {
+      for (const name of sessionNames) for (const pool of d.registry.slots(record.space, name)) {
+        d.store.leases.release(record.id, d.clock.now(), { scope: "visit", pool });
+      }
+    }
+    const held = d.store.leases.held({ routineId: record.id });
+    if (wanted.some((pool) => held.some((l) => l.pool === pool && l.scope !== "session"))) throw new Error("session pools must not also be held by the state or routine");
+    try {
+      // A replayed grant is only good while its leases are: a reservation
+      // released in the meantime (an unknown start outcome, say) queues again.
+      for (let n = 0; ; n++) {
+        const have = d.store.leases.held({ routineId: record.id }).filter((l) => l.sessionId === id).map((l) => l.pool);
+        const missing = wanted.filter((pool) => !have.includes(pool));
+        if (missing.length === 0) break;
+        const slotKey = n === 0 ? `${key}/slot` : `${key}/slot/${String(n)}`;
+        const existing = d.store.waits.byKey(record.id, record.visit, slotKey);
+        if (existing && existing.status !== "pending") continue;
+        await waits.park(env, slotKey, "slot", toJson({
+          pools: missing.map((pool) => ({ pool, scope: "session", sessionId: id })),
+          ...(spec.queueWarningAfter === undefined ? {} : { warningAfterMs: parseDuration(spec.queueWarningAfter) }),
+        }), {});
+        journal.throwIfReplayDiverged();
+      }
+      journal.throwIfAborted();
+    } catch (e) {
+      // Admission was abandoned before the runner was invoked.
+      d.store.leases.release(record.id, d.clock.now(), { sessionId: id });
+      throw e;
+    }
+    return sessions.launch({
+      sessionId: id,
+      routineId: record.id,
+      reserved: wanted.length > 0,
+      signal: signal,
+      onFailed: () => { admission.admit(); },
+      prepare: () => {
+        // Admission metadata is engine-only, never sent to a runner.
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { runner: runnerName, resume, fork, tags, uses: _uses, queueWarningAfter: _warning, ...rest } = spec;
+        let runner = d.registry.runner(runnerName);
+        let prev: SessionRecord | undefined;
+        if (source !== undefined) {
+          prev = d.store.sessions.get(source);
+          if (!prev) throw new Error(`cannot ${resume === undefined ? "fork" : "resume"} unknown session ${source}`);
+          if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${source} ran on ${prev.runner}, not ${runnerName}`);
+          runner = d.registry.runner(prev.runner);
+        }
+        const { prompt: given, ...place } = rest;
+        const text = given === undefined ? undefined : promptText(given);
+        const base: AgentSpec = { ...place, ...(text === undefined ? {} : { prompt: text }) };
+        return {
+          runner,
+          spec: prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref },
+          build: (ref, now) => {
+            const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
+            return {
+              id,
+              routineId: record.id,
+              visit: record.visit,
+              runner: runner.name,
+              ref,
+              description: spec.description,
+              mode: spec.mode,
+              status: "starting",
+              exitCode: null,
+              attention: null,
+              attentionAt: null,
+              attachHint: null,
+              startedAt: now,
+              updatedAt: now,
+              resumes: resume ?? null,
+              takeover: false,
+              forkOf: fork ?? null,
+              profile: prev?.profile || spec.profile,
+              model: asked === null ? (prev?.model ?? null) : null,
+              modelRequested: asked ?? prev?.modelRequested ?? null,
+              cwd: prev?.cwd ?? null,
+              tags: tags ?? {},
+              usage: null,
+            };
+          },
+          persist: (s) => {
+            d.store.sessions.insert(s);
+            if (given !== undefined) d.store.sessions.setPrompt(s.id, promptParts(given));
+          },
+        };
+      },
+      recorded: (s, now) => {
+        journal.throwIfReplayDiverged();
+        d.store.journal.put({ routineId: record.id, visit: record.visit, key, result: s.id, at: now });
+        return s.id;
+      },
+    });
+  }
+
+  /**
+   * One writer per conversation: before resuming `sessionId`, wait for every
+   * session still running in its conversation to end (a take-over you still
+   * have open, say). What is running is journaled, so a replay waits on the
+   * same sessions.
+   */
+  async function conversationFree(sessionId: string, description: string): Promise<void> {
+    for (;;) {
+      const busy = await journal.step(`conversation free: ${description}`, () => {
+        const running = sessions.runningInConversation(sessionId);
+        if (running.length > 0) {
+          d.store.history.append({
+            routineId: record.id,
+            at: d.clock.now(),
+            kind: "log",
+            from: null,
+            to: null,
+            message: `${description} waits for ${running.map((s) => s.description).join(", ")} to end: one writer per conversation`,
+            by: record.state,
+          });
+          changed(d, record.id);
+        }
+        return running.map((s) => s.id);
+      });
+      if (busy.length === 0) return;
+      for (const id of busy) await wait.session(id);
+    }
+  }
+
+  return {
+    start: (spec) => startAgent(spec),
+    run: async (spec) => {
+      const id = await startAgent(spec);
+      const res = await wait.session(id);
+      if (res.timedOut) throw new Error("unreachable: session wait without timeout timed out");
+      return res.value;
+    },
+    elapsed: (sessionId) => journal.step(`elapsed:${sessionId}`, () => {
+      const s = d.store.sessions.get(sessionId);
+      if (!s || s.routineId !== record.id || s.status !== "ended") throw new Error(`session ${sessionId} has not confirmed exit`);
+      return Math.max(0, s.updatedAt - s.startedAt);
+    }),
+    stop: async (sessionId) => {
+      await journal.step(`stop:${sessionId}`, async () => {
+        const s = d.store.sessions.get(sessionId);
+        if (!s || s.routineId !== record.id) throw new Error(`unknown session: ${sessionId}`);
+        if (s.status === "ended") return null;
+        const runner = d.registry.runners.get(s.runner);
+        if (!runner?.stop) throw new Error(`runner ${s.runner} cannot stop sessions`);
+        await runner.stop(s.ref);
+        return null;
+      });
+    },
+  };
+}

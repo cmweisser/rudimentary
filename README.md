@@ -31,7 +31,7 @@ open http://127.0.0.1:7317
 
 | | |
 |---|---|
-| one process | engine, scheduler, event bus, HTTP API and dashboard; `rudimentary start` |
+| one process | [engine](docs/architecture.md#engine-seams), scheduler, event bus, HTTP API and dashboard; `rudimentary start` |
 | durable state | SQLite (`~/.rudimentary/rudimentary.db`); routines, waits, approvals, events and job state reload on start |
 | state machines | `onEnter` / `run` / `onExit` per state, declared `next` moves, entry `guard`s, retry policies, manual moves from the UI |
 | durable coroutines | `run` is plain `async` code; durable calls replay without redoing completed work. If the recorded sequence diverges, the visit fails rather than running the wrong operation. See the [in-flight policy](docs/api.md#changing-a-workflow-with-routines-in-flight). |
