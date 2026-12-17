@@ -2,6 +2,7 @@ import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 import core from "./tools/eslint/core.js";
+import sdk from "./tools/eslint/sdk.js";
 
 export default tseslint.config(
   { ignores: ["dist/", "node_modules/", "bin/"] },
@@ -33,6 +34,11 @@ export default tseslint.config(
     files: ["src/**/*.ts"],
     plugins: { core },
     rules: { "core/single-session-launch": "error" },
+  },
+  {
+    files: ["src/**/*.ts", "examples/**/*.ts"],
+    plugins: { sdk },
+    rules: { "sdk/prefer-handles": "error" },
   },
   {
     files: ["src/core/**/*.ts"],
