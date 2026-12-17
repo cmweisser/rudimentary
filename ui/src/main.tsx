@@ -28,7 +28,7 @@ import { Journey } from "./journey.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
 import { SchemaView } from "./schema.tsx";
-import { ago, Badge, Card, Copy, copyText, Disclosure, Menu, StateBadge, useAction, useLive } from "./ui.tsx";
+import { ago, Badge, Card, Copy, copyText, Disclosure, FoldCard, Menu, StateBadge, useAction, useLive } from "./ui.tsx";
 import "@fontsource-variable/inter";
 import "./style.css";
 import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
@@ -645,8 +645,8 @@ function RoutinePage({ id }: { id: string }) {
             </div>
           )}
         </Card>
-        <Card title="Data">
-          <JsonCode value={r.data} />
+        <FoldCard title="Data" summary={dataSummary(r.data)}>
+          <JsonCode value={r.data} elide={200} />
           {data.workflow?.data && (
             <div className="pad-y">
               <Disclosure summary={<span className="small">data schema</span>}>
@@ -654,7 +654,7 @@ function RoutinePage({ id }: { id: string }) {
               </Disclosure>
             </div>
           )}
-        </Card>
+        </FoldCard>
       </div>
 
       {data.journal.length > 0 && (
@@ -675,6 +675,14 @@ function RoutinePage({ id }: { id: string }) {
       )}
     </InspectProvider>
   );
+}
+
+/** What a closed Data card holds: its fields and size. */
+function dataSummary(data: Json): string {
+  const size = JSON.stringify(data).length;
+  const kb = size < 1024 ? `${String(size)} B` : `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KB`;
+  const fields = data !== null && typeof data === "object" && !Array.isArray(data) ? `${String(Object.keys(data).length)} fields · ` : "";
+  return fields + kb;
 }
 
 /** The commits the server runs, short, so you can tell whether an update is live; the details on hover. */

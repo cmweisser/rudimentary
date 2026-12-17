@@ -83,6 +83,23 @@ export function Card({ title, children, right, id }: { title: ReactNode; childre
   );
 }
 
+/** A card that opens and closes by its header; closed, `summary` says what is inside. */
+export function FoldCard({ title, summary, children, open: initially = false }: { title: ReactNode; summary?: ReactNode; children: ReactNode; open?: boolean }) {
+  const [open, setOpen] = useState(initially);
+  return (
+    <section className="card">
+      <header className={open ? "" : "folded"}>
+        <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="fold-chev">{open ? "▾" : "▸"}</span>
+          <h2>{title}</h2>
+          {!open && summary && <span className="muted small">{summary}</span>}
+        </button>
+      </header>
+      {open && children}
+    </section>
+  );
+}
+
 /**
  * Put `text` on the clipboard. `navigator.clipboard` exists only in a secure
  * context (https or localhost), and the dashboard is often opened over plain

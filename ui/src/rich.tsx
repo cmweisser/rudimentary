@@ -17,10 +17,26 @@ export function Md({ children }: { children: string }) {
 
 const TOKEN = /("(?:\\.|[^"\\])*"(\s*:)?|\btrue\b|\bfalse\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
 
-/** Pretty-printed JSON with its keys, strings, numbers and literals coloured. */
-export function JsonCode({ value, className = "" }: { value: unknown; className?: string }) {
+/** A long string value cut to its first `at` characters; a click shows all of it, for good. */
+function Elided({ tok, at }: { tok: string; at: number }) {
+  const [open, setOpen] = useState(false);
+  if (open) return <span className="j-str">{tok}</span>;
+  return (
+    <button type="button" className="j-str j-elided" title={`${String(tok.length)} characters: show all`} onClick={() => setOpen(true)}>
+      {tok.slice(0, at)}…"
+    </button>
+  );
+}
+
+/**
+ * Pretty-printed JSON with its keys, strings, numbers and literals coloured.
+ * With `elide`, string values longer than that many characters show cut short until clicked.
+ */
+export function JsonCode({ value, className = "", elide }: { value: unknown; className?: string; elide?: number }) {
   const text = (JSON.stringify(value, null, 2) as string | undefined) ?? "undefined";
   const out: ReactNode[] = [];
+  // Keyed by content, so a string stays open when the data around it changes.
+  const seen = new Map<string, number>();
   let last = 0;
   for (const m of text.matchAll(TOKEN)) {
     const i = m.index;
@@ -35,6 +51,10 @@ export function JsonCode({ value, className = "" }: { value: unknown; className?
         </span>,
         m[2],
       );
+    } else if (elide !== undefined && cls === "j-str" && tok.length > elide + 2) {
+      const n = (seen.get(tok) ?? 0) + 1;
+      seen.set(tok, n);
+      out.push(<Elided key={`${String(n)}:${tok}`} tok={tok} at={elide} />);
     } else {
       out.push(
         <span key={i} className={cls}>

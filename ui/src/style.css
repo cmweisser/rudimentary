@@ -406,6 +406,10 @@ nav .switch-item { color: var(--text); padding: 6px 8px; }
 .rich-switch button { border: 0; border-radius: 0; padding: 0 6px; font-size: 10px; line-height: 16px; background: transparent; color: var(--muted); }
 .rich-switch button.on { background: var(--chip); color: var(--text); font-weight: 600; }
 .json-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.j-elided { font: inherit; text-align: left; padding: 0; border: 0; background: none; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.card > header.folded { border-bottom: 0; }
+button.fold { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fold-chev { width: 10px; color: var(--muted); font-size: 11px; }
 .j-key { color: color-mix(in oklab, var(--accent) 85%, var(--text)); }
 .j-str { color: var(--ok); }
 .j-num { color: var(--warn); }
