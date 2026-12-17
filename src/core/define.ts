@@ -11,16 +11,35 @@ export type * from "./context.ts";
 
 /* ------------------------------------------------------------------ topics */
 
-export interface TopicDef<P = unknown> {
+export interface TopicDef<P = unknown, PIn = P> {
   name: string;
-  schema: z.ZodType<P>;
+  schema: z.ZodType<P, PIn>;
   description?: string;
   /** May be published from outside (HTTP API, CLI). Off by default. */
   external?: boolean;
 }
 
-export function defineTopic<P>(def: TopicDef<P>): TopicDef<P> {
+export function defineTopic<P, PIn = P>(def: TopicDef<P, PIn>): TopicDef<P, PIn> {
   return def;
+}
+
+/** A named signal and the schema used to parse its data. Not registered. */
+export interface SignalDef<T> {
+  name: string;
+  schema: z.ZodType<T>;
+  description?: string;
+}
+
+export function defineSignal<T>(def: SignalDef<T>): SignalDef<T> {
+  return def;
+}
+
+export function refName(ref: string | { name: string }): string {
+  return typeof ref === "string" ? ref : ref.name;
+}
+
+export function emitNames(def: { emits?: readonly (string | TopicDef)[] }): readonly string[] {
+  return def.emits?.map(refName) ?? [];
 }
 
 /* --------------------------------------------------------------- workflows */
@@ -76,13 +95,19 @@ export interface EventHandler<S extends string, I, D> {
   patch?: (event: EventRecord, ctx: { input: I; data: D }) => Partial<D>;
 }
 
-export interface WorkflowDef<S extends string, I, D> {
+/** The part of a workflow definition needed to start it, independent of its state types. */
+export interface WorkflowRef<IIn> {
+  readonly name: string;
+  readonly input: z.ZodType<unknown, IIn>;
+}
+
+export interface WorkflowDef<S extends string, I, D, IIn = I> {
   name: string;
   /** Optional version label recorded at each visit for replay diagnostics. */
   version?: string;
   title?: string;
   description?: string;
-  input: z.ZodType<I>;
+  input: z.ZodType<I, IIn>;
   data?: z.ZodType<D>;
   initial: NoInfer<S>;
   states: { [K in S]: StateDef<NoInfer<S>, I, D> };
@@ -109,9 +134,9 @@ export interface WorkflowDef<S extends string, I, D> {
 /** Erased workflow, as the engine sees it. */
 export type AnyWorkflow = WorkflowDef<string, unknown, unknown>;
 
-export function defineWorkflow<const S extends string, I, D = Record<string, never>>(
-  def: WorkflowDef<S, I, D>,
-): WorkflowDef<S, I, D> {
+export function defineWorkflow<const S extends string, I, D = Record<string, never>, IIn = I>(
+  def: WorkflowDef<S, I, D, IIn>,
+): WorkflowDef<S, I, D, IIn> {
   for (const [name, st] of Object.entries<StateDef<S, I, D>>(def.states)) {
     for (const n of st.next ?? []) {
       if (!(n in def.states)) throw new Error(`workflow ${def.name}: state ${name} lists unknown next state ${n}`);
@@ -271,9 +296,9 @@ export interface ModuleDef {
 
 export function defineModule(def: {
   name: string;
-  // Definitions are invariant in their type parameters; the registry erases them.
-  topics?: TopicDef<any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
-  workflows?: WorkflowDef<any, any, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  topics?: TopicDef[];
+  // The registry erases types used by the individual definitions.
+  workflows?: WorkflowDef<any, any, any, unknown>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
   jobs?: JobDef<any, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
   waitProviders?: WaitProvider[];
   runners?: AgentRunner[];

@@ -168,6 +168,10 @@ export interface Sessions {
 
 export type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 
+/** A partial payload shape; arrays match when they contain every listed element. */
+export type WhereOf<P> = P extends readonly (infer E)[] ? readonly WhereOf<E>[]
+  : P extends object ? { [K in keyof P]?: WhereOf<P[K]> } : P;
+
 export interface SessionResult {
   sessionId: string;
   status: SessionRecord["status"];
