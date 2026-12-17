@@ -109,7 +109,7 @@ export interface WorkflowDef<S extends string, I, D, IIn = I> {
    * loaded topics at startup and shown in the dashboard; when given,
    * publishing any other topic is an error.
    */
-  emits?: readonly string[];
+  emits?: readonly (string | TopicDef)[];
 }
 
 /** Erased workflow, as the engine sees it. */
@@ -164,7 +164,7 @@ export interface JobDef<C, St = Json, CIn = C> {
    * Topics this job publishes. Checked against the loaded topics at startup
    * and shown in the dashboard; when given, publishing any other topic is an error.
    */
-  emits?: readonly string[];
+  emits?: readonly (string | TopicDef)[];
   run(ctx: JobContext<St>, config: C): Promise<void>;
 }
 
@@ -209,7 +209,7 @@ interface TriggerBase {
 
 /** Start a routine when a matching event is published. */
 export interface EventTrigger<P = Json> extends TriggerBase {
-  on: { event: string; where?: Where | ((event: EventRecord & { payload: P }) => boolean) };
+  on: { event: string | TopicDef<P, unknown>; where?: Where | ((event: EventRecord & { payload: P }) => boolean) };
   start: (event: EventRecord & { payload: P }) => StartRequest | null;
 }
 
@@ -222,7 +222,7 @@ export interface ScheduleTrigger extends TriggerBase {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- payload types are erased in the registry
 export type TriggerDef = EventTrigger<any> | ScheduleTrigger;
 
-/** Start `workflow` for events on a topic. Pass the payload type for a typed `start`. */
+/** Start `workflow` for events on a topic. Pass the topic definition to infer the payload type. */
 export function eventTrigger<P = Json>(def: EventTrigger<P>): EventTrigger<P> {
   return def;
 }

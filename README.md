@@ -124,7 +124,7 @@ The config is a TypeScript module, found at `--config`,
 `~/.rudimentary/config.ts`:
 
 ```ts
-import github, { githubIssues, type IssueEvent } from "rudimentary/modules/github";
+import github, { githubIssues, issueTopic } from "rudimentary/modules/github";
 import { defineConfig, eventTrigger, job } from "rudimentary/sdk";
 import mine from "./my-workflows.ts";
 
@@ -132,10 +132,10 @@ export default defineConfig({
   modules: [github, mine],
   jobs: [job("gh-backend", githubIssues, { config: { repo: "me/backend", search: "label:ready" }, schedule: { every: "2m" } })],
   triggers: [
-    eventTrigger<IssueEvent>({
+    eventTrigger({
       name: "ready-issue",
       workflow: "plan-implement",
-      on: { event: "github.issue", where: { change: "labeled", added: ["ready"] } },
+      on: { event: issueTopic, where: { change: "labeled", added: ["ready"] } },
       start: (e) => ({ key: `${e.payload.repo}#${e.payload.number}`, input: { repo: "/home/me/git/backend", task: e.payload.url } }),
     }),
   ],

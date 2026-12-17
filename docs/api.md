@@ -80,7 +80,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `uses` | `Uses<I, D>?` | pool slots held for the routine's whole life; see [Pools](#pools-concurrency-and-rate-limits) |
 | `spaces` | `(string \| null)[]?` | the spaces its routines may run in (`null`: global). A start anywhere else is refused with 400 before a routine exists; the dashboard offers only these. Left out: any space and global |
 | `on` | `EventHandler[]?` | react to events in any state; see [Event handlers](#event-handlers) |
-| `emits` | `string[]?` | topics `ctx.publish` may use; checked at startup, shown on the workflow's page. When given, publishing anything else fails |
+| `emits` | optional list of topic definitions or names | topics `ctx.publish` may use; checked at startup, shown on the workflow's page. When given, publishing anything else fails |
 
 ### `StateDef`
 
@@ -972,13 +972,17 @@ Built-in topics:
 ## Triggers
 
 Triggers live in the config, because "this event starts that workflow" is a
-decision about one installation.
+decision about one installation. In `eventTrigger`, pass a topic definition
+as `on.event` to infer the payload in `start` and in a function-valued
+`where`. A string name still works.
 
 ```ts
-eventTrigger<IssueEvent>({
+import { issueTopic } from "rudimentary/modules/github";
+
+eventTrigger({
   name: "ready-issue",
   workflow: "plan-implement",
-  on: { event: "github.issue", where: { change: "labeled", added: ["ready"] } },
+  on: { event: issueTopic, where: { change: "labeled", added: ["ready"] } },
   // or where: (e) => e.payload.labels.includes("ready")
   start: (e) => ({ key: `${e.payload.repo}#${e.payload.number}`, input: { task: e.payload.url } }),
 });
@@ -1020,7 +1024,7 @@ one poll serves every routine interested in the result.
 export const pollTracker = defineJob({
   name: "tracker-poll",
   config: z.object({ project: z.string(), limit: z.number().default(100) }),
-  emits: ["tracker.ticket"],
+  emits: [ticketChanged],
   async run(ctx: JobContext<{ seen: Record<string, string> }>, config) {
     const res = await ctx.exec("tracker", ["list", config.project, "--json"]);
     const before = ctx.state?.seen ?? {};
@@ -1034,8 +1038,8 @@ export const pollTracker = defineJob({
 job("tracker-main", pollTracker, { config: { project: "main" }, schedule: { every: "2m" } });
 ```
 
-Declare what a job publishes with `emits: ["tracker.ticket"]`. The names
-are checked against the loaded topics at startup, the dashboard shows each
+Declare what a job publishes with `emits: [ticketChanged]` (string names
+also work). The names are checked against the loaded topics at startup, the dashboard shows each
 job's topics with their schemas, and publishing a topic that is not listed
 fails the run. Leave it out and the job may publish anything, but the
 dashboard cannot say what to expect from it.

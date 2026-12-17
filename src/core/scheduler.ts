@@ -1,13 +1,13 @@
 import { Cron } from "croner";
 import type { Bus } from "./bus.ts";
 import type { Changes } from "./changes.ts";
-import { refName, type Schedule, type ScheduleTrigger, type EventTrigger, type TopicDef, type WaitProvider } from "./define.ts";
+import { emitNames, refName, type Schedule, type ScheduleTrigger, type TopicDef, type WaitProvider } from "./define.ts";
 import { parseDuration } from "./duration.ts";
 import { errorText, type Engine } from "./engine.ts";
 import { field, toJson } from "./json.ts";
 import { matches } from "./match.ts";
 import type { EventRecord, ScheduleRecord, SessionRecord } from "./model.ts";
-import { visibleIn, type RegisteredJob, type RegisteredTrigger, type Registry } from "./registry.ts";
+import { visibleIn, type RegisteredEventTrigger, type RegisteredJob, type RegisteredTrigger, type Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 import type { Clock, Exec, Logger } from "../ports/system.ts";
 
@@ -232,7 +232,7 @@ export class Scheduler {
           // eslint-disable-next-line @typescript-eslint/no-deprecated -- implements both overloads, calls neither
           publish: (ref: string | TopicDef, payload: unknown) => {
             const topic = refName(ref);
-            if (j.job.emits && !j.job.emits.includes(topic)) throw new Error(`job ${j.job.name} publishes ${topic}, which is not in its emits`);
+            if (j.job.emits && !emitNames(j.job).includes(topic)) throw new Error(`job ${j.job.name} publishes ${topic}, which is not in its emits`);
             bus.publish(topic, payload, `job:${j.name}`, { space: j.space });
           },
           exec: (cmd, args, opts) => this.d.exec.run(cmd, args, opts),
@@ -318,7 +318,7 @@ export class Scheduler {
   private dispatch(e: EventRecord): void {
     for (const t of this.d.registry.triggers.values()) {
       if (!("event" in t.on) || t.on.event !== e.topic || !visibleIn(e.space, t.space)) continue;
-      const trig = t as EventTrigger & RegisteredTrigger;
+      const trig = t as RegisteredEventTrigger;
       try {
         const where = trig.on.where;
         const hit = typeof where === "function" ? where(e) : matches(e.payload, where);
