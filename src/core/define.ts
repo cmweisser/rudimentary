@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { Duration } from "./duration.ts";
+import type { SignalDef, TopicDef } from "./handles.ts";
 import type { Json } from "./json.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord } from "./model.ts";
@@ -8,26 +9,12 @@ import type { AgentRunner } from "../ports/runner.ts";
 import type { ExecResult } from "../ports/system.ts";
 
 export type * from "./context.ts";
+export type { SignalDef, TopicDef, WorkflowRef } from "./handles.ts";
 
-/* ------------------------------------------------------------------ topics */
-
-export interface TopicDef<P = unknown, PIn = P> {
-  name: string;
-  schema: z.ZodType<P, PIn>;
-  description?: string;
-  /** May be published from outside (HTTP API, CLI). Off by default. */
-  external?: boolean;
-}
+/* --------------------------------------------------------- topics and signals */
 
 export function defineTopic<P, PIn = P>(def: TopicDef<P, PIn>): TopicDef<P, PIn> {
   return def;
-}
-
-/** A named signal and the schema used to parse its data. Not registered. */
-export interface SignalDef<T> {
-  name: string;
-  schema: z.ZodType<T>;
-  description?: string;
 }
 
 export function defineSignal<T>(def: SignalDef<T>): SignalDef<T> {
@@ -95,12 +82,6 @@ export interface EventHandler<S extends string, I, D> {
   patch?: (event: EventRecord, ctx: { input: I; data: D }) => Partial<D>;
 }
 
-/** The part of a workflow definition needed to start it, independent of its state types. */
-export interface WorkflowRef<IIn> {
-  readonly name: string;
-  readonly input: z.ZodType<unknown, IIn>;
-}
-
 export interface WorkflowDef<S extends string, I, D, IIn = I> {
   name: string;
   /** Optional version label recorded at each visit for replay diagnostics. */
@@ -165,6 +146,8 @@ export interface JobContext<St> {
   /** State persisted between runs (on disk). */
   readonly state: St | undefined;
   setState(state: St): void;
+  publish<P, PIn>(topic: TopicDef<P, PIn>, payload: NoInfer<PIn>): void;
+  /** @deprecated Pass the topic definition to check the payload type. */
   publish(topic: string, payload: Json): void;
   exec(command: string, args: string[], options?: { cwd?: string; input?: string }): Promise<ExecResult>;
   log(message: string): void;

@@ -1,4 +1,4 @@
-import { defineModule, defineWorkflow, renderReview, threadRepliesSchema, z } from "../src/sdk/index.ts";
+import { defineModule, defineSignal, defineWorkflow, renderReview, threadRepliesSchema, z } from "../src/sdk/index.ts";
 import { codeCritique } from "./critique.ts";
 
 /**
@@ -74,6 +74,11 @@ export const demo = defineWorkflow({
   },
 });
 
+const planSignal = defineSignal({
+  name: "plan",
+  schema: z.object({ plan: z.string().min(1), replies: threadRepliesSchema.default([]) }),
+});
+
 /**
  * Plan, review, implement with agents in tmux (through ais).
  * The planner writes its plan to a file and exits; the plan shows up on the
@@ -118,10 +123,10 @@ export const planImplement = defineWorkflow({
           prompt:
             `Write an implementation plan for this task. Do not change any code.\n\nTask: ${ctx.input.task}${rework}\n\n` +
             `When the plan is ready, write {"plan": "<the plan as Markdown>", "replies": [{"thread": "<id>", "status": "addressed|declined|question", "note": "…"}]} ` +
-            `to ${dir}/plan.json and run: ${ctx.signalCommand("plan")} --data-file ${dir}/plan.json`,
+            `to ${dir}/plan.json and run: ${ctx.signalCommand(planSignal)} --data-file ${dir}/plan.json`,
         });
         // Register the signal wait before waiting for the session: a wait only sees signals sent after it exists.
-        const sent = ctx.wait.signal("plan", { schema: z.object({ plan: z.string().min(1), replies: threadRepliesSchema.default([]) }) });
+        const sent = ctx.wait.signal(planSignal);
         const ended = ctx.wait.session(session);
         const first = await Promise.race([sent, ended.then(() => null)]);
         if (first === null || first.timedOut) throw new Error("the planner ended without sending its plan");

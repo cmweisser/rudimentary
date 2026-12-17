@@ -207,7 +207,7 @@ export const githubProject = defineJob({
     const tickets = await readBoard(ctx, c);
     const project = `${c.owner}/${String(c.number)}`;
     const events = diffBoard(project, ctx.state?.tickets, tickets, c.present);
-    for (const e of events) ctx.publish(ticketTopic.name, e);
+    for (const e of events) ctx.publish(ticketTopic, e);
     ctx.setState({ tickets: Object.fromEntries(tickets.map((t) => [t.url, t])) });
     const changes = events.filter((e) => e.change !== "present").length;
     if (changes) ctx.log(`${project}: ${String(changes)} change(s)`);

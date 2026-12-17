@@ -86,7 +86,7 @@ export const planImplement = defineWorkflow({
       async run(ctx) {
         await ctx.agent.start({ profile: "claude", mode: "interactive", worktree: true, cwd: ctx.input.repo,
           description: "implement", prompt: `${ctx.data.plan}\n\nWhen done run: ${ctx.signalCommand("done")}` });
-        await ctx.wait.signal("done");
+        await ctx.wait.signal("done"); // a name alone is enough when there is no payload to parse
         return "done";
       },
     },
@@ -94,6 +94,12 @@ export const planImplement = defineWorkflow({
   },
 });
 ```
+
+Pass topic and workflow definitions to `ctx.publish`, `ctx.wait.event` and
+`ctx.routines.start` to check payloads, filters and inputs. For a signal that
+carries data, pass a `defineSignal({ name, schema })` handle to both
+`ctx.signalCommand` and `ctx.wait.signal` to share its name and schema. See
+[Typed handles](docs/api.md#typed-handles).
 
 Rules for `run`, the price of durability:
 

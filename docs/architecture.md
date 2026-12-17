@@ -175,6 +175,11 @@ between them on a form or a review, and no process waits with it. The
 dashboard reads transcripts through `runner.transcript(ref)` (`ais log
 --full`). See [design-turns.md](design-turns.md).
 
+Topic, workflow and signal handles resolve to their names at the context
+edge. The bus and engine still look up registered definitions by name, and
+the stored wait specs and journal keys keep the same string names. A signal
+handle supplies the wait's schema without registering a new definition.
+
 Agents tell a routine something with `rudimentary signal <routine> <name>`,
 which publishes on the `routine.signal` topic. `ctx.signalCommand(name)`
 gives the exact command to put in a prompt: it names node and the CLI by

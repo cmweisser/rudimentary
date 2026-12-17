@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { Duration } from "./duration.ts";
+import type { SignalDef, TopicDef, WorkflowRef } from "./handles.ts";
 import type { Json } from "./json.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord, SessionRecord } from "./model.ts";
@@ -184,12 +185,15 @@ export interface Waits {
    * with `after: seq`, every event after that sequence number counts, so a loop that handles one event
    * and waits again from its `seq` misses nothing.
    */
+  event<P>(topic: TopicDef<P, unknown>, options?: { where?: WhereOf<NoInfer<P>>; timeout?: Duration; after?: number }): Promise<WaitResult<EventRecord & { payload: P }>>;
+  /** @deprecated Pass the topic definition to infer the payload and filter types. */
   event<P = Json>(topic: string, options?: { where?: Where; timeout?: Duration; after?: number }): Promise<WaitResult<EventRecord & { payload: P }>>;
   /**
    * Wait for `rudimentary signal <routine> <name>` (or an API call) addressed to this routine.
    * With a schema, signals whose data does not match are refused (the CLI call fails) and the
    * value is the parsed data.
    */
+  signal<T>(signal: SignalDef<T>, options?: { timeout?: Duration }): Promise<WaitResult<T>>;
   signal<T = Json>(name: string, options?: { timeout?: Duration; schema?: z.ZodType<T> }): Promise<WaitResult<T>>;
   sleep(duration: Duration): Promise<void>;
   until(at: Date | number): Promise<void>;
@@ -266,6 +270,8 @@ export interface StateContext<S extends string, I, D> {
   };
   readonly routines: {
     /** Start another routine, linked to this one as its parent. Journaled; deduplicated by key like any start. */
+    start<IIn>(workflow: WorkflowRef<IIn>, request: Omit<StartRequest, "input"> & { input: NoInfer<IIn> }): Promise<string>;
+    /** @deprecated Pass the workflow definition to check the input type. */
     start(workflow: string, request: StartRequest): Promise<string>;
     /** Cancel an owned child. The routine wait resolves only after its writers have stopped. */
     cancel(routineId: string, reason?: string): Promise<void>;
@@ -289,14 +295,16 @@ export interface StateContext<S extends string, I, D> {
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- steps may return nothing
   step<T extends Json | void>(name: string, fn: () => Promise<T> | T): Promise<T>;
   patch(update: Partial<D>): Promise<void>;
+  publish<P, PIn>(topic: TopicDef<P, PIn>, payload: NoInfer<PIn>): Promise<void>;
+  /** @deprecated Pass the topic definition to check the payload type. */
   publish(topic: string, payload: Json): Promise<void>;
   notify(message: string): Promise<void>;
   log(message: string): Promise<void>;
   exec(command: string, args: string[], options?: { cwd?: string; input?: string }): Promise<ExecResult>;
   readFile(path: string): Promise<string>;
   writeFile(path: string, text: string): Promise<void>;
-  /** Shell command an agent can run to send `name` to this routine. */
-  signalCommand(name: string): string;
+  /** Shell command an agent can run to send the named signal to this routine. */
+  signalCommand(signal: string | { name: string }): string;
   /** A directory for this routine's files, e.g. what its agents write for it (made by `writeFile`; agents make it themselves). */
   readonly workDir: string;
   go(to: S, reason?: string): Transition<S>;

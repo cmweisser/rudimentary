@@ -1,7 +1,7 @@
 import { Cron } from "croner";
 import type { Bus } from "./bus.ts";
 import type { Changes } from "./changes.ts";
-import type { Schedule, ScheduleTrigger, EventTrigger, WaitProvider } from "./define.ts";
+import { refName, type Schedule, type ScheduleTrigger, type EventTrigger, type TopicDef, type WaitProvider } from "./define.ts";
 import { parseDuration } from "./duration.ts";
 import { errorText, type Engine } from "./engine.ts";
 import { field, toJson } from "./json.ts";
@@ -229,7 +229,9 @@ export class Scheduler {
           setState: (st) => {
             store.kv.set(stateKey, toJson(st));
           },
-          publish: (topic, payload) => {
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- implements both overloads, calls neither
+          publish: (ref: string | TopicDef, payload: unknown) => {
+            const topic = refName(ref);
             if (j.job.emits && !j.job.emits.includes(topic)) throw new Error(`job ${j.job.name} publishes ${topic}, which is not in its emits`);
             bus.publish(topic, payload, `job:${j.name}`, { space: j.space });
           },

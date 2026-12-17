@@ -139,7 +139,7 @@ export const githubPulls = defineJob({
     for (const pr of prs) {
       const { events, seen } = diffPr(c.repo, before[pr.url], pr);
       // The first poll only learns what is there; it does not announce every open PR.
-      if (ctx.state !== undefined) for (const e of events) ctx.publish(prTopic.name, e);
+      if (ctx.state !== undefined) for (const e of events) ctx.publish(prTopic, e);
       count += ctx.state === undefined ? 0 : events.length;
       now.set(pr.url, seen);
     }
