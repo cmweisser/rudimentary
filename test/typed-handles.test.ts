@@ -206,6 +206,22 @@ it("runs a job and fires a trigger whose event is a handle", async () => {
   }
 });
 
+const triggerTopic = defineTopic({ name: "t.trigger", schema: z.object({}) });
+
+it.each([
+  { form: "name", event: triggerTopic.name },
+  { form: "handle", event: triggerTopic },
+])("rejects an unregistered trigger topic referenced by $form", async ({ event }) => {
+  const runtime = (registered: boolean) => testRuntime({
+    modules: [defineModule({ name: "t", topics: registered ? [ticketTopic, triggerTopic] : [ticketTopic], workflows: [listener] })],
+    triggers: [eventTrigger({ name: "on-trigger", workflow: listener.name, on: { event }, start: () => null })],
+  });
+  expect(() => runtime(false)).toThrow(/^trigger on-trigger: unknown topic t\.trigger$/);
+  // Looking up the raw handle would reject even the registered topic.
+  const rt = runtime(true);
+  await rt.stop();
+});
+
 it("queries report names, not schema-bearing handles", async () => {
   const rt = catalogRuntime();
   try {
