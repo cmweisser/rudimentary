@@ -24,7 +24,7 @@ export type { AgentQuestion } from "../core/questions.ts";
 export { agentTurn, agentTurns, DEFAULT_CRASH_RETRY } from "../core/turns.ts";
 export { isPrompt, joinPrompts, promptParts, promptText, renderParts, renderPrompt } from "../core/prompt.ts";
 export { blocks, ContractViolation } from "../core/contract.ts";
-export type { Contract, ContractContext, ExitChoice, ExitDef, ReadKey } from "../core/contract.ts";
+export type { Contract, ContractContext, ExitChoice, ExitDef, ReadKey, StateView } from "../core/contract.ts";
 export { critiqueLoop, critiqueSource, loopRecord, LOOP_OUTCOMES } from "../core/loop.ts";
 export type { CritiqueLoopDef, LoopExecution, LoopOutcome, LoopOutput, LoopStateDef, LoopRecord, LoopRole, LoopRound, LoopTurn, Verdict } from "../core/loop.ts";
 export type { PartValue, Prompt, PromptInput, PromptPart, PromptValue } from "../core/prompt.ts";
