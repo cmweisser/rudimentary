@@ -301,6 +301,7 @@ export function describeWorkflow(w: AnyWorkflow) {
     spaces: w.spaces ? [...w.spaces] : null,
     input: jsonSchema(w.input),
     data: w.data ? jsonSchema(w.data) : null,
+    result: w.result ? jsonSchema(w.result) : null,
     emits: w.emits ? emitNames(w) : null,
     handlers: (w.on ?? []).map((h) => ({
       event: h.event,
@@ -318,6 +319,8 @@ export function describeWorkflow(w: AnyWorkflow) {
       terminal: s.terminal ?? false,
       manual: !s.run && !s.terminal,
       hooks: { enter: Boolean(s.onEnter), run: Boolean(s.run), exit: Boolean(s.onExit), guard: Boolean(s.guard) },
+      /** The declared contract (building blocks), or null for a state without one. */
+      contract: s.contract ?? null,
     })),
   };
 }

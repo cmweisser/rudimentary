@@ -57,6 +57,21 @@ export interface StateDef<S extends string, I, D> {
   uses?: Uses<I, D>;
   /** Pools reserved separately for each session started in this state. These override matching state `uses`. */
   sessionUses?: Uses<I, D>;
+  /** The state's declared contract, as data. Set by the building blocks (`blocks()`); see contract.ts. */
+  contract?: StateManifest;
+}
+
+/** A state's contract as plain data: what the dashboard draws and the contract explorer reads. */
+export interface StateManifest {
+  kind: "state" | "agent" | "decision" | "fanOut";
+  reads: string[];
+  writes: string[];
+  /** JSON Schema of what the data must hold on entry, or null. */
+  requires: Json;
+  exits: { name: string; to: string; label: string; ensures: Json }[];
+  agent?: { role: string; output: Json };
+  decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
+  fanOut?: { workflow: string; result: Json };
 }
 
 /** Pool names, fixed or computed from the routine (e.g. `agents/${ctx.input.workspace}`). */
@@ -90,6 +105,12 @@ export interface WorkflowDef<S extends string, I, D, IIn = I> {
   description?: string;
   input: z.ZodType<I, IIn>;
   data?: z.ZodType<D>;
+  /**
+   * What a finished routine's data holds: its outputs, for the routines that
+   * start it. The contract explorer stands in for this workflow with a stub
+   * that returns samples of it.
+   */
+  result?: z.ZodType;
   initial: NoInfer<S>;
   states: { [K in S]: StateDef<NoInfer<S>, I, D> };
   /** Human-readable title for a routine, e.g. from its input. */
