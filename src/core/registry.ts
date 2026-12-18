@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AnyWorkflow, Config, JobInstance, ModuleDef, PoolDef, SpaceDef, TopicDef, TriggerDef, WaitProvider } from "./define.ts";
+import { emitNames, refName, type AnyWorkflow, type Config, type EventTrigger, type JobInstance, type ModuleDef, type PoolDef, type ScheduleTrigger, type SpaceDef, type TopicDef, type TriggerDef, type WaitProvider } from "./define.ts";
 import { builtinTopics } from "./topics.ts";
 import type { AgentRunner } from "../ports/runner.ts";
 
@@ -12,7 +12,8 @@ interface Placed {
 }
 
 export type RegisteredJob = JobInstance & Placed;
-export type RegisteredTrigger = TriggerDef & Placed;
+export type RegisteredEventTrigger = Omit<EventTrigger, "on"> & { on: Omit<EventTrigger["on"], "event"> & { event: string } } & Placed;
+export type RegisteredTrigger = RegisteredEventTrigger | (ScheduleTrigger & Placed);
 export type RegisteredPool = PoolDef & Placed;
 
 const SPACE_NAME = /^[a-z][a-z0-9-]*$/;
@@ -55,7 +56,7 @@ export class Registry {
     for (const p of config.pools ?? []) this.addPool(null, p);
     for (const sp of config.spaces ?? []) for (const p of sp.pools ?? []) this.addPool(sp.name, p);
     for (const m of config.modules) this.load(m);
-    for (const w of this.workflows.values()) this.checkEmits(`workflow ${w.name}`, w.emits);
+    for (const w of this.workflows.values()) this.checkEmits(`workflow ${w.name}`, emitNames(w));
     if (config.defaultRunner) this.defaultRunner = config.defaultRunner;
     if (config.legacySpace !== undefined && !this.spaces.has(config.legacySpace)) throw new Error(`legacySpace: unknown space ${config.legacySpace}`);
     this.legacySpace = config.legacySpace ?? null;
@@ -69,7 +70,7 @@ export class Registry {
         const name = qualify(space, j.name);
         const parsed = j.job.config.safeParse(j.config);
         if (!parsed.success) throw new Error(`job ${name}: invalid config: ${z.prettifyError(parsed.error)}`);
-        this.checkEmits(`job ${name} (${j.job.name})`, j.job.emits);
+        this.checkEmits(`job ${name} (${j.job.name})`, emitNames(j.job));
         this.add(this.jobs, name, { ...j, config: parsed.data, name, local: j.name, space }, "job");
       }
     }
@@ -77,8 +78,14 @@ export class Registry {
       for (const t of triggers) {
         const name = qualify(space, t.name);
         if (!this.workflows.has(t.workflow)) throw new Error(`trigger ${name}: unknown workflow ${t.workflow}`);
-        if ("event" in t.on && !this.topics.has(t.on.event)) throw new Error(`trigger ${name}: unknown topic ${t.on.event}`);
-        this.add(this.triggers, name, { ...t, name, local: t.name, space } as RegisteredTrigger, "trigger");
+        const placed = { ...t, name, local: t.name, space };
+        if ("event" in t.on) {
+          const event = refName(t.on.event);
+          if (!this.topics.has(event)) throw new Error(`trigger ${name}: unknown topic ${event}`);
+          this.add(this.triggers, name, { ...placed, on: { ...t.on, event } } as RegisteredEventTrigger, "trigger");
+        } else {
+          this.add(this.triggers, name, placed as ScheduleTrigger & Placed, "trigger");
+        }
       }
     }
   }
@@ -124,8 +131,8 @@ export class Registry {
     for (const r of m.runners ?? []) this.add(this.runners, r.name, r, `runner (module ${m.name})`);
   }
 
-  private checkEmits(what: string, emits: readonly string[] | undefined): void {
-    for (const t of emits ?? []) if (!this.topics.has(t)) throw new Error(`${what}: emits unknown topic ${t}`);
+  private checkEmits(what: string, emits: readonly string[]): void {
+    for (const t of emits) if (!this.topics.has(t)) throw new Error(`${what}: emits unknown topic ${t}`);
   }
 
   private add<T>(map: Map<string, T>, name: string, value: T, what: string): void {

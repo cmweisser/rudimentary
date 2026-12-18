@@ -1,4 +1,4 @@
-import type { AnyWorkflow, Artifacts, Sessions, StateContext, Transition, Waits } from "../../define.ts";
+import { emitNames, refName, type AnyWorkflow, type Artifacts, type Sessions, type StateContext, type TopicDef, type Transition, type Waits } from "../../define.ts";
 import { isRecord, toJson, type Json } from "../../json.ts";
 import type { RoutineRecord } from "../../model.ts";
 import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
@@ -140,8 +140,9 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     this.data = next;
   }
 
-  async publish(topic: string, payload: Json): Promise<void> {
-    if (this.def.emits && !this.def.emits.includes(topic)) throw new Error(`workflow ${this.def.name} publishes ${topic}, which is not in its emits`);
+  async publish(ref: string | TopicDef, payload: unknown): Promise<void> {
+    const topic = refName(ref);
+    if (this.def.emits && !emitNames(this.def).includes(topic)) throw new Error(`workflow ${this.def.name} publishes ${topic}, which is not in its emits`);
     await this.step(`publish:${topic}`, () => {
       this.d.bus.publish(topic, payload, `routine:${this.record.id}`, { space: this.record.space });
       return null;
@@ -183,8 +184,8 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     return this.d.fs.writeText(path, text);
   }
 
-  signalCommand(name: string): string {
-    return this.d.signalCommand(this.record.id, name);
+  signalCommand(signal: string | { name: string }): string {
+    return this.d.signalCommand(this.record.id, refName(signal));
   }
 
   get workDir(): string {

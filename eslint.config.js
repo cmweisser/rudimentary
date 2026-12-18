@@ -2,6 +2,7 @@ import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 import core from "./tools/eslint/core.js";
+import sdk from "./tools/eslint/sdk.js";
 
 export default tseslint.config(
   { ignores: ["dist/", "node_modules/", "bin/"] },
@@ -35,6 +36,11 @@ export default tseslint.config(
     rules: { "core/single-session-launch": "error" },
   },
   {
+    files: ["src/**/*.ts", "examples/**/*.ts"],
+    plugins: { sdk },
+    rules: { "sdk/prefer-handles": "error" },
+  },
+  {
     files: ["src/core/**/*.ts"],
     rules: { "core/small-core-module": "error" },
   },
@@ -44,7 +50,11 @@ export default tseslint.config(
   },
   {
     files: ["test/**/*.ts"],
-    rules: { "@typescript-eslint/no-non-null-assertion": "off" },
+    rules: {
+      "@typescript-eslint/no-non-null-assertion": "off",
+      // Pinning tests exercise the deprecated forms on purpose.
+      "@typescript-eslint/no-deprecated": "off",
+    },
   },
   { files: ["**/*.js", "**/*.cjs"], ...tseslint.configs.disableTypeChecked },
 );

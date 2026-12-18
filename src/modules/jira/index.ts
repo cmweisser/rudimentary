@@ -55,7 +55,7 @@ export const jiraIssues = defineJob({
     let count = 0;
     const emit = (e: JiraIssueEvent) => {
       count++;
-      ctx.publish(jiraIssueTopic.name, e);
+      ctx.publish(jiraIssueTopic, e);
     };
     for (const i of found) {
       const seen: Seen = { key: i.key, url: i.url, summary: i.summary, type: i.type, status: i.status, statusCategory: i.statusCategory, assignee: i.assignee, labels: i.labels, updated: i.updated };

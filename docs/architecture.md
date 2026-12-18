@@ -175,6 +175,19 @@ between them on a form or a review, and no process waits with it. The
 dashboard reads transcripts through `runner.transcript(ref)` (`ais log
 --full`). See [design-turns.md](design-turns.md).
 
+Topic, workflow and signal handles resolve to their names at the context
+edge. The bus and engine still look up registered definitions by name, and
+the stored wait specs and journal keys keep the same string names. A signal
+handle supplies the wait's schema without registering a new definition.
+
+The `sdk/prefer-handles` rule in `npm run lint` keeps production code and
+examples on the typed side of that boundary. Pass `ticketTopic` rather than
+`ticketTopic.name` to `ctx.wait.event`, and let the handle infer the payload
+instead of supplying a type argument or casting the result. For a fixed
+signal with a schema, pass the same `defineSignal` handle to `wait.signal`
+and `signalCommand`. Computed signal names and waits without a schema may
+still use strings; the internal bus and the public CLI/API still route by name.
+
 Agents tell a routine something with `rudimentary signal <routine> <name>`,
 which publishes on the `routine.signal` topic. `ctx.signalCommand(name)`
 gives the exact command to put in a prompt: it names node and the CLI by

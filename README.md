@@ -86,7 +86,7 @@ export const planImplement = defineWorkflow({
       async run(ctx) {
         await ctx.agent.start({ profile: "claude", mode: "interactive", worktree: true, cwd: ctx.input.repo,
           description: "implement", prompt: `${ctx.data.plan}\n\nWhen done run: ${ctx.signalCommand("done")}` });
-        await ctx.wait.signal("done");
+        await ctx.wait.signal("done"); // a name alone is enough when there is no payload to parse
         return "done";
       },
     },
@@ -94,6 +94,12 @@ export const planImplement = defineWorkflow({
   },
 });
 ```
+
+Pass topic and workflow definitions to `ctx.publish`, `ctx.wait.event` and
+`ctx.routines.start` to check payloads, filters and inputs. For a signal that
+carries data, pass a `defineSignal({ name, schema })` handle to both
+`ctx.signalCommand` and `ctx.wait.signal` to share its name and schema. See
+[Typed handles](docs/api.md#typed-handles).
 
 Rules for `run`, the price of durability:
 
@@ -118,7 +124,7 @@ The config is a TypeScript module, found at `--config`,
 `~/.rudimentary/config.ts`:
 
 ```ts
-import github, { githubIssues, type IssueEvent } from "rudimentary/modules/github";
+import github, { githubIssues, issueTopic } from "rudimentary/modules/github";
 import { defineConfig, eventTrigger, job } from "rudimentary/sdk";
 import mine from "./my-workflows.ts";
 
@@ -126,10 +132,10 @@ export default defineConfig({
   modules: [github, mine],
   jobs: [job("gh-backend", githubIssues, { config: { repo: "me/backend", search: "label:ready" }, schedule: { every: "2m" } })],
   triggers: [
-    eventTrigger<IssueEvent>({
+    eventTrigger({
       name: "ready-issue",
       workflow: "plan-implement",
-      on: { event: "github.issue", where: { change: "labeled", added: ["ready"] } },
+      on: { event: issueTopic, where: { change: "labeled", added: ["ready"] } },
       start: (e) => ({ key: `${e.payload.repo}#${e.payload.number}`, input: { repo: "/home/me/git/backend", task: e.payload.url } }),
     }),
   ],

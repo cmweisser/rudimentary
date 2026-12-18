@@ -81,11 +81,11 @@ export const githubIssues = defineJob({
       };
       next[String(i.number)] = seen;
       const before = prev[String(i.number)];
-      for (const ev of diff(c.repo, i.number, before, seen)) ctx.publish(issueTopic.name, ev);
+      for (const ev of diff(c.repo, i.number, before, seen)) ctx.publish(issueTopic, ev);
     }
     for (const [num, before] of Object.entries(prev)) {
       if (next[num]) continue;
-      ctx.publish(issueTopic.name, { ...base(c.repo, Number(num), before), change: "gone", added: [], removed: [] });
+      ctx.publish(issueTopic, { ...base(c.repo, Number(num), before), change: "gone", added: [], removed: [] });
     }
     ctx.setState({ issues: next });
   },

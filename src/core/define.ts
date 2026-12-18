@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { Duration } from "./duration.ts";
+import type { SignalDef, TopicDef, WorkflowRef } from "./handles.ts";
 import type { Json } from "./json.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord } from "./model.ts";
@@ -8,19 +9,24 @@ import type { AgentRunner } from "../ports/runner.ts";
 import type { ExecResult } from "../ports/system.ts";
 
 export type * from "./context.ts";
+export type { SignalDef, TopicDef, WorkflowRef } from "./handles.ts";
 
-/* ------------------------------------------------------------------ topics */
+/* --------------------------------------------------------- topics and signals */
 
-export interface TopicDef<P = unknown> {
-  name: string;
-  schema: z.ZodType<P>;
-  description?: string;
-  /** May be published from outside (HTTP API, CLI). Off by default. */
-  external?: boolean;
+export function defineTopic<P, PIn = P>(def: TopicDef<P, PIn>): TopicDef<P, PIn> {
+  return def;
 }
 
-export function defineTopic<P>(def: TopicDef<P>): TopicDef<P> {
+export function defineSignal<T>(def: SignalDef<T>): SignalDef<T> {
   return def;
+}
+
+export function refName(ref: string | { name: string }): string {
+  return typeof ref === "string" ? ref : ref.name;
+}
+
+export function emitNames(def: { emits?: readonly (string | TopicDef)[] }): readonly string[] {
+  return def.emits?.map(refName) ?? [];
 }
 
 /* --------------------------------------------------------------- workflows */
@@ -76,13 +82,13 @@ export interface EventHandler<S extends string, I, D> {
   patch?: (event: EventRecord, ctx: { input: I; data: D }) => Partial<D>;
 }
 
-export interface WorkflowDef<S extends string, I, D> {
+export interface WorkflowDef<S extends string, I, D, IIn = I> {
   name: string;
   /** Optional version label recorded at each visit for replay diagnostics. */
   version?: string;
   title?: string;
   description?: string;
-  input: z.ZodType<I>;
+  input: z.ZodType<I, IIn>;
   data?: z.ZodType<D>;
   initial: NoInfer<S>;
   states: { [K in S]: StateDef<NoInfer<S>, I, D> };
@@ -103,15 +109,15 @@ export interface WorkflowDef<S extends string, I, D> {
    * loaded topics at startup and shown in the dashboard; when given,
    * publishing any other topic is an error.
    */
-  emits?: readonly string[];
+  emits?: readonly (string | TopicDef)[];
 }
 
 /** Erased workflow, as the engine sees it. */
 export type AnyWorkflow = WorkflowDef<string, unknown, unknown>;
 
-export function defineWorkflow<const S extends string, I, D = Record<string, never>>(
-  def: WorkflowDef<S, I, D>,
-): WorkflowDef<S, I, D> {
+export function defineWorkflow<const S extends string, I, D = Record<string, never>, IIn = I>(
+  def: WorkflowDef<S, I, D, IIn>,
+): WorkflowDef<S, I, D, IIn> & WorkflowRef<IIn> {
   for (const [name, st] of Object.entries<StateDef<S, I, D>>(def.states)) {
     for (const n of st.next ?? []) {
       if (!(n in def.states)) throw new Error(`workflow ${def.name}: state ${name} lists unknown next state ${n}`);
@@ -127,7 +133,17 @@ export function defineWorkflow<const S extends string, I, D = Record<string, nev
       if (!(st in def.states)) throw new Error(`workflow ${def.name}: handler for ${h.event} names unknown state ${st}`);
     }
   }
-  return def;
+  // The input type is a type-only marker on the returned definition; see WorkflowRef.
+  return def as WorkflowDef<S, I, D, IIn> & WorkflowRef<IIn>;
+}
+
+/**
+ * A workflow defined elsewhere, by its name and input schema: enough for
+ * `ctx.routines.start` to check the input without building the workflow.
+ */
+export function workflowRef<IIn>(name: string, input: z.ZodType<unknown, IIn>): WorkflowRef<IIn> {
+  // The input type is a type-only marker; see WorkflowRef.
+  return { name, input } as unknown as WorkflowRef<IIn>;
 }
 
 /* -------------------------------------------------------------------- jobs */
@@ -140,6 +156,8 @@ export interface JobContext<St> {
   /** State persisted between runs (on disk). */
   readonly state: St | undefined;
   setState(state: St): void;
+  publish<P, PIn>(topic: TopicDef<P, PIn>, payload: NoInfer<PIn>): void;
+  /** @deprecated Pass the topic definition to check the payload type. */
   publish(topic: string, payload: Json): void;
   exec(command: string, args: string[], options?: { cwd?: string; input?: string }): Promise<ExecResult>;
   log(message: string): void;
@@ -156,7 +174,7 @@ export interface JobDef<C, St = Json, CIn = C> {
    * Topics this job publishes. Checked against the loaded topics at startup
    * and shown in the dashboard; when given, publishing any other topic is an error.
    */
-  emits?: readonly string[];
+  emits?: readonly (string | TopicDef)[];
   run(ctx: JobContext<St>, config: C): Promise<void>;
 }
 
@@ -201,7 +219,7 @@ interface TriggerBase {
 
 /** Start a routine when a matching event is published. */
 export interface EventTrigger<P = Json> extends TriggerBase {
-  on: { event: string; where?: Where | ((event: EventRecord & { payload: P }) => boolean) };
+  on: { event: string | TopicDef<P, unknown>; where?: Where | ((event: EventRecord & { payload: P }) => boolean) };
   start: (event: EventRecord & { payload: P }) => StartRequest | null;
 }
 
@@ -214,7 +232,7 @@ export interface ScheduleTrigger extends TriggerBase {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- payload types are erased in the registry
 export type TriggerDef = EventTrigger<any> | ScheduleTrigger;
 
-/** Start `workflow` for events on a topic. Pass the payload type for a typed `start`. */
+/** Start `workflow` for events on a topic. Pass the topic definition to infer the payload type. */
 export function eventTrigger<P = Json>(def: EventTrigger<P>): EventTrigger<P> {
   return def;
 }
@@ -271,9 +289,9 @@ export interface ModuleDef {
 
 export function defineModule(def: {
   name: string;
-  // Definitions are invariant in their type parameters; the registry erases them.
-  topics?: TopicDef<any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
-  workflows?: WorkflowDef<any, any, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  topics?: TopicDef[];
+  // The registry erases types used by the individual definitions.
+  workflows?: WorkflowDef<any, any, any, unknown>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
   jobs?: JobDef<any, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
   waitProviders?: WaitProvider[];
   runners?: AgentRunner[];

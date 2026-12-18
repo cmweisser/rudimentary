@@ -80,7 +80,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `uses` | `Uses<I, D>?` | pool slots held for the routine's whole life; see [Pools](#pools-concurrency-and-rate-limits) |
 | `spaces` | `(string \| null)[]?` | the spaces its routines may run in (`null`: global). A start anywhere else is refused with 400 before a routine exists; the dashboard offers only these. Left out: any space and global |
 | `on` | `EventHandler[]?` | react to events in any state; see [Event handlers](#event-handlers) |
-| `emits` | `string[]?` | topics `ctx.publish` may use; checked at startup, shown on the workflow's page. When given, publishing anything else fails |
+| `emits` | optional list of topic definitions or names | topics `ctx.publish` may use; checked at startup, shown on the workflow's page. When given, publishing anything else fails |
 
 ### `StateDef`
 
@@ -141,19 +141,19 @@ reason in the routine's history.
 | `signal` | — | an `AbortSignal`, aborted when someone else moves, retries or cancels the routine. Pass it to anything long-running |
 | `step(name, fn)` | yes | runs `fn` once per visit and records its JSON result; on replay returns the record without calling `fn` |
 | `patch(partial)` | yes | merges into `data`, validates against the `data` schema, saves it |
-| `publish(topic, payload)` | yes | publishes on the bus (validated against the topic's schema), in the routine's space |
+| `publish(topic, payload)` | yes | publishes in the routine's space. Pass a topic definition to check the payload against the schema's input type |
 | `notify(message)` | yes | a desktop notification (`ais notify`) |
 | `log(message)` | yes | a line in the routine's history in the UI |
 | `progress(value)` | no | where the state is, for the dashboard: on the routine page and under the state's node, until the routine moves. `{ label, round, of, phase }` reads "label · round 2/3 · phase"; anything else shows as JSON. Call it whenever it changes; a replay just says it again |
 | `wait.*` | yes | see [Waits](#waits) |
 | `agent.start(spec)`, `agent.run(spec)`, `agent.stop(id)` | yes | see [Agents](#agents) |
-| `routines.start(workflow, request)` | yes | start a child routine; see [Child routines](#child-routines) |
+| `routines.start(workflow, request)` | yes | start a child routine. Pass a workflow definition to check `request.input`; see [Child routines](#child-routines) |
 | `document(name, version?)` | yes | a version of a document stored on this routine (by `wait.review`): `{ version, body }` or `null` |
 | `artifacts.put`, `.putFile`, `.get`, `.list` | yes | immutable, versioned outputs kept with the routine; see [Artifacts](#artifacts) |
 | `sessions.list(filter?)`, `.get(id)`, `.transcript(id)` | yes | this routine's agent sessions and what they said; see [Looking back at sessions](#looking-back-at-sessions) |
 | `exec(cmd, args, {cwd, input})` | **no** | runs a process, returns `{ code, stdout, stderr }`. Wrap it in `step` |
 | `readFile(path)`, `writeFile(path, text)` | **no** | wrap in `step` when the result decides what happens next |
-| `signalCommand(name)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>` |
+| `signalCommand(signal)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>`. Takes a signal definition or name |
 | `workDir` | — | a directory for this routine's files, e.g. what its agents write for it (under the data directory) |
 | `go(to, reason?)` | — | builds a `Transition` |
 
@@ -162,6 +162,43 @@ made of the phase (`enter`, `run`, `exit`), a counter and the call's name. On a
 replay, after a restart, the call returns what it returned the first time.
 That is why the order of those calls must not change between runs (see
 [Durability rules](#durability-rules)).
+
+## Typed handles
+
+The objects returned by `defineTopic` and `defineWorkflow` are handles as
+well as definitions. Pass the topic to `ctx.publish` (in workflows and
+jobs) and `ctx.wait.event`, or pass the workflow to `ctx.routines.start`.
+Publishing and starting use the schemas' input types, so fields with
+defaults may be omitted. Waiting for an event infers the payload from the
+topic schema's output type. Use JSON-compatible outputs for topic schemas:
+the bus stores and delivers JSON, not JavaScript objects such as `Date`.
+
+A helper that starts workflows it is given can take a
+`WorkflowRef<Sent>`, where `Sent` is the input it starts them with. It
+accepts any workflow whose input accepts every `Sent` (fields it does not
+send may be optional or defaulted), and rejects one that needs more than
+`Sent` has:
+
+```ts
+type LaneStart = { slug: string; instruction: string };
+async function startLane(ctx: StateContext<string, unknown, unknown>, lane: WorkflowRef<LaneStart>, l: LaneStart) {
+  return ctx.routines.start(lane, { input: l });
+}
+```
+
+To start a workflow defined somewhere you cannot import the definition
+from (built inside another module's factory, say), make a reference from its
+name and input schema with `workflowRef(name, schema)`. The input type comes
+from the schema. A hand-built `{ name, input }` object is not a
+`WorkflowRef`: it carries no input type to check against.
+
+Use `defineSignal({ name, schema, description? })` to share a name and a
+schema between `ctx.wait.signal` and `ctx.signalCommand`. The definition
+is not registered; the wait returns the parsed schema output.
+
+String forms of `publish`, `wait.event` and `routines.start` are deprecated
+but still work. Signal names remain supported as strings, including for
+computed names or waits without a schema.
 
 ## Waits
 
@@ -174,8 +211,8 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 
 | call | resolves when | value |
 |---|---|---|
-| `wait.event<P>(topic, { where?, timeout?, after? })` | an event on `topic` matches `where` | `EventRecord & { payload: P }` |
-| `wait.signal<T>(name, { timeout?, schema? })` | `rudimentary signal <routine> <name> [--data JSON]`, or `POST /api/routines/:id/signal` | the signal's `data`, parsed by `schema` if given. Data that does not match is refused: the sender's command fails with the reason |
+| `wait.event(topic, { where?, timeout?, after? })` | an event on `topic` matches `where` | `EventRecord & { payload: P }`, with `P` inferred from the topic |
+| `wait.signal(signal, { timeout? })` or `wait.signal(name, { timeout?, schema? })` | `rudimentary signal <routine> <name> [--data JSON]`, or `POST /api/routines/:id/signal` | the signal's `data`, parsed by its schema if given. Data that does not match is refused: the sender's command fails with the reason |
 | `wait.sleep(duration)` | `duration` has passed | — |
 | `wait.until(date \| ms)` | that time | — |
 | `wait.file(path, { timeout? })` | the file exists | its contents |
@@ -191,7 +228,8 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 `parseDuration(d)` turns one into milliseconds (and throws on an invalid one),
 for a workflow that counts with its own durations.
 
-`where` is a `Where`: a partial shape of the payload. Scalars must be equal,
+`where` is a partial shape of the payload (`WhereOf<P>` for a topic handle,
+`Where` for a string topic name). Scalars must be equal,
 objects match field by field, and an array matches when the payload's array
 contains every listed element (`{ labels: ["ready"] }`). It is plain data, so
 it can be stored with the wait.
@@ -204,8 +242,9 @@ for**. Calling `ctx.wait.signal(…)` registers it right away; you can await
 the promise later:
 
 ```ts
-const session = await ctx.agent.start({ /* … prompt tells the agent to signal "plan" */ });
-const sent = ctx.wait.signal("plan", { schema });   // registered now
+const planSignal = defineSignal({ name: "plan", schema: z.object({ text: z.string() }) });
+const session = await ctx.agent.start({ /* … */ prompt: ctx.signalCommand(planSignal) });
+const sent = ctx.wait.signal(planSignal);   // registered now
 const ended = ctx.wait.session(session);
 const first = await Promise.race([sent, ended.then(() => null)]);
 ```
@@ -215,9 +254,11 @@ last one's `seq` as `after`: the next wait counts everything after it, even
 events published before that wait was registered.
 
 ```ts
+import { prTopic } from "rudimentary/modules/github";
+
 let after: number | undefined;
 for (;;) {
-  const r = await ctx.wait.event<PrEvent>("github.pr", { where: { url }, ...(after === undefined ? {} : { after }) });
+  const r = await ctx.wait.event(prTopic, { where: { url }, ...(after === undefined ? {} : { after }) });
   if (r.timedOut) break;
   after = r.value.seq;
   if (isMine(r.value.payload)) continue; // skip it; nothing after it is lost
@@ -847,7 +888,8 @@ knows what happened, e.g. which session ended:
 ## Child routines
 
 ```ts
-const id = await ctx.routines.start("refine-ticket", { input: { url }, key: url });
+// refineTicket is a definition returned by defineWorkflow.
+const id = await ctx.routines.start(refineTicket, { input: { url }, key: url });
 const result = await ctx.wait.routine(id); // { routineId, status: "done" | "cancelled", data }
 const r = await ctx.wait.routine(id, { timeout: "2h" }); // { timedOut: true } or { timedOut: false, value: result }
 ```
@@ -949,13 +991,17 @@ Built-in topics:
 ## Triggers
 
 Triggers live in the config, because "this event starts that workflow" is a
-decision about one installation.
+decision about one installation. In `eventTrigger`, pass a topic definition
+as `on.event` to infer the payload in `start` and in a function-valued
+`where`. A string name still works.
 
 ```ts
-eventTrigger<IssueEvent>({
+import { issueTopic } from "rudimentary/modules/github";
+
+eventTrigger({
   name: "ready-issue",
   workflow: "plan-implement",
-  on: { event: "github.issue", where: { change: "labeled", added: ["ready"] } },
+  on: { event: issueTopic, where: { change: "labeled", added: ["ready"] } },
   // or where: (e) => e.payload.labels.includes("ready")
   start: (e) => ({ key: `${e.payload.repo}#${e.payload.number}`, input: { task: e.payload.url } }),
 });
@@ -997,12 +1043,12 @@ one poll serves every routine interested in the result.
 export const pollTracker = defineJob({
   name: "tracker-poll",
   config: z.object({ project: z.string(), limit: z.number().default(100) }),
-  emits: ["tracker.ticket"],
+  emits: [ticketChanged],
   async run(ctx: JobContext<{ seen: Record<string, string> }>, config) {
     const res = await ctx.exec("tracker", ["list", config.project, "--json"]);
     const before = ctx.state?.seen ?? {};
     // … compare, then:
-    ctx.publish("tracker.ticket", { id: "T-1", status: "ready" });
+    ctx.publish(ticketChanged, { id: "T-1", status: "ready" });
     ctx.setState({ seen: { /* … */ } });
   },
 });
@@ -1011,8 +1057,8 @@ export const pollTracker = defineJob({
 job("tracker-main", pollTracker, { config: { project: "main" }, schedule: { every: "2m" } });
 ```
 
-Declare what a job publishes with `emits: ["tracker.ticket"]`. The names
-are checked against the loaded topics at startup, the dashboard shows each
+Declare what a job publishes with `emits: [ticketChanged]` (string names
+also work). The names are checked against the loaded topics at startup, the dashboard shows each
 job's topics with their schemas, and publishing a topic that is not listed
 fails the run. Leave it out and the job may publish anything, but the
 dashboard cannot say what to expect from it.
@@ -1065,12 +1111,12 @@ became `success` or `failure`, with `head` and the `failing` checks),
 configured only learns what is there.
 
 ```ts
-import { githubPulls, pulls, type PrEvent } from "rudimentary/modules/github";
+import { githubPulls, prTopic, pulls } from "rudimentary/modules/github";
 
 jobs: [job("backend-prs", githubPulls, { config: { repo: "me/backend" }, schedule: { every: "2m" } })],
 
 // in a state
-const e = await ctx.wait.event<PrEvent>("github.pr", { where: { url: prUrl } });
+const e = await ctx.wait.event(prTopic, { where: { url: prUrl } });
 await ctx.step("merge", () => pulls.merge(ctx, prUrl, "merge")); // or "squash", "rebase"
 const pr = await ctx.step("view", () => pulls.view(ctx, prUrl));  // state, head, checks, failing, mergeable
 const d = await ctx.step("diff", () => pulls.diff(ctx, prUrl));    // { diff, files, truncated }; maxLines (6000) cuts at a whole file
@@ -1298,6 +1344,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue`, `PromptInput`, `Prompt`, `PromptPart`, `PartValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
+| `SignalDef`, `WhereOf`, `WorkflowRef` | [Typed handles](#typed-handles), [Waits](#waits) |
 | `EventTrigger`, `ScheduleTrigger`, `TriggerDef`, `StartRequest`, `Schedule` | [Triggers](#triggers) |
 | `JobDef`, `JobContext`, `JobInstance` | [Jobs](#jobs) |
 | `WaitProvider`, `PollOutcome` | [Wait providers](#wait-providers) |
@@ -1305,7 +1352,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `SpaceDef`, `SpaceInfo` | [Spaces](#spaces) |
 | `Json`, `Duration`, `ExecResult` | JSON values, `"5m"`-style durations, `{ code, stdout, stderr }` |
 
-Functions: `defineWorkflow`, `defineTopic`, `defineJob`, `job`,
+Functions: `defineWorkflow`, `defineTopic`, `defineSignal`, `workflowRef`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
 `renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `renderParts`, `joinPrompts`, `promptText`, `promptParts`, `isPrompt`, `critiqueLoop`, `critiqueSource`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

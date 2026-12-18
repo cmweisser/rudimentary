@@ -8,6 +8,7 @@ export {
   defineConfig,
   defineJob,
   defineModule,
+  defineSignal,
   defineTopic,
   defineWorkflow,
   eventTrigger,
@@ -15,6 +16,7 @@ export {
   pool,
   scheduleTrigger,
   space,
+  workflowRef,
 } from "../core/define.ts";
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
 export { agentQuestion, questionFields, suggest } from "../core/questions.ts";
@@ -52,6 +54,7 @@ export type {
   SessionInfo,
   SessionResult,
   Sessions,
+  SignalDef,
   SpaceDef,
   SpaceInfo,
   StartRequest,
@@ -65,7 +68,9 @@ export type {
   WaitProvider,
   WaitResult,
   Waits,
+  WhereOf,
   WorkflowDef,
+  WorkflowRef,
 } from "../core/define.ts";
 export type { Duration } from "../core/duration.ts";
 export { parseDuration } from "../core/duration.ts";

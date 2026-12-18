@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ApprovalResponse, ReviewResponse, RoutineResult, SessionResult, WaitResult, Waits } from "../../define.ts";
+import { refName, type ApprovalResponse, type ReviewResponse, type RoutineResult, type SessionResult, type SignalDef, type TopicDef, type WaitResult, type Waits } from "../../define.ts";
 import { parseDuration, type Duration } from "../../duration.ts";
 import { field, isRecord, toJson, type Json } from "../../json.ts";
 import type { EventRecord } from "../../model.ts";
@@ -16,14 +16,18 @@ export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
     return waits.park(env, journal.nextKey("wait", name), kind, spec, opts);
   };
   return {
-    event: async <P>(topic: string, options: { where?: Json; timeout?: Duration; after?: number } = {}) => {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- implements both overloads, calls neither
+    event: async <P>(ref: string | TopicDef<P, unknown>, options: { where?: unknown; timeout?: Duration; after?: number } = {}) => {
+      const topic = refName(ref);
       if (!d.registry.topics.has(topic)) throw new Error(`unknown topic: ${topic}`);
-      const spec = { topic, where: options.where ?? null };
+      // Erase the handle's filter type at the stored wait boundary, just like its topic.
+      const spec = { topic, where: (options.where ?? null) as Json };
       const since = options.after === undefined ? {} : { sinceSeq: options.after };
       return timed<EventRecord & { payload: P }>(await park("event", topic, spec, { topic, dueAt: timeoutAt(options.timeout), ...since }));
     },
-    signal: async <T>(name: string, options: { timeout?: Duration; schema?: z.ZodType<T> } = {}): Promise<WaitResult<T>> => {
-      const schema = options.schema;
+    signal: async <T>(ref: string | SignalDef<T>, options: { timeout?: Duration; schema?: z.ZodType<T> } = {}): Promise<WaitResult<T>> => {
+      const name = refName(ref);
+      const schema = typeof ref === "string" ? options.schema : ref.schema;
       const spec = toJson({
         topic: "routine.signal",
         where: { routineId: record.id, name },

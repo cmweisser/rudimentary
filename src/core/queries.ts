@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AnyWorkflow } from "./define.ts";
+import { emitNames, type AnyWorkflow } from "./define.ts";
 import type { RoutineRecord } from "./model.ts";
 import type { Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
@@ -219,7 +219,7 @@ export class Queries {
       config: j.config,
       configSchema: jsonSchema(j.job.config),
       /** Topics it declares; null when the job does not say. `job.failed` comes on top, from the scheduler. */
-      emits: j.job.emits ? [...j.job.emits] : null,
+      emits: j.job.emits ? emitNames(j.job) : null,
       ...pick(schedules.get(`job:${j.name}`)),
     }));
     const triggers = [...this.registry.triggers.values()].map((t) => ({
@@ -247,11 +247,11 @@ export class Queries {
     for (const t of ["routine.started", "routine.transition", "routine.finished", "session.ended"]) add(emitters, t, { kind: "engine", name: "engine" });
     add(emitters, "routine.signal", { kind: "engine", name: "agents, CLI and dashboard" });
     for (const j of this.registry.jobs.values()) {
-      for (const t of j.job.emits ?? []) add(emitters, t, { kind: "job", name: j.name });
+      for (const t of emitNames(j.job)) add(emitters, t, { kind: "job", name: j.name });
       add(emitters, "job.failed", { kind: "job", name: j.name });
     }
     for (const w of this.registry.workflows.values()) {
-      for (const t of w.emits ?? []) add(emitters, t, { kind: "workflow", name: w.name });
+      for (const t of emitNames(w)) add(emitters, t, { kind: "workflow", name: w.name });
       for (const h of w.on ?? []) add(consumers, h.event, { kind: "workflow", name: w.name });
     }
     for (const t of this.registry.triggers.values()) {
@@ -301,7 +301,7 @@ export function describeWorkflow(w: AnyWorkflow) {
     spaces: w.spaces ? [...w.spaces] : null,
     input: jsonSchema(w.input),
     data: w.data ? jsonSchema(w.data) : null,
-    emits: w.emits ? [...w.emits] : null,
+    emits: w.emits ? emitNames(w) : null,
     handlers: (w.on ?? []).map((h) => ({
       event: h.event,
       where: typeof h.where === "function" ? "(code)" : (h.where ?? null),
