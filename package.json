@@ -14,7 +14,8 @@
   "exports": {
     "./sdk": "./src/sdk/index.ts",
     "./modules/*": "./src/modules/*/index.ts",
-    "./testing": "./src/app/testing.ts"
+    "./testing": "./src/app/testing.ts",
+    "./testing/contracts": "./src/app/explore.ts"
   },
   "scripts": {
     "start": "node src/app/cli.ts start",
