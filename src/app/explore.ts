@@ -38,6 +38,12 @@ export interface ExploreOptions {
   maxDepth?: number;
   /** Files the state finds (by path); what it writes goes into a copy per path. */
   files?: Record<string, string>;
+  /**
+   * An installation's config, for its topics, pools, spaces and wait
+   * providers. Its workflows, jobs, triggers and runners are left out: the
+   * explorer supplies the workflow, stubs and a fake runner, and nothing polls.
+   */
+  config?: Partial<Config>;
 }
 
 export type PathOutcome =
@@ -172,7 +178,15 @@ function diff(base: Record<string, Json>, data: Json): Json {
 }
 
 /** Run one path: `prefix` picks the option at each branch point (0 past its end). */
-async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Required<Omit<ExploreOptions, "states" | "files">> & { files: Record<string, string> }) {
+type Resolved = Required<Omit<ExploreOptions, "states" | "files" | "config">> & { files: Record<string, string>; config: Partial<Config> };
+
+function configFor(def: AnyWorkflow, o: Resolved): Config {
+  const stubs = o.children.map((c) => stubFor(c, o.faults));
+  const kept = (o.config.modules ?? []).map((m) => ({ ...m, workflows: [], jobs: [], runners: [] }));
+  return { ...o.config, jobs: [], triggers: [], modules: [...kept, defineModule({ name: "explore", workflows: [def, ...stubs] })], defaultRunner: "fake" };
+}
+
+async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Resolved) {
   const choices: { arity: number; pick: number }[] = [];
   const steps: string[] = [];
   const choose = (p: Point): Option => {
@@ -186,14 +200,12 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Req
 
   const start = choose({ label: "entry", options: entries(def, state) }) as Entry;
   const runner = new FakeRunner();
-  const stubs = o.children.map((c) => stubFor(c, o.faults));
-  const config = { modules: [defineModule({ name: "explore", workflows: [def, ...stubs] })], defaultRunner: "fake" } as unknown as Config;
-  const rt = testRuntime(config, { tickMs: 5, sessionPollMs: 5, adapters: { runners: [runner], fs: memoryFs(o.files), exec: new FakeExec() } });
+  const rt = testRuntime(configFor(def, o), { tickMs: 5, sessionPollMs: 5, adapters: { runners: [runner], fs: memoryFs(o.files), exec: new FakeExec() } });
   const now = Date.now();
   rt.store.routines.insert({
     id: ROUTINE, workflow: def.name, key: null, title: `explore ${state}`, status: "active", state, visit: 1,
     input: start.input, data: start.data, progress: null, control: { step: false, breakpoints: [] },
-    attempts: 0, error: null, priority: 0, parentId: null, space: null, createdAt: now, updatedAt: now,
+    attempts: 0, error: null, priority: 0, parentId: null, space: def.spaces?.find((x) => x !== null) ?? null, createdAt: now, updatedAt: now,
   });
   rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: "__seq", result: rt.store.events.lastSeq(), at: now });
   rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: VERSION_KEY, result: versionOf(def), at: now });
@@ -338,7 +350,7 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Req
 }
 
 export async function exploreState(def: AnyWorkflow, state: string, opts: ExploreOptions = {}): Promise<StateReport> {
-  const o = { children: opts.children ?? [], faults: opts.faults ?? false, maxPaths: opts.maxPaths ?? 64, maxDepth: opts.maxDepth ?? 24, files: opts.files ?? {} };
+  const o: Resolved = { children: opts.children ?? [], faults: opts.faults ?? false, maxPaths: opts.maxPaths ?? 64, maxDepth: opts.maxDepth ?? 24, files: opts.files ?? {}, config: opts.config ?? {} };
   const st = def.states[state];
   if (!st) throw new Error(`unknown state ${state}`);
   for (const w of new Set(Object.values(def.states).flatMap((s) => (s.contract?.fanOut ? [s.contract.fanOut.workflow] : [])))) {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AgentStart, RetryPolicy, RoutineResult, StateContext, StateDef, StateManifest, Transition, Uses, WorkflowRef } from "./define.ts";
 import { toJson, type Json } from "./json.ts";
 import { joinPrompts } from "./prompt.ts";
+import { critiqueLoop, LOOP_OUTCOMES, type CritiqueLoopDef, type LoopOutcome, type LoopRecord } from "./loop.ts";
 import { agentTurn, type CrashRetry } from "./turns.ts";
 import type { Duration } from "./duration.ts";
 
@@ -50,8 +51,14 @@ export interface Contract<S extends string, I, D, E extends string> {
   exits: Record<E, ExitDef<S>>;
 }
 
+/**
+ * The context without `go`: what helper functions shared between states
+ * should take, so both a contracted state's `ctx` and a plain one fit.
+ */
+export type StateView<S extends string, I, D> = Omit<StateContext<S, I, D>, "go">;
+
 /** The context a contracted state's code gets: `exit` instead of `go`, and reads, writes and exits checked. */
-export type ContractContext<S extends string, I, D, E extends string> = Omit<StateContext<S, I, D>, "go"> & {
+export type ContractContext<S extends string, I, D, E extends string> = StateView<S, I, D> & {
   /** Leave through a declared exit. Its `ensures` is checked against the data first. */
   exit(name: E, reason?: string): Transition<S>;
 };
@@ -103,7 +110,7 @@ function guarded<T>(obj: T, allowed: ReadonlySet<string>, what: string, state: s
  * wrapped context and `check`, which the block calls on the transition the
  * code returned, to make sure it came from `exit`.
  */
-function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, I, D>, c: Contract<S, I, D, E>, state: string) {
+function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, I, D>, c: Contract<S, I, D, E>, state: string, goAs?: (reason: string | undefined) => E | undefined) {
   const reads = c.reads ?? [];
   const writes = new Set<string>(c.writes ?? []);
   const inputKeys = new Set(reads.filter((k) => k.startsWith("input.")).map((k) => k.slice(6)));
@@ -131,7 +138,9 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
       if (p === "data") return guarded(t.data, dataKeys, "data", state);
       if (p === "patch") return patch;
       if (p === "exit") return exit;
-      if (p === "go") return () => {
+      if (p === "go") return (_to: S, reason?: string) => {
+        const name = goAs?.(reason);
+        if (name !== undefined) return exit(name, reason);
         throw new ContractViolation(`state ${state} calls ctx.go; a contracted state leaves with ctx.exit`);
       };
       const v = Reflect.get(t, p, t) as unknown;
@@ -151,13 +160,14 @@ function finish<S extends string, I, D, E extends string>(
   common: Common<I, D>,
   body: (ctx: ContractContext<S, I, D, E>, raw: StateContext<S, I, D>) => Promise<Transition<S>>,
   extra: Partial<StateManifest> = {},
+  goAs?: (reason: string | undefined) => E | undefined,
 ): StateDef<S, I, D> {
   const next = [...new Set(Object.values<ExitDef<S>>(c.exits).map((x) => x.to))];
   const def: StateDef<S, I, D> = {
     next,
     contract: { ...manifestOf(kind, c), ...extra },
     async run(raw) {
-      const { ctx, check } = enforce(raw, c, raw.routine.state);
+      const { ctx, check } = enforce(raw, c, raw.routine.state, goAs);
       return check(await body(ctx, raw));
     },
   };
@@ -309,5 +319,47 @@ export function blocks<S extends string, I, D>() {
     );
   }
 
-  return { state, agentStep, decision, fanOut };
+  /**
+   * A critique loop (maker ⇄ checker, `critiqueLoop`) with a contract. Its
+   * exits are its outcomes: approve, reject and stalled. The maker's and
+   * checker's prompt functions and `onFinish` get the checked context.
+   */
+  function loop(
+    def: Omit<CritiqueLoopDef<S, I, D>, "on" | "onFinish"> & {
+      contract: Omit<Contract<S, I, D, LoopOutcome>, "exits"> & { exits: Record<LoopOutcome, ExitDef<S>> };
+      onFinish?: (ctx: Ctx<LoopOutcome>, record: LoopRecord, ref: Parameters<NonNullable<CritiqueLoopDef<S, I, D>["onFinish"]>>[2]) => Promise<void> | void;
+    },
+  ): StateDef<S, I, D> {
+    const { contract, onFinish, ...rest } = def;
+    const on = Object.fromEntries(LOOP_OUTCOMES.map((o) => [o, contract.exits[o].to])) as Record<LoopOutcome, S>;
+    const inner = critiqueLoop<I, D>({
+      ...(rest as unknown as CritiqueLoopDef<string, I, D>),
+      on,
+      ...(onFinish ? { onFinish: onFinish as unknown as NonNullable<CritiqueLoopDef<string, I, D>["onFinish"]> } : {}),
+    }) as unknown as StateDef<S, I, D>;
+    const run = inner.run;
+    if (!run) throw new Error(`loop ${def.name}: critiqueLoop returned a state without run`);
+    // critiqueLoop leaves with ctx.go(on[outcome], "<name>: <outcome>"); that becomes the outcome's exit.
+    const prefix = `${def.name}: `;
+    const goAs = (reason: string | undefined) => {
+      const o = reason?.startsWith(prefix) ? reason.slice(prefix.length) : undefined;
+      return LOOP_OUTCOMES.find((x) => x === o);
+    };
+    const common: Common<I, D> = { ...(inner.title === undefined ? {} : { title: inner.title }), ...(inner.description === undefined ? {} : { description: inner.description }) };
+    if (def.retry) common.retry = def.retry;
+    if (def.uses) common.uses = def.uses;
+    const st = finish("loop", contract, common, async (ctx) => (await run(ctx as unknown as StateContext<S, I, D>)) as Transition<S>, { loop: { name: def.name, maxRounds: def.maxRounds } }, goAs);
+    if (inner.sessionUses) st.sessionUses = inner.sessionUses;
+    if (def.guard) {
+      const own = def.guard;
+      const req = st.guard;
+      st.guard = async (ctx) => {
+        const first = req ? await req(ctx) : true;
+        return first === true ? own(ctx) : first;
+      };
+    }
+    return st;
+  }
+
+  return { state, agentStep, decision, fanOut, loop };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { b, contractResearch, Data, hasCriteria, hasLanes, Input, researchLane, ScopeOut, states } from "../examples/contract-research.ts";
 import { exploreState, exploreWorkflow, formatReport, type ExploreOptions, type StateReport } from "../src/app/explore.ts";
 import type { AnyWorkflow } from "../src/core/define.ts";
-import { defineWorkflow, z } from "../src/sdk/index.ts";
+import { blocks, defineWorkflow, z } from "../src/sdk/index.ts";
 
 const wf = (w: unknown) => w as AnyWorkflow;
 const opts: ExploreOptions = { children: [wf(researchLane)] };
@@ -129,4 +129,40 @@ describe("mutants: each planted bug is found", () => {
     // @ts-expect-error every option says what happens
     b.decision({ title: "t", reason: () => "r", options: { ok: { to: "done" } } });
   });
+});
+
+describe("loop: a critique loop with a contract", () => {
+  type S = "draft" | "done" | "ask";
+  const LoopData = z.object({ note: z.string().default("") });
+  const lb = blocks<S, { task: string }, z.infer<typeof LoopData>>();
+  const flow = (onFinish: Parameters<typeof lb.loop>[0]["onFinish"]) =>
+    wf(defineWorkflow({
+      name: "loopy",
+      input: z.object({ task: z.string() }),
+      data: LoopData,
+      initial: "draft",
+      states: {
+        draft: lb.loop({
+          name: "draft",
+          maxRounds: 1,
+          contract: { reads: ["input.task"], writes: ["note"], exits: { approve: { to: "done", label: "approved" }, reject: { to: "ask", label: "rejected" }, stalled: { to: "ask", label: "stalled" } } },
+          maker: (ctx) => ({ profile: "claude", prompt: () => `do ${ctx.input.task}` }),
+          checker: () => ({ profile: "claude", prompt: () => "check" }),
+          ...(onFinish ? { onFinish } : {}),
+        }),
+        done: { terminal: true },
+        ask: { terminal: true },
+      },
+    }));
+
+  it("every outcome is an exit, and the explorer reaches all three", async () => {
+    const r = await exploreState(flow(async (ctx, rec) => ctx.patch({ note: rec.outcome })), "draft");
+    expect(formatReport([r])).not.toContain("✗");
+    expect(Object.keys(r.taken).sort()).toEqual(["approve", "reject", "stalled"]);
+  }, 60_000);
+
+  it("onFinish gets the checked context", async () => {
+    const r = await exploreState(flow(async (ctx) => ctx.patch({ note: "x", other: 1 } as never)), "draft");
+    expect(messages(r)).toContain("writes data.other");
+  }, 60_000);
 });

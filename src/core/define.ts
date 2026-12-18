@@ -63,7 +63,7 @@ export interface StateDef<S extends string, I, D> {
 
 /** A state's contract as plain data: what the dashboard draws and the contract explorer reads. */
 export interface StateManifest {
-  kind: "state" | "agent" | "decision" | "fanOut";
+  kind: "state" | "agent" | "decision" | "fanOut" | "loop";
   reads: string[];
   writes: string[];
   /** JSON Schema of what the data must hold on entry, or null. */
@@ -72,6 +72,7 @@ export interface StateManifest {
   agent?: { role: string; output: Json };
   decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
   fanOut?: { workflow: string; result: Json };
+  loop?: { name: string; maxRounds: number };
 }
 
 /** Pool names, fixed or computed from the routine (e.g. `agents/${ctx.input.workspace}`). */
