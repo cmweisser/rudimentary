@@ -15,7 +15,7 @@ described here.
 Contents: [Building blocks](#building-blocks) ·
 [Workflows](#workflows) · [The state context](#the-state-context-ctx) ·
 [Waits](#waits) · [Forms and reviews](#forms-and-reviews) ·
-[Agents](#agents) · [Pools](#pools-concurrency-and-rate-limits) ·
+[Agents](#agents) · [State contracts](#state-contracts) · [Pools](#pools-concurrency-and-rate-limits) ·
 [Event handlers](#event-handlers) · [Child routines](#child-routines) ·
 [Durability rules](#durability-rules) ·
 [Topics and events](#topics-and-events) · [Triggers](#triggers) ·
@@ -73,6 +73,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `title`, `description` | `string?` | shown in the UI |
 | `input` | `z.ZodType<I>` | the start input; rejected with 400 / an error if it does not match |
 | `data` | `z.ZodType<D>?` | the routine's own state; checked on every `patch`. Defaults apply, so `z.array(...).default([])` starts empty |
+| `result` | `z.ZodType?` | what a finished routine's data holds, for the routines that start it. The [contract explorer](#testing-workflows) stands in for the workflow with a stub that returns samples of it |
 | `initial` | `S` | |
 | `states` | `{ [K in S]: StateDef }` | |
 | `titleOf` | `(input: I) => string` | |
@@ -95,6 +96,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `onExit` | `(ctx) => void` | once per visit, when the workflow itself moves on. Manual moves from the UI skip it, because the visit they abandon may be half done |
 | `retry` | `RetryPolicy?` | overrides the workflow's |
 | `uses` | `Uses<I, D>?` | pool slots held while in this state; the routine queues for them before `onEnter` |
+| `contract` | `StateManifest?` | the state's declared contract as data; set by the [building blocks](#state-contracts), served on the workflow, read by the explorer |
 
 A **visit** is one stay in a state. Entering a state increments
 `ctx.routine.visit`; coming back to a state later is a new visit, so its steps
@@ -770,6 +772,63 @@ A model that is not available (with no fallback) fails the routine at once,
 as for any agent start. The loop is durable like any state: after a restart it
 replays to where it was without starting a turn twice.
 
+## State contracts
+
+A state built with the blocks declares its **contract**: what it reads, what it
+writes, what must hold when it is entered, and every way it can leave, each
+with what holds then. The code stays code; the contract is data the platform
+can check, draw and test.
+
+```ts
+import { blocks, defineWorkflow, z } from "rudimentary/sdk";
+
+type State = "scope" | "lanes" | "scopeDecision" | "dropped";
+const { state, agentStep, decision, fanOut } = blocks<State, Input, Data>();
+
+scope: agentStep({
+  role: "scoper",
+  output: z.object({ verdict: z.enum(["clear", "unclear"]), criteria: z.array(z.string()), note: z.string() }),
+  contract: {
+    reads: ["input.question", "data.feedback"],
+    writes: ["criteria", "scopeNote"],
+    exits: {
+      ready:   { to: "lanes", label: "criteria to research", ensures: z.object({ criteria: z.array(z.string()).min(1) }) },
+      unclear: { to: "scopeDecision", label: "the scoper could not settle them" },
+    },
+  },
+  agent: (ctx) => ({ profile: "claude", mode: "batch", prompt: `Settle the criteria for ${ctx.input.question}` }),
+  then: (out) => out?.verdict === "clear" && out.criteria.length
+    ? { exit: "ready", patch: { criteria: out.criteria } }
+    : { exit: "unclear", patch: { scopeNote: out?.note || "no result" } },
+}),
+```
+
+| block | what it is | its contract adds |
+|---|---|---|
+| `state({ contract, run })` | any code: the escape hatch. `run` gets `ctx.exit(name, reason?)` instead of `ctx.go` | — |
+| `agentStep({ contract, role, output, agent, then })` | one agent turn with a typed result (`agentTurn` underneath); `then(result \| null, ctx)` picks the exit and the patch | the role and the output schema |
+| `decision({ title, reason, evidence?, options, commentTo?, contract? })` | a question only a person can answer. Every option is an exit and must say what happens (`consequence`); `reason` is required and may not be empty; the comment goes to `commentTo` | the options with their consequences |
+| `fanOut({ contract, workflow, result, items, then })` | one child routine per item, side by side, all awaited (failures included); `then` gets each child's parsed `result` (null when it failed or does not match) | the child workflow and its result schema |
+
+`blocks<S, I, D>()` types every block for one workflow, so exit targets,
+`reads` (`"input.x"` / `"data.y"`) and `writes` are checked by the compiler.
+
+**`Contract`**: `{ reads?, writes?, requires?, exits }`. `ExitDef` is
+`{ to, label, ensures? }`; `ExitChoice` is what `then` returns:
+`{ exit, patch?, reason? }`. `ReadKey` is the type of a `reads` entry;
+`ContractContext` is the `ctx` a block's functions get.
+
+What is enforced while the state runs (a breach throws `ContractViolation`,
+whose message starts with `contract:`, and the state fails like any error):
+
+- reading an `input` or `data` field not in `reads` (fields in `writes` may be read);
+- patching a field not in `writes`;
+- leaving through an exit not declared, by `ctx.go`, or with data that does not satisfy the exit's `ensures`;
+- entering a state whose `requires` does not hold: `requires` is the state's `guard`.
+
+The contract is on `StateDef.contract` as a `StateManifest` (JSON Schemas
+instead of zod), and on `GET /api/workflows` with each state.
+
 ## Artifacts
 
 An artifact is a named, versioned text kept with the routine: a critique, a
@@ -1327,6 +1386,36 @@ rt.engine.answer(itemId, { decision: "approve" }, "test");                // wha
 `testRuntime` uses an in-memory database, a 20 ms tick, no notifications, and
 the `FakeRunner` as default runner. `FakeExec.calls` records every command.
 
+### The contract explorer
+
+For states built from [blocks](#state-contracts), `rudimentary/testing/contracts`
+writes the tests itself. It starts a routine *in* each state, with input and
+data sampled from the schemas and the state's `requires`, and answers every
+wait from what the wait records: an agent turn's result schema, a decision's
+options, a form's schema, a child workflow's `result`. Each place with more
+than one answer is a branch; it walks them all, depth first.
+
+```ts
+import { exploreState, formatReport } from "rudimentary/testing/contracts";
+
+for (const name of ["intake", "scope", "lanes", "laneDecision"]) {
+  it(name, async () => {
+    const r = await exploreState(flow, name, { children: [lane] });
+    expect(formatReport([r])).not.toContain("✗");   // the report lists each failing path, step by step
+  });
+}
+```
+
+A path fails on a contract violation, any other error, or getting stuck; a
+declared exit no path takes is reported as unreached. Samples are one per
+branch code is likely to switch on (each enum value, empty and non-empty
+arrays, an optional field left out and put in), not random data. Options:
+`children` (workflows a `fanOut` starts, stood in for by stubs), `faults`
+(also crashed sessions, timeouts and failed children), `maxPaths` (64),
+`maxDepth` (24), `files` (what the in-memory file system holds).
+`exploreWorkflow` runs every non-terminal state; `clean(reports)` is true
+when nothing failed and every exit was taken.
+
 ## Type index
 
 Types exported from `rudimentary/sdk`, for annotations:
@@ -1341,6 +1430,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `AgentStart`, `AgentSpec`, `AgentRunner`, `SessionStatus`, `SessionUsage`, `TurnSpec`, `TurnResult`, `CrashRetry`, `ModelChoice` | [Agents](#agents), [Runners](#runners) |
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
 | `LoopExecution`, `ExecutionBudget` | [Pool-aware execution](#critique-loops) |
+| `Contract`, `ContractContext`, `ExitDef`, `ExitChoice`, `ReadKey`, `StateManifest` | [State contracts](#state-contracts) |
 | `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue`, `PromptInput`, `Prompt`, `PromptPart`, `PartValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
@@ -1354,5 +1444,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineSignal`, `workflowRef`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `renderParts`, `joinPrompts`, `promptText`, `promptParts`, `isPrompt`, `critiqueLoop`, `critiqueSource`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `renderParts`, `joinPrompts`, `promptText`, `promptParts`, `isPrompt`, `critiqueLoop`, `critiqueSource`, `loopRecord`, `blocks`, `ModelUnavailableError` and `ContractViolation` (classes), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

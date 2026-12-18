@@ -73,11 +73,11 @@ type I = z.infer<typeof Input>;
 type D = z.infer<typeof Data>;
 export const b = blocks<State, I, D>();
 
-const ScopeOut = z.object({ verdict: z.enum(["clear", "unclear"]), criteria: z.array(z.string().min(1)), note: z.string() });
+export const ScopeOut = z.object({ verdict: z.enum(["clear", "unclear"]), criteria: z.array(z.string().min(1)), note: z.string() });
 export const hasCriteria = z.object({ criteria: z.array(z.string()).min(1) });
-const hasLanes = z.object({ lanes: z.array(LaneResult).min(1) });
+export const hasLanes = z.object({ lanes: z.array(LaneResult).min(1) });
 /** What a lane decision needs: something to decide about, and the criteria a retry runs on. */
-const shortfall = hasLanes.extend(hasCriteria.shape).refine((d) => d.lanes.some((l) => l.verdict !== "approve"), { message: "no lane falls short", path: ["lanes"] });
+const shortfall = hasLanes.extend(hasCriteria.shape).refine((d) => d.lanes.some((l) => l.verdict !== "approve"), { error: "no lane falls short", path: ["lanes"] });
 
 export const states = {
   intake: b.state({

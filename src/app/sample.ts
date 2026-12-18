@@ -37,7 +37,10 @@ function gen(s: Json, depth: number): Json[] {
   if (Array.isArray(branches)) return withDefault(branches.flatMap((b) => gen(b, depth + 1)));
   if (Array.isArray(s["allOf"]) && s["allOf"].length) return gen(s["allOf"][0] ?? null, depth + 1);
   const type = s["type"];
-  if (Array.isArray(type)) return withDefault(type.flatMap((t) => gen({ ...s, type: t, default: undefined } as unknown as Json, depth + 1)).filter((v) => v !== undefined));
+  if (Array.isArray(type)) {
+    const rest = Object.fromEntries(Object.entries(s).filter(([k]) => k !== "default"));
+    return withDefault(type.flatMap((t) => gen({ ...rest, type: t }, depth + 1)));
+  }
   switch (type) {
     case "string": {
       const min = typeof s["minLength"] === "number" ? s["minLength"] : 1;

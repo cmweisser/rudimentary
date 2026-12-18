@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { defineModule, defineWorkflow, type AnyWorkflow, type Config, type StateContext } from "../core/define.ts";
+import { defineModule, defineSignal, defineWorkflow, type AnyWorkflow, type Config, type StateContext } from "../core/define.ts";
 import { field, isRecord, type Json } from "../core/json.ts";
 import type { WaitRecord } from "../core/model.ts";
 import { versionOf, VERSION_KEY } from "../core/replay.ts";
@@ -73,7 +73,7 @@ function sleep(ms: number) {
 }
 
 function short(v: Json, max = 90): string {
-  const s = JSON.stringify(v) ?? "null";
+  const s = JSON.stringify(v);
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
@@ -86,7 +86,7 @@ function memoryFs(initial: Record<string, string>): FileSystem {
       files.set(p, t);
       return Promise.resolve();
     },
-  } as FileSystem;
+  };
 }
 
 function stubFor(w: AnyWorkflow, faults: boolean): AnyWorkflow {
@@ -102,7 +102,7 @@ function stubFor(w: AnyWorkflow, faults: boolean): AnyWorkflow {
       run: {
         next: ["done"],
         async run(ctx) {
-          const v = await ctx.wait.signal("result", { schema });
+          const v = await ctx.wait.signal(defineSignal({ name: "result", schema }));
           if (v.timedOut) throw new Error("timed out");
           const value = v.value as Record<string, unknown>;
           if (value["explorerFail"] === true) throw new Error("child failed (explorer)");
@@ -181,7 +181,7 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Req
     attempts: 0, error: null, priority: 0, parentId: null, space: null, createdAt: now, updatedAt: now,
   });
   rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: "__seq", result: rt.store.events.lastSeq(), at: now });
-  rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: VERSION_KEY, result: versionOf(def) as unknown as Json, at: now });
+  rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: VERSION_KEY, result: versionOf(def), at: now });
   rt.store.history.append({ routineId: ROUTINE, at: now, kind: "start", from: null, to: state, message: "explore", by: "explore" }, start.data);
 
   const snapshot = () =>
@@ -290,7 +290,7 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Req
       const r = rt.store.routines.get(ROUTINE);
       if (!r) throw new Error("routine vanished");
       if (r.status === "failed" || (r.status === "active" && r.attempts > 0 && r.error)) {
-        const msg = String(r.error ?? "failed");
+        const msg = r.error ?? "failed";
         outcome = /contract: |guard of .* refused/.test(msg) ? { kind: "violation", message: msg } : { kind: "error", message: msg };
         break;
       }
@@ -329,6 +329,10 @@ export async function exploreState(def: AnyWorkflow, state: string, opts: Explor
     if (!o.children.some((c) => c.name === w)) throw new Error(`${def.name} starts ${w} (fanOut); pass it in children`);
   }
   const paths: PathResult[] = [];
+  if (!entries(def, state).length) {
+    const failure: PathResult = { steps: [], outcome: { kind: "error", message: "no way in: no sampled input and data satisfy the schemas and this state's requires" } };
+    return { state, contracted: Boolean(st.contract) || !st.run, paths: [failure], taken: {}, unreached: [], failures: [failure], incomplete: false };
+  }
   const todo: number[][] = [[]];
   let incomplete = false;
   while (todo.length) {

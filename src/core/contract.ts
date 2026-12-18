@@ -82,7 +82,7 @@ function manifestOf<S extends string, I, D, E extends string>(kind: StateManifes
     reads: [...(c.reads ?? [])],
     writes: [...(c.writes ?? [])],
     requires: schemaJson(c.requires),
-    exits: (Object.entries(c.exits) as [string, ExitDef<S>][]).map(([name, x]) => ({ name, to: x.to, label: x.label, ensures: schemaJson(x.ensures) })),
+    exits: Object.entries<ExitDef<S>>(c.exits).map(([name, x]) => ({ name, to: x.to, label: x.label, ensures: schemaJson(x.ensures) })),
   };
 }
 
@@ -152,7 +152,7 @@ function finish<S extends string, I, D, E extends string>(
   body: (ctx: ContractContext<S, I, D, E>, raw: StateContext<S, I, D>) => Promise<Transition<S>>,
   extra: Partial<StateManifest> = {},
 ): StateDef<S, I, D> {
-  const next = [...new Set((Object.values(c.exits) as ExitDef<S>[]).map((x) => x.to))];
+  const next = [...new Set(Object.values<ExitDef<S>>(c.exits).map((x) => x.to))];
   const def: StateDef<S, I, D> = {
     next,
     contract: { ...manifestOf(kind, c), ...extra },
@@ -196,7 +196,7 @@ export function blocks<S extends string, I, D>() {
       output: z.ZodType<T>;
       /** The session to start; `description` defaults to the role. */
       agent: (ctx: Ctx<E>) => AgentAsk | Promise<AgentAsk>;
-      then: (out: T | null, ctx: Ctx<E>) => ExitChoice<D, E> | Promise<ExitChoice<D, E>>;
+      then: (out: T | null, ctx: Ctx<E>) => ExitChoice<D, NoInfer<E>> | Promise<ExitChoice<D, NoInfer<E>>>;
       crashRetry?: CrashRetry | false;
       timeout?: Duration;
     },
@@ -275,7 +275,7 @@ export function blocks<S extends string, I, D>() {
       /** What a finished child's data holds: parsed from it, null when it does not match or the child failed. */
       result: z.ZodType<R>;
       items: (ctx: Ctx<E>) => { id: string; title: string; input: CI }[] | Promise<{ id: string; title: string; input: CI }[]>;
-      then: (results: { id: string; title: string; routineId: string; status: RoutineResult["status"]; result: R | null }[], ctx: Ctx<E>) => ExitChoice<D, E> | Promise<ExitChoice<D, E>>;
+      then: (results: { id: string; title: string; routineId: string; status: RoutineResult["status"]; result: R | null }[], ctx: Ctx<E>) => ExitChoice<D, NoInfer<E>> | Promise<ExitChoice<D, NoInfer<E>>>;
     },
   ): StateDef<S, I, D> {
     const name = (def.workflow as unknown as { name: string }).name;
@@ -287,7 +287,7 @@ export function blocks<S extends string, I, D>() {
         const items = await def.items(ctx);
         const ids: string[] = [];
         for (const it of items) {
-          ids.push(await raw.routines.start(def.workflow, { key: `${raw.routine.id}/${it.id}/v${String(raw.routine.visit)}`, title: it.title, owned: true, input: it.input as NoInfer<CI> }));
+          ids.push(await raw.routines.start(def.workflow, { key: `${raw.routine.id}/${it.id}/v${String(raw.routine.visit)}`, title: it.title, owned: true, input: it.input }));
         }
         const done = await Promise.all(ids.map((id) => raw.wait.routine(id, { failures: true })));
         const results = [];
