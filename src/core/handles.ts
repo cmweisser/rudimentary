@@ -15,8 +15,18 @@ export interface SignalDef<T> {
   description?: string;
 }
 
-/** The part of a workflow definition needed to start it, independent of its state types. */
+/**
+ * The part of a workflow definition needed to start it, independent of its
+ * state types. Returned by `defineWorkflow` and `workflowRef`.
+ */
 export interface WorkflowRef<IIn> {
   readonly name: string;
-  readonly input: z.ZodType<unknown, IIn>;
+  readonly input: z.ZodType;
+  /**
+   * Type-only, never set at runtime: what starting the workflow accepts. A
+   * function parameter, so `WorkflowRef<Sent>` takes a workflow whose input
+   * accepts every `Sent`. The schema's input type alone would check the
+   * opposite direction.
+   */
+  readonly "~accepts": (input: IIn) => void;
 }

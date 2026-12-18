@@ -173,6 +173,25 @@ defaults may be omitted. Waiting for an event infers the payload from the
 topic schema's output type. Use JSON-compatible outputs for topic schemas:
 the bus stores and delivers JSON, not JavaScript objects such as `Date`.
 
+A helper that starts workflows it is given can take a
+`WorkflowRef<Sent>`, where `Sent` is the input it starts them with. It
+accepts any workflow whose input accepts every `Sent` (fields it does not
+send may be optional or defaulted), and rejects one that needs more than
+`Sent` has:
+
+```ts
+type LaneStart = { slug: string; instruction: string };
+async function startLane(ctx: StateContext<string, unknown, unknown>, lane: WorkflowRef<LaneStart>, l: LaneStart) {
+  return ctx.routines.start(lane, { input: l });
+}
+```
+
+To start a workflow defined somewhere you cannot import the definition
+from (built inside another module's factory, say), make a reference from its
+name and input schema with `workflowRef(name, schema)`. The input type comes
+from the schema. A hand-built `{ name, input }` object is not a
+`WorkflowRef`: it carries no input type to check against.
+
 Use `defineSignal({ name, schema, description? })` to share a name and a
 schema between `ctx.wait.signal` and `ctx.signalCommand`. The definition
 is not registered; the wait returns the parsed schema output.
@@ -1333,7 +1352,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `SpaceDef`, `SpaceInfo` | [Spaces](#spaces) |
 | `Json`, `Duration`, `ExecResult` | JSON values, `"5m"`-style durations, `{ code, stdout, stderr }` |
 
-Functions: `defineWorkflow`, `defineTopic`, `defineSignal`, `defineJob`, `job`,
+Functions: `defineWorkflow`, `defineTopic`, `defineSignal`, `workflowRef`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
 `renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `renderParts`, `joinPrompts`, `promptText`, `promptParts`, `isPrompt`, `critiqueLoop`, `critiqueSource`, `loopRecord`, `ModelUnavailableError` (a class), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

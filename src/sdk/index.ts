@@ -16,6 +16,7 @@ export {
   pool,
   scheduleTrigger,
   space,
+  workflowRef,
 } from "../core/define.ts";
 export { renderReview, threadRepliesSchema } from "../core/review.ts";
 export { agentQuestion, questionFields, suggest } from "../core/questions.ts";

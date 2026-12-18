@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { Duration } from "./duration.ts";
-import type { SignalDef, TopicDef } from "./handles.ts";
+import type { SignalDef, TopicDef, WorkflowRef } from "./handles.ts";
 import type { Json } from "./json.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord } from "./model.ts";
@@ -117,7 +117,7 @@ export type AnyWorkflow = WorkflowDef<string, unknown, unknown>;
 
 export function defineWorkflow<const S extends string, I, D = Record<string, never>, IIn = I>(
   def: WorkflowDef<S, I, D, IIn>,
-): WorkflowDef<S, I, D, IIn> {
+): WorkflowDef<S, I, D, IIn> & WorkflowRef<IIn> {
   for (const [name, st] of Object.entries<StateDef<S, I, D>>(def.states)) {
     for (const n of st.next ?? []) {
       if (!(n in def.states)) throw new Error(`workflow ${def.name}: state ${name} lists unknown next state ${n}`);
@@ -133,7 +133,17 @@ export function defineWorkflow<const S extends string, I, D = Record<string, nev
       if (!(st in def.states)) throw new Error(`workflow ${def.name}: handler for ${h.event} names unknown state ${st}`);
     }
   }
-  return def;
+  // The input type is a type-only marker on the returned definition; see WorkflowRef.
+  return def as WorkflowDef<S, I, D, IIn> & WorkflowRef<IIn>;
+}
+
+/**
+ * A workflow defined elsewhere, by its name and input schema: enough for
+ * `ctx.routines.start` to check the input without building the workflow.
+ */
+export function workflowRef<IIn>(name: string, input: z.ZodType<unknown, IIn>): WorkflowRef<IIn> {
+  // The input type is a type-only marker; see WorkflowRef.
+  return { name, input } as unknown as WorkflowRef<IIn>;
 }
 
 /* -------------------------------------------------------------------- jobs */

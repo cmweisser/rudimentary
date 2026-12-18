@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { expect, expectTypeOf, it } from "vitest";
 import { testRuntime, until } from "../src/app/testing.ts";
 import {
-  defineJob, defineModule, defineSignal, defineTopic, defineWorkflow, eventTrigger, job, z,
-  type EventRecord, type JobContext, type StateContext, type WaitResult,
+  defineJob, defineModule, defineSignal, defineTopic, defineWorkflow, eventTrigger, job, workflowRef, z,
+  type EventRecord, type JobContext, type StateContext, type WaitResult, type WorkflowRef,
 } from "../src/sdk/index.ts";
 
 const ticketTopic = defineTopic({ name: "t.ticket", schema: z.object({ id: z.string(), status: z.literal("ready") }) });
@@ -54,6 +54,42 @@ it("infers payloads, filters and workflow input from handles", () => {
     void ctx.routines.start(child, { input: {} });
   };
   expectTypeOf(check).toBeFunction();
+});
+
+// A helper that starts workflows it is given: `WorkflowRef<Sent>` must mean "accepts every Sent".
+it("a WorkflowRef parameter takes workflows whose input accepts what the helper sends", () => {
+  type Sent = { n: number; flag: boolean };
+  const startAll = (ctx: StateContext<string, unknown, unknown>, workflow: WorkflowRef<Sent>) =>
+    ctx.routines.start(workflow, { input: { n: 1, flag: true } });
+  const states = { plan: { next: ["done"] as const, run: () => "done" as const }, done: { terminal: true } };
+  // Accepts more than it is sent: flag may be omitted, note is optional.
+  const wider = defineWorkflow({ name: "wider", input: z.object({ n: z.number(), flag: z.boolean().default(false), note: z.string().optional() }), initial: "plan", states });
+  // Needs more than it is sent: every start would fail validation.
+  const narrower = defineWorkflow({ name: "narrower", input: z.object({ n: z.number(), flag: z.boolean(), extra: z.string() }), initial: "plan", states });
+  const check = (ctx: StateContext<string, unknown, unknown>) => {
+    void startAll(ctx, child);
+    void startAll(ctx, wider);
+    // @ts-expect-error the workflow needs `extra`, which the helper never sends
+    void startAll(ctx, narrower);
+  };
+  expectTypeOf(check).toBeFunction();
+});
+
+// A workflow defined elsewhere: its name and input schema, the input type inferred from the schema.
+it("workflowRef infers the input from the schema; a hand-built object is not a ref", () => {
+  const remote = workflowRef("remote", z.object({ n: z.number(), flag: z.boolean().default(false) }));
+  const check = (ctx: StateContext<string, unknown, unknown>) => {
+    void ctx.routines.start(remote, { input: { n: 1 } });
+    // @ts-expect-error n must be a number
+    void ctx.routines.start(remote, { input: { n: "x" } });
+    // @ts-expect-error the annotation must match the schema
+    const wrong: WorkflowRef<{ other: string }> = workflowRef("remote", z.object({ n: z.number() }));
+    // @ts-expect-error a plain object carries no input type; use workflowRef or the definition
+    const plain: WorkflowRef<{ n: number }> = { name: "remote", input: z.object({ n: z.number() }) };
+    return [wrong, plain];
+  };
+  expectTypeOf(check).toBeFunction();
+  expect(remote).toEqual({ name: "remote", input: remote.input });
 });
 
 it("runs the same publish, event wait and child start by handle and by name", async () => {

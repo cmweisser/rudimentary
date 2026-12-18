@@ -14,7 +14,7 @@ export function makeRoutines({ d, record, journal }: VisitEnv, commands: Routine
       await commands.cancel(id, `routine:${record.id}`, reason);
     }),
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- implements both overloads, calls neither
-    start: (ref: string | WorkflowRef<unknown>, req: StartRequest) => {
+    start: (ref: string | WorkflowRef<never>, req: StartRequest) => {
       const workflow = refName(ref);
       return journal.step(`start:${workflow}:${req.key ?? ""}`, () => {
         if (req.space !== undefined && req.space !== record.space) throw new Error(`a routine in ${record.space ?? "global"} cannot start one in ${req.space}`);
