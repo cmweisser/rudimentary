@@ -122,6 +122,21 @@ interface Option {
 interface Point {
   label: string;
   options: Option[];
+  routineId?: string | undefined;
+}
+
+/**
+ * One branch point per step: the options of every wait the first waiting
+ * routine has open, together, so which of them happens first (a late signal
+ * or the retry timer) is a branch too. Waits of different routines are taken
+ * in order; a parent awaits all its children, so their order does not matter.
+ */
+function nextPoint(points: Point[]): Point | undefined {
+  const first = points[0];
+  if (!first) return undefined;
+  const same = points.filter((p) => p.routineId === first.routineId);
+  if (same.length === 1) return first;
+  return { label: same.map((p) => p.label).join(" | "), routineId: first.routineId, options: same.flatMap((p) => p.options.map((o) => ({ ...o, label: `${p.label.split(" · ").pop() ?? ""}: ${o.label}` }))) };
 }
 
 /** Starting points: input samples × data samples that pass the state's `requires`. */
@@ -250,13 +265,14 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Req
           const end = (code: number) => () => runner.end(ref, code);
           const options = sig ? [...signalOptions(sig, end(0)), { label: "ends without sending a result", act: end(0) }] : [{ label: "ends", act: end(0) }];
           if (o.faults) options.push({ label: "crashes (exit 1)", act: end(1) }, ...timeout(w));
-          out.push({ label: `${who(w.routineId)} · agent ${sess?.description ?? ref}`, options });
+          out.push({ label: `${who(w.routineId)} · agent ${sess?.description ?? ref}`, options, routineId: w.routineId });
           break;
         }
         case "approval":
         case "review":
           if (attention) {
             out.push({
+              routineId: w.routineId,
               label: `${who(w.routineId)} · you decide "${attention.title}"`,
               options: attention.options.map((d) => ({ label: d, act: () => rt.engine.answer(attention.id, { decision: d, comment: "explorer comment", threads: [] }, "explore") })),
             });
@@ -266,17 +282,18 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Req
           if (attention) {
             const schema = isRecord(w.spec) ? (w.spec["schema"] ?? null) : null;
             out.push({
+              routineId: w.routineId,
               label: `${who(w.routineId)} · you fill in "${attention.title}"`,
               options: samples(schema, 3).map((v) => ({ label: short(v), act: () => rt.engine.answer(attention.id, { values: v }, "explore") })),
             });
           }
           break;
         case "timer":
-          out.push({ label: `${who(w.routineId)} · timer`, options: [{ label: "fires", act: () => void rt.engine.resolveWait(w.id, null) }] });
+          out.push({ routineId: w.routineId, label: `${who(w.routineId)} · timer`, options: [{ label: "fires", act: () => void rt.engine.resolveWait(w.id, null) }] });
           break;
         default:
-          if (isSignal(w)) out.push({ label: `${who(w.routineId)} · signal`, options: [...signalOptions(w, () => undefined), ...timeout(w)] });
-          else if (w.dueAt !== null) out.push({ label: `${who(w.routineId)} · ${w.kind} ${w.key}`, options: [{ label: "times out", act: () => void rt.engine.resolveWait(w.id, { timedOut: true }) }] });
+          if (isSignal(w)) out.push({ routineId: w.routineId, label: `${who(w.routineId)} · signal`, options: [...signalOptions(w, () => undefined), ...timeout(w)] });
+          else if (w.dueAt !== null) out.push({ routineId: w.routineId, label: `${who(w.routineId)} · ${w.kind} ${w.key}`, options: [{ label: "times out", act: () => void rt.engine.resolveWait(w.id, { timedOut: true }) }] });
       }
     }
     return out;
@@ -300,8 +317,7 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Req
         outcome = { kind: "exit", exit: contracted ? (t?.message.split(":")[0] ?? null) : null, to: t?.to ?? r.state };
         break;
       }
-      const ps = points();
-      const p = ps[0];
+      const p = nextPoint(points());
       if (!p) {
         outcome = { kind: "stuck", waiting: rt.store.waits.pending({}).map((w) => `${who(w.routineId)}: ${w.kind} ${w.key}`) };
         break;

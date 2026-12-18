@@ -4,7 +4,8 @@ import type { Json } from "../core/json.ts";
  * Sample values from a JSON Schema, for the contract explorer: not random
  * data, but one value per *branch* that code is likely to switch on. Every
  * enum value, both booleans, each `anyOf` branch, empty and non-empty arrays,
- * an optional field left out and put in. Object fields vary one at a time
+ * an optional field left out and put in, and every value listed in a schema's
+ * `examples`. Object fields vary one at a time
  * around a base value, so the count grows with the number of branches, not
  * their product.
  */
@@ -30,7 +31,9 @@ function dedupe(vs: Json[], max: number): Json[] {
 
 function gen(s: Json, depth: number): Json[] {
   if (!isObj(s) || depth > 6) return [null];
-  const withDefault = (vs: Json[]): Json[] => ("default" in s ? [s["default"] ?? null, ...vs] : vs);
+  // A default comes first; `examples` (zod: `.meta({ examples: [...] })`) are values the code is known to care about.
+  const examples = Array.isArray(s["examples"]) ? s["examples"] : [];
+  const withDefault = (vs: Json[]): Json[] => [...("default" in s ? [s["default"] ?? null] : []), ...examples, ...vs];
   if ("const" in s) return [s["const"] ?? null];
   if (Array.isArray(s["enum"])) return withDefault(s["enum"]);
   const branches = (s["anyOf"] ?? s["oneOf"]) as Json;
