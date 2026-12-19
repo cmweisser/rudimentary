@@ -541,3 +541,10 @@ button.evidence-link:hover { text-decoration: underline; }
 .ask-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: ask-pulse 1.2s ease-in-out infinite; }
 @keyframes ask-pulse { 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .ask-dot { animation: none; } }
+
+/* The overview tab of a routine. */
+.overview-short { display: flex; flex-direction: column; gap: 6px; }
+.overview-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; }
+.overview-points { list-style: none; margin: 0; padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
+.overview-point { display: flex; flex-direction: column; gap: 3px; padding-left: 10px; border-left: 2px solid var(--line); }
+.overview-point-open { border-left-color: var(--warn); }

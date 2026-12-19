@@ -28,6 +28,7 @@ import { answerKey, clearDraft, pruneAnswerDrafts } from "./drafts.ts";
 import { JsonForm } from "./forms.tsx";
 import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
+import { Overview as RoutineOverview } from "./overview.tsx";
 import { Story } from "./storyview.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
@@ -586,9 +587,36 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
   );
 }
 
+type View = "overview" | "story" | "details";
+const VIEWS: [View, string, string][] = [
+  ["overview", "overview", "where it is and why, and every time it asked you something"],
+  ["story", "story", "each visit: why it came, what its agents did, what it decided, what it changed"],
+  ["details", "state machine & raw data", "the state machine, history, sessions, input, data and journal as they are"],
+];
+/** The tab in the page's URL (`?view=story`), so a link opens the same tab. */
+function viewInUrl(): View {
+  const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  const v = q.get("view");
+  // A link to one visit opens the story there.
+  return v === "story" || v === "details" ? v : q.get("visit") ? "story" : "overview";
+}
+function keepView(v: View) {
+  const [base = "", rest = ""] = location.hash.split("?");
+  const q = new URLSearchParams(rest);
+  if (v === "overview") q.delete("view");
+  else q.set("view", v);
+  const next = q.size ? `${base}?${q.toString()}` : base;
+  if (next !== location.hash) history.replaceState(null, "", next || "#");
+}
+
 function RoutinePage({ id }: { id: string }) {
   const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
-  const [view, setView] = useState<"story" | "details">(() => (location.hash.includes("view=details") ? "details" : "story"));
+  const [view, setView] = useState<View>(viewInUrl);
+  const [goto, setGoto] = useState<number | null>(null);
+  const show = (v: View) => {
+    setView(v);
+    keepView(v);
+  };
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const r = data.routine;
@@ -640,12 +668,11 @@ function RoutinePage({ id }: { id: string }) {
         {r.error && <pre className="error">{r.error}</pre>}
         <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
           <div className="view-switch" role="tablist" aria-label="view">
-            <button role="tab" aria-selected={view === "story"} className={view === "story" ? "on" : ""} onClick={() => setView("story")}>
-              story
-            </button>
-            <button role="tab" aria-selected={view === "details"} className={view === "details" ? "on" : ""} onClick={() => setView("details")} title="the state machine, history, sessions, input, data and journal as they are">
-              state machine &amp; raw data
-            </button>
+            {VIEWS.map(([v, label, hint]) => (
+              <button key={v} role="tab" aria-selected={view === v} className={view === v ? "on" : ""} onClick={() => show(v)} title={hint}>
+                {label}
+              </button>
+            ))}
           </div>
           {r.workflow === "ask" ? (
             <a className="button" href={to(`/ask/${r.id}`)}>
@@ -657,8 +684,17 @@ function RoutinePage({ id }: { id: string }) {
         </div>
       </div>
 
-      {view === "story" ? (
-        <Story d={data} needsYou={needsYou} />
+      {view === "overview" ? (
+        <RoutineOverview
+          d={data}
+          needsYou={needsYou}
+          jump={(visit: number) => {
+            show("story");
+            setGoto(visit);
+          }}
+        />
+      ) : view === "story" ? (
+        <Story d={data} needsYou={needsYou} goto={goto} />
       ) : (
         <>
           <Journey wf={data.workflow} routine={r} history={data.history} />
@@ -783,7 +819,7 @@ function App() {
       <main>
         <SpaceHead />
         {page === "routines" && name ? (
-          <RoutinePage id={name} />
+          <RoutinePage key={name} id={name} />
         ) : page === "routines" ? (
           <RoutinesPage />
         ) : page === "review" && name ? (
