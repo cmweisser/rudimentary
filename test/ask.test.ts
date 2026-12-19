@@ -38,7 +38,7 @@ describe("the ask workflow", () => {
     expect(spec?.prompt).toContain("routine `r1`");
     expect(spec?.prompt).toContain("`INSPECT routine ID`");
     expect(spec?.prompt).toContain("You must not change anything");
-    expect(spec?.prompt).toContain("--data-file answer.json");
+    expect(spec?.prompt).toContain("--data-file answer-1.json");
     // A source that is not a ref is refused, so the agent hears why and can send it again.
     expect(() => rt.engine.signal(id, "turn", { answer: "x", sources: [{ label: "a file", ref: { path: "x.ts" } }] }, "test")).toThrow();
     rt.engine.signal(id, "turn", answer, "test");
@@ -58,6 +58,7 @@ describe("the ask workflow", () => {
     expect(runner.resumed(2)).toBe("s1");
     expect(runner.started[1]?.prompt).toContain("A follow-up question");
     expect(runner.started[1]?.prompt).toContain("And what would fix it?");
+    expect(runner.started[1]?.prompt).toContain("--data-file answer-2.json");
     rt.engine.signal(id, "turn", { answer: "Retry the lane.", sources: [] }, "test");
     runner.end("s2", 0);
     await until(() => turns().length === 2, "second answer");

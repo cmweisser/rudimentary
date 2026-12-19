@@ -149,7 +149,7 @@ You must not change anything. Do not send signals, answer decisions, start, retr
 
 Lead with the direct answer in one to three sentences, then the evidence. Name every source in the text by its label. Say what you checked and what you infer. If you could not find out, say so and what you looked at. Keep it under about 400 words; Markdown.
 
-Write it as JSON to \`answer.json\` in your working directory:
+Write it as JSON to a new file, \`{{file}}\`, in your working directory:
 
 \`\`\`json
 { "answer": "<Markdown>", "sources": [{ "label": "visit #4: lanes", "ref": { "routine": "<id>", "visit": 4 }, "note": "the decision with no failing lane" }] }
@@ -163,7 +163,7 @@ A source's \`ref\` is exactly one of:
 - \`{ "repo": "<repo, e.g. flows>", "sha": "<commit, 7 to 40 hex>", "path": "<file>", "line": <n> }\`
 - \`{ "url": "<https://…>" }\`
 
-Then send it with \`{{signal}} --data-file answer.json\` (that command, not \`--data\`). If it is refused, fix what the error says and send it again.`;
+Then send it with \`{{signal}} --data-file {{file}}\` (that command, not \`--data\`), once. If it is refused, fix what the error says and send it again. Do not notify anyone (no \`ais notify\`): the dashboard shows your answer.`;
 
 const NEXT = `A follow-up question in the same conversation:
 
@@ -171,7 +171,7 @@ const NEXT = `A follow-up question in the same conversation:
 
 {{context}}
 
-The same rules hold: read-only, sources as refs. Write the new answer to \`answer.json\` (replace the old one) and send it with \`{{signal}} --data-file answer.json\`.`;
+The same rules hold: read-only, sources as refs. Write the new answer to a new file, \`{{file}}\` (not an earlier one), and send it once with \`{{signal}} --data-file {{file}}\`. No \`ais notify\`.`;
 
 /** The `ask` workflow. */
 export function askWorkflow(o: AskOptions = {}) {
@@ -207,12 +207,14 @@ export function askWorkflow(o: AskOptions = {}) {
           const last = ctx.data.session;
           const prev = last === null ? null : await ctx.sessions.get(last);
           const resume = prev?.status === "ended" ? prev.id : undefined;
-          const vars = { question: { value: q.question, source: "the person's question" }, context: { value: contextText(q.context), source: "the page they asked from" }, inspect, signal };
+          // A new file per turn: an earlier answer left in place is never sent again by mistake.
+          const file = `answer-${String(ctx.data.turns.length + 1)}.json`;
+          const vars = { question: { value: q.question, source: "the person's question" }, context: { value: contextText(q.context), source: "the page they asked from" }, inspect, signal, file };
           const prompt = renderParts(resume ? "ask: follow-up" : "ask", resume ? NEXT : FIRST, vars);
           const cwd = `${ctx.workDir}/ask`;
           // The agent's working directory: made here, since the agent starts in it.
           await ctx.step("workdir", async () => {
-            await ctx.writeFile(`${cwd}/README.md`, "The ask agent's working directory: its answer.json and scratch files.\n");
+            await ctx.writeFile(`${cwd}/README.md`, "The ask agent's working directory: its answer-N.json files and scratch files.\n");
           });
           return {
             profile: o.profile ?? "claude",

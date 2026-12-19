@@ -535,6 +535,7 @@ button.evidence-link:hover { text-decoration: underline; }
 .ask-turn:last-child { border-bottom: none; }
 .ask-question { align-self: flex-end; max-width: min(46rem, 92%); padding: 8px 12px; border-radius: 12px 12px 2px 12px; background: color-mix(in oklab, var(--accent) 12%, var(--panel)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask-answer.markdown { max-height: none; }
+.card .ask-answer h1, .card .ask-answer h2, .card .ask-answer h3 { font-size: 14px; text-transform: none; letter-spacing: normal; color: var(--text); margin: 12px 0 4px; }
 .ask-failed { border-left: 3px solid var(--warn); }
 .ask-working { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--muted); }
 .ask-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: ask-pulse 1.2s ease-in-out infinite; }
