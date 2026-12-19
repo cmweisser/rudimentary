@@ -32,7 +32,9 @@ export function DecisionView({ card, itemId, routineId }: { card: DecisionCard; 
               return (
                 <li key={i} className="[overflow-wrap:anywhere]">
                   {!t ? (
-                    <Md>{label}</Md>
+                    <span className="inline-block [&_p]:m-0">
+                      <Md>{label}</Md>
+                    </span>
                   ) : "page" in t ? (
                     <a href={to(t.page)}>{label}</a>
                   ) : "href" in t ? (

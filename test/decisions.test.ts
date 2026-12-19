@@ -1,13 +1,13 @@
 import { rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { exploreState, formatReport } from "../src/app/explore.ts";
-import type { AnyWorkflow, Config, WorkflowDef } from "../src/core/define.ts";
+import type { AnyWorkflow, Config } from "../src/core/define.ts";
 import { decisionMarkdown, decisionSpec } from "../src/core/decision.ts";
 import { blocks, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
 import { decisionCard, evidenceTarget } from "../ui/src/decisions.ts";
 import { runtime, tempDir, until } from "./helpers.ts";
 
-const config = (...workflows: WorkflowDef<never, never, never>[]): Config => defineConfig({ modules: [defineModule({ name: "t", workflows })] });
+const config = (...workflows: unknown[]): Config => defineConfig({ modules: [defineModule({ name: "t", workflows: workflows as AnyWorkflow[] })] });
 const wf = (w: unknown) => w as AnyWorkflow;
 
 type S = "ask" | "again" | "done" | "dropped";
@@ -44,7 +44,7 @@ describe("wait.decision", () => {
         again: { terminal: true }, dropped: { terminal: true }, done: { terminal: true },
       },
     });
-    const rt = runtime(config(flow as never));
+    const rt = runtime(config(flow));
     try {
       rt.start();
       const id = rt.engine.start("decide", { input: {} }, "test").routine.id;
@@ -98,7 +98,7 @@ describe("wait.decision", () => {
         again: { terminal: true }, dropped: { terminal: true }, done: { terminal: true },
       },
     });
-    const rt = runtime(config(plain as never, contracted as never));
+    const rt = runtime(config(plain, contracted));
     try {
       rt.start();
       const a = rt.engine.start("plain", { input: {} }, "test").routine.id;
@@ -132,7 +132,7 @@ describe("wait.decision", () => {
           done: { terminal: true },
         },
       });
-    const old = runtime(config(version(false) as never), { dataDir });
+    const old = runtime(config(version(false)), { dataDir });
     let id = "";
     try {
       old.start();
@@ -141,7 +141,7 @@ describe("wait.decision", () => {
     } finally {
       await old.stop();
     }
-    const rt = runtime(config(version(true) as never), { dataDir });
+    const rt = runtime(config(version(true)), { dataDir });
     try {
       rt.start();
       await rt.engine.idle();
@@ -184,7 +184,7 @@ describe("StateDef.retired", () => {
 
   async function parkThenUpgrade(retired: string[] | undefined) {
     const dataDir = tempDir();
-    const old = runtime(config(version(1) as never), { dataDir });
+    const old = runtime(config(version(1)), { dataDir });
     let id = "";
     try {
       old.start();
@@ -193,7 +193,7 @@ describe("StateDef.retired", () => {
     } finally {
       await old.stop();
     }
-    const rt = runtime(config(version(2, retired) as never), { dataDir });
+    const rt = runtime(config(version(2, retired)), { dataDir });
     return { rt, id, cleanup: async () => { await rt.stop(); rmSync(dataDir, { recursive: true, force: true }); } };
   }
 
@@ -268,7 +268,7 @@ describe("decisions in contracts and the explorer", () => {
 describe("the dashboard's card", () => {
   it("reads the card from an approval's spec, and nothing from a plain approval", () => {
     const spec = decisionSpec(card);
-    expect(decisionCard(JSON.parse(JSON.stringify(spec)) as never)).toEqual(spec);
+    expect(decisionCard(JSON.parse(JSON.stringify(spec)))).toEqual(spec);
     expect(decisionCard(null)).toBeNull();
     expect(decisionCard({ document: "plan" })).toBeNull();
   });

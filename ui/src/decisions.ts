@@ -1,4 +1,4 @@
-import type { Json } from "./api.ts";
+// No imports: the tests read this file without the DOM types the rest of the dashboard needs.
 
 /** A link an evidence item points at; mirrors the engine's `EvidenceRef`. */
 export type EvidenceRef = { routine: string } | { document: string; routine?: string; version?: number } | { session: string } | { url: string };
@@ -23,7 +23,7 @@ function refOf(v: unknown): EvidenceRef | null {
 }
 
 /** The card in an approval's spec; null for a plain approval (its body is all there is). */
-export function decisionCard(spec: Json | undefined): DecisionCard | null {
+export function decisionCard(spec: unknown): DecisionCard | null {
   if (!obj(spec) || !str(spec["reason"]) || !Array.isArray(spec["options"])) return null;
   const evidence: unknown[] = Array.isArray(spec["evidence"]) ? spec["evidence"] : [];
   const options: unknown[] = spec["options"];
