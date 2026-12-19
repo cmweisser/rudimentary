@@ -87,6 +87,9 @@ type AgentAsk = Omit<AgentStart, "description" | "prompt"> & { description?: str
 
 export type ExitChoice<D, E extends string> = { exit: E; patch?: Partial<D>; reason?: string };
 
+/** What an `agentStep`'s `then` learns about the turn besides its result: the session (to resume later) and how it ended. */
+export type AgentStepTurn = { session: string; exitCode: number | null; timedOut: boolean };
+
 interface Common<I, D> {
   title?: string;
   description?: string;
@@ -257,7 +260,8 @@ export function blocks<S extends string, I, D>() {
       output: z.ZodType<T>;
       /** The session to start; `description` defaults to the role. */
       agent: (ctx: Ctx<E>) => AgentAsk | Promise<AgentAsk>;
-      then: (out: T | null, ctx: Ctx<E>) => ExitChoice<D, NoInfer<E>> | Promise<ExitChoice<D, NoInfer<E>>>;
+      /** `turn`: the session that ran (to `resume` in a later turn) and how it ended. */
+      then: (out: T | null, ctx: Ctx<E>, turn: AgentStepTurn) => ExitChoice<D, NoInfer<E>> | Promise<ExitChoice<D, NoInfer<E>>>;
       crashRetry?: CrashRetry | false;
       timeout?: Duration;
     },
@@ -277,11 +281,11 @@ export function blocks<S extends string, I, D>() {
           ...(def.crashRetry === undefined ? {} : { crashRetry: def.crashRetry }),
           ...(def.timeout === undefined ? {} : { timeout: def.timeout }),
         });
-        const c = await def.then(res.value, ctx);
+        const c = await def.then(res.value, ctx, { session: res.session, exitCode: res.exitCode, timedOut: "timedOut" in res });
         if (c.patch) await ctx.patch(c.patch);
         return ctx.exit(c.exit, c.reason);
       },
-      { agent: { role: def.role, output: schemaJson(def.output) } },
+      { agent:{ role: def.role, output: schemaJson(def.output) } },
     );
   }
 

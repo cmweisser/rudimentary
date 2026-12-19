@@ -4,6 +4,7 @@ import { type Focus, StateCard, StateChip } from "./contract.tsx";
 import { DataFlow } from "./dataflow.tsx";
 import { contractOf, exitNames, fieldFlow, kindLabel, marksFor } from "./flow.ts";
 import { type Highlight, StateMap } from "./statemap.tsx";
+import { AskLink } from "./ask.tsx";
 
 /**
  * The workflow page's map, with what it lets you open under it: a state's
@@ -118,6 +119,7 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
           data flow <span className="text-xs opacity-75">({fields} fields)</span>
         </button>
         <span className="ml-auto self-center text-xs text-muted">
+          {tab === "flow" && pinned && <AskLink context={{ workflow: wf.name, field: pinned }} className="mr-3" label={`ask about ${pinned}`} />}
           {contracted} of {wf.states.length} states declare a contract
         </span>
       </div>

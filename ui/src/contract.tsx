@@ -5,6 +5,7 @@ import { LatestSessions } from "./latest.tsx";
 import { to } from "./route.ts";
 import { SchemaView, shortType } from "./schema.tsx";
 import { Disclosure } from "./ui.tsx";
+import { AskLink } from "./ask.tsx";
 
 /**
  * A state's card on the workflow page: what it is, what it reads and writes,
@@ -252,6 +253,7 @@ export function StateCard({ wf, name, focus, onClose }: { wf: Workflow; name: st
         <span className="rounded bg-chip px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-muted">{kindLabel(s)}</span>
         {wf.initial === s.name && <span className="text-xs text-muted">· where every routine starts</span>}
         <span className="flex-1" />
+        <AskLink context={{ workflow: wf.name, state: s.name }} className="text-xs" label="ask about this state" />
         <button className="ghost" onClick={onClose}>
           close
         </button>

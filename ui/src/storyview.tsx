@@ -232,7 +232,10 @@ export function Story({ d, needsYou, goto }: { d: RoutineDetail; needsYou: React
   };
   const { list, loaded, error, c, stops, current } = useStory(d, jump);
   useEffect(() => {
-    if (loaded && goto) requestAnimationFrame(() => jump(goto));
+    // From the overview, or a link to one visit (`…/routines/<id>?view=story&visit=4`, an ask's source).
+    const linked = Number(new URLSearchParams(location.hash.split("?")[1] ?? "").get("visit"));
+    const to = goto ?? (Number.isInteger(linked) && linked > 0 ? linked : null);
+    if (loaded && to) requestAnimationFrame(() => jump(to));
     // Only when asked to go somewhere, or once the visits arrive.
   }, [loaded, goto]);
   if (error) return <p className="error">{error}</p>;

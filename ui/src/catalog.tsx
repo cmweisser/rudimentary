@@ -4,6 +4,7 @@ import { RecentEvents } from "./events.tsx";
 import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
 import { WorkflowMap } from "./workflowmap.tsx";
+import { AskLink } from "./ask.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
 import { currentSpace, spaceParam, to, toSpace } from "./route.ts";
 import { SpaceTag, useSpaces } from "./space.tsx";
@@ -121,6 +122,7 @@ export function WorkflowPage({ name }: { name: string }) {
           <span className="muted mono small">{w.name}</span>
           <span className="small">starts in <strong>{w.initial}</strong></span>
           {w.spaces && <span className="small">runs only in <strong>{w.spaces.map((sp) => sp ?? "global").join(", ")}</strong></span>}
+          <AskLink context={{ workflow: w.name }} className="small" label="ask about this workflow" />
         </div>
         {w.description && <p>{w.description}</p>}
       </div>
