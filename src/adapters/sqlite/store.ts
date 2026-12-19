@@ -88,6 +88,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["documents", "visit", "INTEGER"],
   ["documents", "meta", "TEXT NOT NULL DEFAULT '{}'"],
   ["routines", "control", "TEXT NOT NULL DEFAULT 'null'"],
+  ["history", "exit", "TEXT"],
 ];
 
 /** Filled in once, when the column is added, for rows from before it. */
@@ -325,8 +326,8 @@ export class SqliteStore implements Store {
 
   history: Store["history"] = {
     append: (e, data) => {
-      const r = this.db.prepare(`INSERT INTO history (routine_id, at, kind, from_state, to_state, message, by) VALUES (?,?,?,?,?,?,?)`)
-        .run(e.routineId, e.at, e.kind, e.from, e.to, e.message, e.by);
+      const r = this.db.prepare(`INSERT INTO history (routine_id, at, kind, from_state, to_state, message, by, exit) VALUES (?,?,?,?,?,?,?,?)`)
+        .run(e.routineId, e.at, e.kind, e.from, e.to, e.message, e.by, e.exit ?? null);
       if (data !== undefined) this.run(`INSERT INTO history_data (history_id, routine_id, data) VALUES (?,?,?)`, Number(r.lastInsertRowid), e.routineId, j(data));
     },
     data: (routineId) =>
@@ -342,6 +343,7 @@ export class SqliteStore implements Store {
           to: strOrNull(r["to_state"]),
           message: str(r["message"]),
           by: str(r["by"]),
+          exit: strOrNull(r["exit"]),
         }),
       ),
   };

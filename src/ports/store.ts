@@ -35,7 +35,7 @@ export interface Store {
   };
   history: {
     /** `data`: the routine's data as it is at this entry (kept for starts and transitions: what the next state receives). */
-    append(e: Omit<HistoryEntry, "id">, data?: Json): void;
+    append(e: Omit<HistoryEntry, "id" | "exit"> & { exit?: string | null }, data?: Json): void;
     list(routineId: string, limit?: number): HistoryEntry[];
     /** The data kept with a routine's entries, by entry id. Entries from before this was kept have none. */
     data(routineId: string): Map<number, Json>;

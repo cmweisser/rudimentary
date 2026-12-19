@@ -115,7 +115,7 @@ export class RoutineDriver {
           if (isAborted(signal)) return;
           ctx.throwIfReplayDiverged();
         }
-        this.lifecycle.commit(mustGet(this.d, id), outcome.t.to, outcome.t.reason ?? "", "workflow");
+        this.lifecycle.commit(mustGet(this.d, id), outcome.t.to, outcome.t.reason ?? "", "workflow", outcome.t.exit);
       } catch (e) {
         if (isAborted(signal) || e instanceof Cancelled) return;
         if (!(await this.afterFailure(r, def, st, ctx.replayError ?? e, signal))) return;

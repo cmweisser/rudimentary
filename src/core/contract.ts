@@ -146,7 +146,7 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
       const r = x.ensures.safeParse(ctx.data);
       if (!r.success) violate(ctx, `state ${state} leaves through ${name}, which promises:\n${z.prettifyError(r.error)}`);
     }
-    const t = ctx.go(x.to, reason ? `${name}: ${reason}` : name);
+    const t: Transition<S> = { ...ctx.go(x.to, reason ? `${name}: ${reason}` : name), exit: name };
     issued.add(t);
     return t;
   };
