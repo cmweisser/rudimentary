@@ -520,3 +520,6 @@ button.linkish { border: 0; background: none; padding: 0; color: var(--accent); 
 /* Evidence on a decision card that opens in place (a document, a transcript). */
 button.evidence-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-align: left; }
 button.evidence-link:hover { text-decoration: underline; }
+
+/* The map's field legend keeps its height (two lines) whether or not a field is pointed at. */
+.map-legend { min-height: 2rem; overflow-wrap: anywhere; }
