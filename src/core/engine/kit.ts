@@ -22,6 +22,13 @@ export interface EngineDeps {
   signalCommand: (routineId: string, name: string) => string;
   /** A directory for a routine's files, e.g. what its agents write for it. Made when first written to. */
   workDir: (routineId: string) => string;
+  /**
+   * What a contract violation does. "enforce" (the default, and what tests
+   * and the explorer use): the state fails. "warn": it is recorded on the
+   * routine and the state carries on, for production, where a path the tests
+   * never took should not stop a run.
+   */
+  contracts?: "enforce" | "warn";
 }
 
 /** Thrown into a coroutine whose visit was abandoned (moved, retried, cancelled). */
