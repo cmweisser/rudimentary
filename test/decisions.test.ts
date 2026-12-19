@@ -4,6 +4,7 @@ import { exploreState, formatReport } from "../src/app/explore.ts";
 import type { AnyWorkflow, Config, WorkflowDef } from "../src/core/define.ts";
 import { decisionMarkdown, decisionSpec } from "../src/core/decision.ts";
 import { blocks, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
+import { decisionCard, evidenceTarget } from "../ui/src/decisions.ts";
 import { runtime, tempDir, until } from "./helpers.ts";
 
 const config = (...workflows: WorkflowDef<never, never, never>[]): Config => defineConfig({ modules: [defineModule({ name: "t", workflows })] });
@@ -262,4 +263,22 @@ describe("decisions in contracts and the explorer", () => {
     const r = await exploreState(wf(flow(false)), "ask");
     expect(r.failures[0]?.outcome).toMatchObject({ kind: "violation", message: expect.stringContaining('puts up decision "Lane audit failed" with options retry, drop, which its contract\'s decides does not declare') as unknown });
   }, 30_000);
+});
+
+describe("the dashboard's card", () => {
+  it("reads the card from an approval's spec, and nothing from a plain approval", () => {
+    const spec = decisionSpec(card);
+    expect(decisionCard(JSON.parse(JSON.stringify(spec)) as never)).toEqual(spec);
+    expect(decisionCard(null)).toBeNull();
+    expect(decisionCard({ document: "plan" })).toBeNull();
+  });
+
+  it("links each kind of evidence: routines to their page, URLs out, documents and transcripts in place", () => {
+    expect(evidenceTarget({ routine: "abc" }, "me")).toEqual({ page: "/routines/abc" });
+    expect(evidenceTarget({ url: "https://x" }, "me")).toEqual({ href: "https://x" });
+    expect(evidenceTarget({ session: "s1" }, "me")).toEqual({ session: "s1" });
+    expect(evidenceTarget({ document: "plan" }, "me")).toEqual({ document: "plan", routine: "me", version: null });
+    expect(evidenceTarget({ document: "plan", routine: "child", version: 2 }, "me")).toEqual({ document: "plan", routine: "child", version: 2 });
+    expect(evidenceTarget({ document: "plan" }, null)).toBeNull();
+  });
 });

@@ -2,6 +2,8 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { JsonCode, Md } from "./rich.tsx";
 import { waitLabel } from "./waits.ts";
+import { decisionCard } from "./decisions.ts";
+import { DecisionView } from "./decide.tsx";
 import {
   api,
   type About,
@@ -55,6 +57,19 @@ function Title({ text, routineId }: { text: string; routineId: string | undefine
 }
 
 function ApprovalItem({ item }: { item: Attention }) {
+  const card = decisionCard(item.spec);
+  return card ? (
+    <article className="attention">
+      <Head item={item} kind="approval" label="decide" />
+      <DecisionView card={card} itemId={item.id} routineId={item.routineId} />
+    </article>
+  ) : (
+    <PlainApproval item={item} />
+  );
+}
+
+/** An approval without a card (`wait.approval`): its body, and its options as buttons. */
+function PlainApproval({ item }: { item: Attention }) {
   const [comment, setComment] = useState("");
   const [run, error, busy] = useAction();
   return (
