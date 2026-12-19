@@ -15,7 +15,7 @@ import { waitLabel } from "./waits.ts";
  * where each data field's value came from.
  */
 
-function PathStrip({ stops, title, jump, failed }: { stops: Stop[]; title: (s: string) => string; jump: (visit: number) => void; failed: boolean }) {
+export function PathStrip({ stops, title, jump, failed }: { stops: Stop[]; title: (s: string) => string; jump: (visit: number) => void; failed: boolean }) {
   const strip = useRef<HTMLOListElement>(null);
   useEffect(() => {
     const el = strip.current;
@@ -110,7 +110,7 @@ function Waiting({ w, d, attention }: { w: Visit["waits"][number]; d: RoutineDet
 }
 
 /** Where the routine is and why, in plain words. */
-function Now({ d, v, c }: { d: RoutineDetail; v: Visit | undefined; c: StoryCtx }) {
+export function Now({ d, v, c }: { d: RoutineDetail; v: Visit | undefined; c: StoryCtx }) {
   const r = d.routine;
   const pending = v?.waits.filter((w) => w.status === "pending" && !w.key.startsWith("__on/")) ?? [];
   const lead =
@@ -203,19 +203,13 @@ function Origins({ data, history, c }: { data: Json; history: Map<string, FieldS
   );
 }
 
-/** `needsYou`: the open questions' cards, shown right below where it is now. */
-export function Story({ d, needsYou }: { d: RoutineDetail; needsYou: ReactNode }) {
+/** The visits and the story's context, shared by the overview and the story. `jump` goes to a visit's card. */
+export function useStory(d: RoutineDetail, jump: (visit: number) => void) {
   const r = d.routine;
   const visits = useLive<Visit[]>(`/api/routines/${r.id}/visits`);
-  const [flash, setFlash] = useState<number | null>(null);
-  const list = visits.data ?? [];
+  const list = useMemo(() => visits.data ?? [], [visits.data]);
   const titles = useMemo(() => new Map(d.workflow?.states.map((s) => [s.name, s.title])), [d.workflow]);
   const history = useMemo(() => fieldHistory(list, r.data), [list, r.data]);
-  const jump = (visit: number) => {
-    document.getElementById(`visit-${String(visit)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    setFlash(visit);
-    setTimeout(() => setFlash((f) => (f === visit ? null : f)), 1600);
-  };
   const c: StoryCtx = {
     title: (s) => (s === null ? "—" : (titles.get(s) ?? s)),
     contract: (s) => contractOf(d.workflow, s),
@@ -224,10 +218,25 @@ export function Story({ d, needsYou }: { d: RoutineDetail; needsYou: ReactNode }
     jump,
     now: r.data,
   };
-  if (visits.error) return <p className="error">{visits.error}</p>;
-  if (!visits.data) return <p className="muted">Loading the story…</p>;
-  const stops = pathStops(list);
-  const current = list.find((v) => v.current);
+  return { list, loaded: visits.data !== undefined, error: visits.error, c, stops: pathStops(list), current: list.find((v) => v.current) };
+}
+
+/** `needsYou`: the open questions' cards, shown right below where it is now. `goto`: a visit to scroll to once loaded (from the overview). */
+export function Story({ d, needsYou, goto }: { d: RoutineDetail; needsYou: ReactNode; goto?: number | null }) {
+  const r = d.routine;
+  const [flash, setFlash] = useState<number | null>(null);
+  const jump = (visit: number) => {
+    document.getElementById(`visit-${String(visit)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setFlash(visit);
+    setTimeout(() => setFlash((f) => (f === visit ? null : f)), 1600);
+  };
+  const { list, loaded, error, c, stops, current } = useStory(d, jump);
+  useEffect(() => {
+    if (loaded && goto) requestAnimationFrame(() => jump(goto));
+    // Only when asked to go somewhere, or once the visits arrive.
+  }, [loaded, goto]);
+  if (error) return <p className="error">{error}</p>;
+  if (!loaded) return <p className="muted">Loading the story…</p>;
   return (
     <>
       <PathStrip stops={stops} title={(s) => c.title(s)} jump={jump} failed={r.status === "failed"} />
@@ -238,7 +247,7 @@ export function Story({ d, needsYou }: { d: RoutineDetail; needsYou: ReactNode }
           <VisitCard key={v.visit} v={v} c={c} nth={stops[i]?.nth ?? 1} flash={flash === v.visit} />
         ))}
       </div>
-      <Origins data={r.data} history={history} c={c} />
+      <Origins data={r.data} history={c.history} c={c} />
     </>
   );
 }
