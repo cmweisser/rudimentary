@@ -1,5 +1,7 @@
 import { z } from "zod";
-import type { AgentStart, RetryPolicy, RoutineResult, StateContext, StateDef, StateManifest, Transition, Uses, WorkflowRef } from "./define.ts";
+import type { AgentStart, RetryPolicy, RoutineResult, StateContext, StateDef, StateManifest, StateView, Transition, Uses, WorkflowRef } from "./define.ts";
+
+export type { StateView } from "./define.ts";
 import { toJson, type Json } from "./json.ts";
 import { joinPrompts } from "./prompt.ts";
 import { critiqueLoop, LOOP_OUTCOMES, type CritiqueLoopDef, type LoopOutcome, type LoopRecord } from "./loop.ts";
@@ -50,12 +52,6 @@ export interface Contract<S extends string, I, D, E extends string> {
   /** Every way out. */
   exits: Record<E, ExitDef<S>>;
 }
-
-/**
- * The context without `go`: what helper functions shared between states
- * should take, so both a contracted state's `ctx` and a plain one fit.
- */
-export type StateView<S extends string, I, D> = Omit<StateContext<S, I, D>, "go">;
 
 /** The context a contracted state's code gets: `exit` instead of `go`, and reads, writes and exits checked. */
 export type ContractContext<S extends string, I, D, E extends string> = StateView<S, I, D> & {
@@ -241,26 +237,34 @@ export function blocks<S extends string, I, D>() {
    * for the state it leads to.
    */
   function decision<O extends string>(
-    def: Common<I, D> & {
-      title: string;
+    def: Omit<Common<I, D>, "title"> & {
+      /** The card's title; a function for one that names this run's subject. The manifest shows `manifestTitle` then. */
+      title: string | ((ctx: Ctx<O>) => string | Promise<string>);
+      manifestTitle?: string;
       contract?: Omit<Contract<S, I, D, O>, "exits">;
       reason: (ctx: Ctx<O>) => string | Promise<string>;
       evidence?: (ctx: Ctx<O>) => string[] | Promise<string[]>;
-      options: Record<O, { to: S; consequence: string; ensures?: z.ZodType }>;
+      /** Each option is an exit; `patch` is what picking it writes (declare those fields in `contract.writes`). */
+      options: Record<O, { to: S; consequence: string; ensures?: z.ZodType; patch?: (ctx: Ctx<O>) => Partial<D> | Promise<Partial<D>> }>;
       commentTo?: keyof D & string;
     },
   ): StateDef<S, I, D> {
-    const opts = Object.entries(def.options) as [O, { to: S; consequence: string; ensures?: z.ZodType }][];
+    type Opt = { to: S; consequence: string; ensures?: z.ZodType; patch?: (ctx: Ctx<O>) => Partial<D> | Promise<Partial<D>> };
+    const opts = Object.entries(def.options) as [O, Opt][];
+    const fixedTitle = typeof def.title === "string" ? def.title : (def.manifestTitle ?? "(set per run)");
     const exits = Object.fromEntries(opts.map(([n, o]) => [n, { to: o.to, label: o.consequence, ...(o.ensures ? { ensures: o.ensures } : {}) }])) as Record<O, ExitDef<S>>;
     const writes = [...(def.contract?.writes ?? []), ...(def.commentTo ? [def.commentTo] : [])];
     const contract: Contract<S, I, D, O> = { ...def.contract, writes, exits };
+    const title = typeof def.title === "string" ? def.title : def.manifestTitle;
+    const common: Common<I, D> = { ...def, ...(title === undefined ? {} : { title }) } as Common<I, D>;
+    if (title === undefined) delete common.title;
     return finish(
       "decision",
       contract,
-      def,
+      common,
       async (ctx, raw) => {
         const reason = await def.reason(ctx);
-        if (!reason.trim()) throw new ContractViolation(`decision ${def.title}: the reason is empty`);
+        if (!reason.trim()) throw new ContractViolation(`decision ${fixedTitle}: the reason is empty`);
         const evidence = def.evidence ? await def.evidence(ctx) : [];
         const body = [
           reason,
@@ -269,11 +273,14 @@ export function blocks<S extends string, I, D>() {
           "**Options**",
           ...opts.map(([n, o]) => `- **${n}**: ${o.consequence}`),
         ].join("\n");
-        const a = await raw.wait.approval({ title: def.title, body, options: opts.map(([n]) => n) });
+        const title = typeof def.title === "string" ? def.title : await def.title(ctx);
+        const a = await raw.wait.approval({ title, body, options: opts.map(([n]) => n) });
         if (def.commentTo) await ctx.patch({ [def.commentTo]: a.comment } as Partial<D>);
+        const picked = opts.find(([n]) => n === a.decision)?.[1];
+        if (picked?.patch) await ctx.patch(await picked.patch(ctx));
         return ctx.exit(a.decision as O, a.comment || undefined);
       },
-      { decision: { title: def.title, options: opts.map(([n, o]) => ({ name: n, to: o.to, consequence: o.consequence })), commentTo: def.commentTo ?? null } },
+      { decision: { title: fixedTitle, options: opts.map(([n, o]) => ({ name: n, to: o.to, consequence: o.consequence })), commentTo: def.commentTo ?? null } },
     );
   }
 

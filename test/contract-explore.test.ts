@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { b, contractResearch, Data, hasCriteria, hasLanes, Input, researchLane, ScopeOut, states } from "../examples/contract-research.ts";
 import { exploreState, exploreWorkflow, formatReport, type ExploreOptions, type StateReport } from "../src/app/explore.ts";
 import type { AnyWorkflow } from "../src/core/define.ts";
-import { blocks, defineWorkflow, z } from "../src/sdk/index.ts";
+import { agentTurn, blocks, defineWorkflow, z } from "../src/sdk/index.ts";
 
 const wf = (w: unknown) => w as AnyWorkflow;
 const opts: ExploreOptions = { children: [wf(researchLane)] };
@@ -165,4 +165,128 @@ describe("loop: a critique loop with a contract", () => {
     const r = await exploreState(flow(async (ctx) => ctx.patch({ note: "x", other: 1 } as never)), "draft");
     expect(messages(r)).toContain("writes data.other");
   }, 60_000);
+});
+
+describe("explorer: where it starts, where it stops, what the world answers", () => {
+  type S = "check" | "next" | "done";
+  const Data2 = z.object({ branch: z.string().default(""), mode: z.enum(["quick", "full"]).default("quick") });
+  const sb = blocks<S, { repo: string }, z.infer<typeof Data2>>();
+  const make = (check: ReturnType<typeof sb.state>, retry = false) =>
+    wf(defineWorkflow({
+      name: "opts",
+      input: z.object({ repo: z.string() }),
+      data: Data2,
+      initial: "check",
+      ...(retry ? { retry: { max: 3, backoff: "1m" as const } } : {}),
+      states: {
+        check,
+        // A next state that fails at once: none of the explored state's business.
+        next: { next: ["done"], run: () => { throw new Error("next state failed"); } },
+        done: { terminal: true },
+      },
+    }));
+
+  it("stops where the explored state leaves; the next state's failure is not charged to it", async () => {
+    const r = await exploreState(make(sb.state({ contract: { exits: { ok: { to: "next", label: "ok" } } }, run: (ctx) => ctx.exit("ok") })), "check");
+    expect(r.failures).toEqual([]);
+    expect(r.taken).toEqual({ ok: 1 });
+  }, 30_000);
+
+  it("a throw fails the path at once, even with a retry policy", async () => {
+    const t = Date.now();
+    const r = await exploreState(make(sb.state({ contract: { exits: { ok: { to: "next", label: "ok" } } }, run: () => { throw new Error("boom"); } }), true), "check");
+    expect(messages(r)).toContain("boom");
+    expect(Date.now() - t).toBeLessThan(5000);
+  }, 30_000);
+
+  it("exec answers what the test says, so code that branches on a command's output is reached", async () => {
+    const st = sb.state({
+      contract: { reads: ["input.repo"], writes: ["branch"], exits: { clean: { to: "next", label: "clean" }, dirty: { to: "next", label: "dirty" } } },
+      async run(ctx) {
+        const r = await ctx.exec("git", ["status", "--porcelain"], { cwd: ctx.input.repo });
+        await ctx.patch({ branch: "main" });
+        return ctx.exit(r.stdout.trim() ? "dirty" : "clean");
+      },
+    });
+    const r = await exploreState(make(st), "check", { exec: (cmd) => (cmd === "git" ? { stdout: " M file.ts\n" } : undefined) });
+    expect(r.taken).toEqual({ dirty: 1 });
+  }, 30_000);
+
+  it("entries replace sampled starting points; one the state's requires refuses is reported", async () => {
+    const st = sb.state({
+      contract: { reads: ["data.mode"], requires: z.object({ branch: z.string().min(1) }), exits: { quick: { to: "next", label: "quick" }, full: { to: "next", label: "full" } } },
+      run: (ctx) => ctx.exit(ctx.data.mode),
+    });
+    const ok = await exploreState(make(st), "check", { entries: { check: [{ data: { branch: "b", mode: "quick" } }, { data: { branch: "b", mode: "full" } }] } });
+    expect(ok.taken).toEqual({ quick: 1, full: 1 });
+    const refused = await exploreState(make(st), "check", { entries: { check: [{ data: { branch: "" } }] } });
+    expect(messages(refused)).toContain("refused by its requires");
+  }, 30_000);
+
+  it("agentTurn takes a contracted context", () => {
+    sb.state({
+      contract: { exits: { ok: { to: "next", label: "ok" } } },
+      async run(ctx) {
+        await agentTurn(ctx, { profile: "claude", mode: "batch", description: "d", prompt: "p", schema: z.object({}) });
+        return ctx.exit("ok");
+      },
+    });
+  });
+});
+
+describe("decision: per-run titles and options that write", () => {
+  type S = "ask" | "again" | "done";
+  const DD = z.object({ subject: z.string().default("#12"), picked: z.string().default("") });
+  const db = blocks<S, Record<string, never>, z.infer<typeof DD>>();
+  const flow = wf(defineWorkflow({
+    name: "asking",
+    input: z.object({}),
+    data: DD,
+    initial: "ask",
+    states: {
+      ask: db.decision({
+        title: (ctx) => `Merge ${ctx.data.subject}?`,
+        manifestTitle: "Merge the PR?",
+        contract: { reads: ["data.subject"], writes: ["picked"] },
+        reason: (ctx) => `${ctx.data.subject} is green.`,
+        options: {
+          merge: { to: "done", consequence: "Merges it.", patch: () => ({ picked: "merge" }), ensures: z.object({ picked: z.literal("merge") }) },
+          wait: { to: "again", consequence: "Asks again later." },
+        },
+      }),
+      again: { next: ["ask"] },
+      done: { terminal: true },
+    },
+  }));
+
+  it("the card names the run's subject, the manifest a fixed title, and an option's patch lands before its exit", async () => {
+    expect(flow.states["ask"]?.contract?.decision?.title).toBe("Merge the PR?");
+    const r = await exploreState(flow, "ask");
+    expect(formatReport([r])).not.toContain("✗");
+    expect(r.taken).toEqual({ merge: 1, wait: 1 });
+    expect(r.paths.map((p) => p.steps.join(" ")).join("\n")).toContain('you decide "Merge #12?"');
+  }, 30_000);
+
+  it("a path cut off at maxDepth is counted, not failed", async () => {
+    const loopy = wf(defineWorkflow({
+      name: "forever",
+      input: z.object({}),
+      data: DD,
+      initial: "ask",
+      states: {
+        ask: db.state({
+          contract: { exits: { ok: { to: "done", label: "ok" } } },
+          async run(ctx) {
+            for (;;) if ((await ctx.wait.approval({ title: "again?", options: ["again", "stop"] })).decision === "stop") return ctx.exit("ok");
+          },
+        }),
+        again: { next: ["ask"] },
+        done: { terminal: true },
+      },
+    }));
+    const r = await exploreState(loopy, "ask", { maxDepth: 4 });
+    expect(r.failures).toEqual([]);
+    expect(r.truncated).toBeGreaterThan(0);
+    expect(formatReport([r])).toContain("cut off at maxDepth");
+  }, 30_000);
 });

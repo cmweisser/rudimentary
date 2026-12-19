@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { AgentStart, StateContext } from "./define.ts";
+import type { AgentStart, StateView } from "./define.ts";
 import { parseDuration, type Duration } from "./duration.ts";
 
 /**
@@ -46,7 +46,7 @@ export type TurnResult<T> =
   | { session: string; value: T; exitCode: number | null; stoppedAfterSignal?: true }
   | { session: string; value: null; exitCode: number | null; timedOut?: true };
 
-export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, I, D>, spec: TurnSpec<T>): Promise<TurnResult<T>> {
+export async function agentTurn<S extends string, I, D, T>(ctx: StateView<S, I, D>, spec: TurnSpec<T>): Promise<TurnResult<T>> {
   const { signal = "turn", schema, settle, crashRetry = DEFAULT_CRASH_RETRY, timeout, budget, cleanupTimeout = "30s", ...start } = spec;
   const charged = new Set<string>();
   const charge = async (id: string) => {
@@ -131,7 +131,7 @@ export async function agentTurn<S extends string, I, D, T>(ctx: StateContext<S, 
  * started one after the other (each start returns at once; the agents then
  * run in parallel), and the results collected in order.
  */
-export async function agentTurns<S extends string, I, D, T>(ctx: StateContext<S, I, D>, specs: readonly TurnSpec<T>[]): Promise<TurnResult<T>[]> {
+export async function agentTurns<S extends string, I, D, T>(ctx: StateView<S, I, D>, specs: readonly TurnSpec<T>[]): Promise<TurnResult<T>[]> {
   const names = specs.map((s) => s.signal ?? "turn");
   const dup = names.find((n, i) => names.indexOf(n) !== i);
   if (dup !== undefined) throw new Error(`agentTurns: two turns wait for the signal "${dup}"; give each its own`);

@@ -248,6 +248,12 @@ export type AgentStart = Omit<AgentSpec, "resume" | "fork" | "prompt"> & {
   queueWarningAfter?: Duration;
 };
 
+/**
+ * The context without `go`: what helpers shared between states take (and
+ * `agentTurn`), so both a contracted state's `ctx` and a plain one fit.
+ */
+export type StateView<S extends string, I, D> = Omit<StateContext<S, I, D>, "go">;
+
 export interface StateContext<S extends string, I, D> {
   readonly routine: { id: string; workflow: string; key: string | null; state: S; visit: number; space: string | null };
   /** The space this routine runs in (null: global) and that space's `settings` from the config. */
