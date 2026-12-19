@@ -67,8 +67,9 @@ export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
     decision: async <O extends string>(req: Parameters<Waits["decision"]>[0]) => {
       const problem = decisionProblem(req);
       if (problem) throw new Error(problem);
-      const spec = toJson(decisionSpec(req));
-      const attention = { title: req.title, body: decisionMarkdown(decisionSpec(req)), options: Object.keys(req.options) };
+      const card = decisionSpec(req);
+      const spec = toJson(card);
+      const attention = { title: req.title, body: decisionMarkdown(card), options: card.options.map((o) => o.name) };
       const raw = (await park("approval", req.title, toJson({ ...attention, decision: spec }), {
         attention: { kind: "approval", ...attention, spec },
       })) as unknown as ApprovalResponse;

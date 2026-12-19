@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { exploreState, formatReport } from "../src/app/explore.ts";
 import type { AnyWorkflow, Config } from "../src/core/define.ts";
-import { decisionMarkdown, decisionSpec } from "../src/core/decision.ts";
+import { decisionMarkdown, decisionProblem, decisionSpec, type DecisionRequest } from "../src/core/decision.ts";
 import { blocks, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
 import { decisionCard, evidenceTarget } from "../ui/src/decisions.ts";
 import { runtime, tempDir, until } from "./helpers.ts";
@@ -156,6 +156,20 @@ describe("wait.decision", () => {
       await rt.stop();
       rmSync(dataDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("options offered only when they apply", () => {
+  it("leaves out an option without a value, and types a card whose options depend on the data", () => {
+    const imported = Math.random() < 2;
+    const req: DecisionRequest<"retry" | "stop" | "drop"> = {
+      title: "t",
+      reason: "r",
+      options: imported ? { retry: { consequence: "again" }, stop: { consequence: "stops" } } : { retry: { consequence: "again" }, drop: { consequence: "drops" } },
+    };
+    expect(decisionSpec(req).options.map((o) => o.name)).toEqual(["retry", "stop"]);
+    expect(decisionSpec({ title: "t", reason: "r", options: { a: { consequence: "x" }, b: undefined } }).options.map((o) => o.name)).toEqual(["a"]);
+    expect(decisionProblem({ title: "t", reason: "r", options: { b: undefined } })).toBe('decision "t": no options');
   });
 });
 

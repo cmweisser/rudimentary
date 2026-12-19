@@ -320,6 +320,8 @@ if (a.option === "retry") { /* a.comment … */ }
 - `options` maps each option's name (what the routine gets back) to a
   `DecisionOption`: `consequence`, what happens when it is picked (required,
   not empty), and `label`, its button (default the name). They show in order.
+  An option left out or `undefined` is not offered, so a card can offer one
+  only when it applies (`...(missing.length ? { except } : {})`).
 - The result is a `DecisionResponse`: `option`, the same value as `decision`,
   the `comment` from the card's comment box, and `by`, who answered.
 

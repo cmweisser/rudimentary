@@ -3,7 +3,7 @@ import type { AgentStart, RetryPolicy, RoutineResult, StateContext, StateDef, St
 
 export type { StateView } from "./define.ts";
 import { toJson, type Json } from "./json.ts";
-import { decidesManifest, decisionProblem, type DecidesDef, type DecisionOption, type DecisionRequest, type Evidence } from "./decision.ts";
+import { decidesManifest, decisionProblem, offered, type DecidesDef, type DecisionOption, type DecisionRequest, type Evidence } from "./decision.ts";
 import { joinPrompts } from "./prompt.ts";
 import { critiqueLoop, LOOP_OUTCOMES, type CritiqueLoopDef, type LoopOutcome, type LoopRecord } from "./loop.ts";
 import { agentTurn, type CrashRetry } from "./turns.ts";
@@ -142,7 +142,7 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
   const decision = <O extends string>(req: DecisionRequest<O>) => {
     const problem = decisionProblem(req);
     if (problem) throw new ContractViolation(`state ${state}: ${problem}`);
-    const names = Object.keys(req.options);
+    const names = offered(req.options).map(([n]) => n);
     if (c.decides?.length && !c.decides.some((d) => names.every((n) => Object.hasOwn(d.options, n)))) {
       throw new ContractViolation(`state ${state} puts up decision "${req.title}" with options ${names.join(", ")}, which its contract's decides does not declare`);
     }

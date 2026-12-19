@@ -30,8 +30,12 @@ export interface DecisionRequest<O extends string = string> {
   /** What went wrong, or what is to decide, from data. May not be empty: a card with nothing to decide on is a bug. */
   reason: string;
   evidence?: readonly Evidence[];
-  /** The options, by name, in the order shown. The name is what the routine gets back. */
-  options: { readonly [K in O]: DecisionOption };
+  /**
+   * The options, by name, in the order shown. The name is what the routine
+   * gets back. One left out (or `undefined`) is not offered, so a card can
+   * offer some only when they apply.
+   */
+  options: { readonly [K in O]?: DecisionOption | undefined };
 }
 
 export interface DecisionResponse<O extends string = string> {
@@ -58,12 +62,17 @@ export interface DecidesDef {
   options: Readonly<Record<string, DecisionOption>>;
 }
 
+/** The options offered, in order: those given a value. */
+export function offered(options: Readonly<Record<string, DecisionOption | undefined>>): [string, DecisionOption][] {
+  return Object.entries(options).filter((e): e is [string, DecisionOption] => e[1] !== undefined);
+}
+
 /** Why a decision request cannot be put up, or null. */
-export function decisionProblem(req: { title: string; reason: string; options: Readonly<Record<string, DecisionOption>> }): string | null {
+export function decisionProblem(req: { title: string; reason: string; options: Readonly<Record<string, DecisionOption | undefined>> }): string | null {
   if (!req.reason.trim()) return `decision "${req.title}": the reason is empty`;
-  const names = Object.keys(req.options);
-  if (!names.length) return `decision "${req.title}": no options`;
-  const bare = names.filter((n) => !req.options[n]?.consequence.trim());
+  const opts = offered(req.options);
+  if (!opts.length) return `decision "${req.title}": no options`;
+  const bare = opts.filter(([, o]) => !o.consequence.trim()).map(([n]) => n);
   if (bare.length) return `decision "${req.title}": option ${bare.join(", ")} says nothing about what happens (consequence)`;
   return null;
 }
@@ -72,7 +81,7 @@ export function decisionSpec(req: DecisionRequest): DecisionSpec {
   return {
     reason: req.reason,
     evidence: (req.evidence ?? []).map((e) => (typeof e === "string" ? { label: e, ref: null, note: "" } : { label: e.label, ref: e.ref ?? null, note: e.note ?? "" })),
-    options: Object.entries<DecisionOption>(req.options).map(([name, o]) => ({ name, label: o.label ?? name, consequence: o.consequence })),
+    options: offered(req.options).map(([name, o]) => ({ name, label: o.label ?? name, consequence: o.consequence })),
   };
 }
 
