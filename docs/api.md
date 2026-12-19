@@ -888,6 +888,18 @@ whose message starts with `contract:`, and the state fails like any error):
 - entering a state whose `requires` does not hold: `requires` is the state's `guard`;
 - putting up a decision with an empty reason, an option without a consequence, or options `decides` does not declare.
 
+**Warn mode.** That is the `"enforce"` mode, the default of `createRuntime`
+(and so of tests and the contract explorer). `rudimentary start` runs in
+`"warn"` mode unless given `--contracts enforce` (`RuntimeOptions.contracts`):
+a breach is recorded once per visit as an `error` entry in the routine's
+history (`contract: … (warn mode: the state went on)`), logged and notified,
+and the state carries on as if it were allowed: the read returns the value,
+the patch applies, the exit is taken. A decision with an empty reason is
+raised with a placeholder saying so. Two breaches still fail in warn mode,
+since there is nothing to carry on with: an exit name the contract does not
+declare, and a `requires` that does not hold. Warnings are not journaled
+calls, so switching modes never breaks replay.
+
 The contract is on `StateDef.contract` as a `StateManifest` (JSON Schemas
 instead of zod), and on `GET /api/workflows` with each state.
 

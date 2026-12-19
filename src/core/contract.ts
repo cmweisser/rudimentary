@@ -25,6 +25,23 @@ import type { Duration } from "./duration.ts";
  * any hand-written test.
  */
 
+/**
+ * How the engine's ctx takes a violation in "warn" mode: it records it and
+ * returns true, and the state carries on. Absent, or returning false, the
+ * violation throws. Not on the public ctx: only blocks call it.
+ */
+export const CONTRACT_WARN: unique symbol = Symbol.for("rudimentary.contractWarn");
+type Sink = { [CONTRACT_WARN]?: (message: string) => boolean };
+
+/** Throw `ContractViolation`, unless `ctx` is in warn mode and has recorded it. */
+function violate(ctx: unknown, message: string): void {
+  const sink = (ctx as Sink)[CONTRACT_WARN];
+  if (typeof sink === "function" && sink.call(ctx, `contract: ${message}`)) return;
+  throw new ContractViolation(message);
+}
+
+const NO_REASON = "_The workflow gave no reason for this decision (a contract violation, recorded on the routine). Look at the routine's history before choosing._";
+
 export class ContractViolation extends Error {
   override name = "ContractViolation";
   constructor(message: string) {
@@ -99,12 +116,12 @@ function manifestOf<S extends string, I, D, E extends string>(kind: StateManifes
   };
 }
 
-function guarded<T>(obj: T, allowed: ReadonlySet<string>, what: string, state: string): T {
+function guarded<T>(ctx: unknown, obj: T, allowed: ReadonlySet<string>, what: string, state: string): T {
   if (obj === null || typeof obj !== "object") return obj;
   return new Proxy(obj, {
     get(t, p, r) {
       if (typeof p === "string" && Object.hasOwn(t, p) && !allowed.has(p)) {
-        throw new ContractViolation(`state ${state} reads ${what}.${p}, which its contract does not declare`);
+        violate(ctx, `state ${state} reads ${what}.${p}, which its contract does not declare`);
       }
       return Reflect.get(t, p, r) as unknown;
     },
@@ -127,7 +144,7 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
     if (!x) throw new ContractViolation(`state ${state} leaves through exit ${name}, which its contract does not declare`);
     if (x.ensures) {
       const r = x.ensures.safeParse(ctx.data);
-      if (!r.success) throw new ContractViolation(`state ${state} leaves through ${name}, which promises:\n${z.prettifyError(r.error)}`);
+      if (!r.success) violate(ctx, `state ${state} leaves through ${name}, which promises:\n${z.prettifyError(r.error)}`);
     }
     const t = ctx.go(x.to, reason ? `${name}: ${reason}` : name);
     issued.add(t);
@@ -135,16 +152,22 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
   };
   const patch = (update: Partial<D>) => {
     const bad = Object.keys(update as object).filter((k) => !writes.has(k));
-    if (bad.length) throw new ContractViolation(`state ${state} writes ${bad.map((k) => `data.${k}`).join(", ")}, which its contract does not declare`);
+    if (bad.length) violate(ctx, `state ${state} writes ${bad.map((k) => `data.${k}`).join(", ")}, which its contract does not declare`);
     return ctx.patch(update);
   };
   // A decision card with nothing to decide on, or one the contract does not declare, is a breach.
-  const decision = <O extends string>(req: DecisionRequest<O>) => {
+  const decision = <O extends string>(asked: DecisionRequest<O>) => {
+    let req = asked;
+    // In warn mode an empty reason is recorded and the card goes up with a placeholder; anything else wrong with it still throws.
+    if (!req.reason.trim()) {
+      violate(ctx, `state ${state} puts up decision "${req.title}" with an empty reason`);
+      req = { ...req, reason: NO_REASON };
+    }
     const problem = decisionProblem(req);
     if (problem) throw new ContractViolation(`state ${state}: ${problem}`);
     const names = offered(req.options).map(([n]) => n);
     if (c.decides?.length && !c.decides.some((d) => names.every((n) => Object.hasOwn(d.options, n)))) {
-      throw new ContractViolation(`state ${state} puts up decision "${req.title}" with options ${names.join(", ")}, which its contract's decides does not declare`);
+      violate(ctx, `state ${state} puts up decision "${req.title}" with options ${names.join(", ")}, which its contract's decides does not declare`);
     }
     return ctx.wait.decision(req);
   };
@@ -158,21 +181,24 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
   const wrapped = new Proxy(ctx, {
     get(t, p) {
       if (p === "wait") return waits;
-      if (p === "input") return guarded(t.input, inputKeys, "input", state);
-      if (p === "data") return guarded(t.data, dataKeys, "data", state);
+      if (p === "input") return guarded(t, t.input, inputKeys, "input", state);
+      if (p === "data") return guarded(t, t.data, dataKeys, "data", state);
       if (p === "patch") return patch;
       if (p === "exit") return exit;
-      if (p === "go") return (_to: S, reason?: string) => {
+      if (p === "go") return (to: S, reason?: string) => {
         const name = goAs?.(reason);
         if (name !== undefined) return exit(name, reason);
-        throw new ContractViolation(`state ${state} calls ctx.go; a contracted state leaves with ctx.exit`);
+        violate(t, `state ${state} calls ctx.go; a contracted state leaves with ctx.exit`);
+        const g = t.go(to, reason);
+        issued.add(g);
+        return g;
       };
       const v = Reflect.get(t, p, t) as unknown;
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
     },
   }) as unknown as ContractContext<S, I, D, E>;
   const check = (t: Transition<S>): Transition<S> => {
-    if (!issued.has(t)) throw new ContractViolation(`state ${state} returned a transition that did not come from ctx.exit`);
+    if (!issued.has(t)) violate(ctx, `state ${state} returned a transition that did not come from ctx.exit`);
     return t;
   };
   return { ctx: wrapped, check };
@@ -293,9 +319,12 @@ export function blocks<S extends string, I, D>() {
       "decision",
       contract,
       common,
-      async (ctx) => {
-        const reason = await def.reason(ctx);
-        if (!reason.trim()) throw new ContractViolation(`decision ${fixedTitle}: the reason is empty`);
+      async (ctx, raw) => {
+        let reason = await def.reason(ctx);
+        if (!reason.trim()) {
+          violate(raw, `decision ${fixedTitle}: the reason is empty`);
+          reason = NO_REASON;
+        }
         const evidence = def.evidence ? await def.evidence(ctx) : [];
         const title = typeof def.title === "string" ? def.title : await def.title(ctx);
         // The same card (and the same approval wait) as ctx.wait.decision.

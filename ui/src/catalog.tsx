@@ -3,7 +3,7 @@ import { api, type EventRow, type Handler, type JobInfo, type JobsView, type Jso
 import { RecentEvents } from "./events.tsx";
 import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
-import { StateMap } from "./statemap.tsx";
+import { WorkflowMap } from "./workflowmap.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
 import { currentSpace, spaceParam, to, toSpace } from "./route.ts";
 import { SpaceTag, useSpaces } from "./space.tsx";
@@ -126,7 +126,7 @@ export function WorkflowPage({ name }: { name: string }) {
       </div>
 
       <Card title="State machine">
-        <StateMap wf={w} current={w.initial} status="initial" detailed legend />
+        <WorkflowMap key={w.name} wf={w} />
       </Card>
 
       <div className="grid2">

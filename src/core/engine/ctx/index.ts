@@ -1,8 +1,9 @@
 import { emitNames, refName, type AnyWorkflow, type Artifacts, type Sessions, type StateContext, type TopicDef, type Transition, type Waits } from "../../define.ts";
 import { isRecord, toJson, type Json } from "../../json.ts";
 import type { RoutineRecord } from "../../model.ts";
+import { CONTRACT_WARN } from "../../contract.ts";
 import { VERSION_KEY, versionOf, type NonDeterministicReplay } from "../../replay.ts";
-import { changed, parseWith, type EngineDeps } from "../kit.ts";
+import { changed, parseWith, prefix, type EngineDeps } from "../kit.ts";
 import type { SessionManager } from "../sessions.ts";
 import type { WaitRegistry } from "../waits.ts";
 import { VisitJournal } from "./journal.ts";
@@ -154,6 +155,25 @@ export class Ctx implements StateContext<string, unknown, unknown> {
       await this.d.notifier.notify(message);
       return null;
     });
+  }
+
+  /**
+   * A contract violation in "warn" mode: recorded once per visit as an error
+   * in the routine's history, logged and notified, and the state goes on.
+   * Not journaled as a call, so replays stay compatible: the marker key
+   * starts with "__", like the version.
+   */
+  [CONTRACT_WARN](message: string): boolean {
+    if (this.d.contracts !== "warn") return false;
+    const key = `__contract:${message}`;
+    const { store, clock } = this.d;
+    if (store.journal.get(this.record.id, this.record.visit, key)) return true;
+    store.journal.put({ routineId: this.record.id, visit: this.record.visit, key, result: true, at: clock.now() });
+    store.history.append({ routineId: this.record.id, at: clock.now(), kind: "error", from: null, to: null, message: `${message} (warn mode: the state went on)`, by: this.record.state });
+    this.d.logger.warn("contract violation", { routineId: this.record.id, state: this.record.state, message });
+    void this.d.notifier.notify(`${prefix(this.record)}${this.record.title}: contract violation in ${this.record.state}: ${message.slice(0, 120)}`);
+    changed(this.d, this.record.id);
+    return true;
   }
 
   async log(message: string): Promise<void> {

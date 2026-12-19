@@ -163,6 +163,8 @@ export function StateMap({
   breakpoints,
   canMove,
   proposed = null,
+  marks,
+  exitLabel,
 }: {
   wf: Workflow;
   current: string;
@@ -188,6 +190,10 @@ export function StateMap({
   canMove?: Set<string>;
   /** The move a held routine chose and waits to make. */
   proposed?: { from: string; to: string } | null;
+  /** States to mark by how they touch a data field: the rest fade. */
+  marks?: Map<string, "write" | "read">;
+  /** The exits a move is, by name: shown on the highlighted moves. */
+  exitLabel?: (from: string, to: string) => string | undefined;
 }) {
   const { nodes, width, height } = layout(wf);
   const box = useRef<HTMLDivElement>(null);
@@ -284,7 +290,9 @@ export function StateMap({
   const lit = (e: Edge) =>
     highlight?.kind === "move" ? e.from === highlight.from && e.to === highlight.to : highlight?.kind === "state" ? e.from === highlight.name || e.to === highlight.name : false;
   const litNode = (name: string) =>
-    highlight?.kind === "move" ? name === highlight.from || name === highlight.to : highlight?.kind === "state" ? name === highlight.name : false;
+    marks?.has(name) ||
+    (highlight?.kind === "move" ? name === highlight.from || name === highlight.to : highlight?.kind === "state" ? name === highlight.name : false);
+  const marking = Boolean(marks?.size);
   const svgHeight = channels ? bottom + LOOP_GAP * (channels + 1) : height;
   const id = `arrow-${wf.name.replace(/[^\w-]/g, "")}`;
   const edgeClass = (e: Edge) => {
@@ -295,7 +303,7 @@ export function StateMap({
   // Lit edges last, so they draw over the others.
   const ordered = [...edges].sort((a, b) => Number(lit(a)) - Number(lit(b)));
   return (
-    <div className={`state-graph ${highlight ? "has-highlight" : ""}`}>
+    <div className={`state-graph ${highlight || marking ? "has-highlight" : ""}`}>
       <div className="zoom-row">
         <ZoomControls zoom={zoom} />
       </div>
@@ -326,6 +334,7 @@ export function StateMap({
             isHub(n) ? "hub" : "",
             visited.has(n.s.name) ? "visited" : "",
             litNode(n.s.name) ? "lit" : "",
+            marks?.has(n.s.name) ? `mark-${marks.get(n.s.name) ?? ""}` : "",
             selected === n.s.name ? "selected" : "",
             canMove?.has(n.s.name) ? "can-move" : "",
             proposed?.to === n.s.name ? "proposed" : "",
@@ -399,6 +408,7 @@ export function StateMap({
             </g>
           );
         })}
+        {exitLabel && !marking && ordered.filter(lit).map((e) => <ExitPill key={`x${moveKey(e.from, e.to)}`} e={e} text={exitLabel(e.from, e.to)} />)}
       </svg>
       </div>
       {legend && <Legend routine={traversed !== undefined} hubs={[...nodes.values()].some(isHub)} breakpoints={breakpoints !== undefined} />}
@@ -415,6 +425,21 @@ export function StateMap({
         </dl>
       )}
     </div>
+  );
+}
+
+/** The exit names on a highlighted move, in a pill at its middle. */
+function ExitPill({ e, text }: { e: Edge; text: string | undefined }) {
+  if (!text) return null;
+  const family = typeof document === "undefined" ? "sans-serif" : getComputedStyle(document.body).fontFamily;
+  const w = Math.ceil(textWidth(text, `600 11px ${family}`, 6.5)) + 12;
+  return (
+    <g className="edge-exit" transform={`translate(${f(e.label[0])},${f(e.label[1])})`}>
+      <rect x={-w / 2} y={-9} width={w} height={18} rx={9} />
+      <text textAnchor="middle" dy={4}>
+        {text}
+      </text>
+    </g>
   );
 }
 
