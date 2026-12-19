@@ -21,7 +21,7 @@ describe("describeRunning", () => {
     expect(about.rudimentary.name).toBe("rudimentary");
     expect(about.rudimentary.version).toMatch(/^\d+\.\d+\.\d+/);
     expect(about.rudimentary.sha).toMatch(/^[0-9a-f]{40}$/);
-    expect(about.config).toMatchObject({ name: "my-flows", sha: git(repo, "rev-parse", "HEAD"), dirty: false });
+    expect(about.config).toMatchObject({ name: "my-flows", sha: git(repo, "rev-parse", "HEAD"), dirty: false, root: git(repo, "rev-parse", "--show-toplevel") });
 
     writeFileSync(join(repo, "config.ts"), "export default { changed: true }\n");
     expect(describeRunning(join(repo, "config.ts")).config?.dirty).toBe(true);
@@ -31,7 +31,7 @@ describe("describeRunning", () => {
     const dir = join(tempDir(), "plain-config");
     mkdirSync(dir);
     const about = describeRunning(join(dir, "config.ts"));
-    expect(about.config).toEqual({ name: "plain-config", version: null, sha: null, date: null, dirty: false });
+    expect(about.config).toEqual({ name: "plain-config", version: null, sha: null, date: null, dirty: false, root: null });
   });
 
   it("does not repeat rudimentary's commit for a config in its own checkout", () => {

@@ -281,7 +281,7 @@ export function blocks<S extends string, I, D>() {
           ...(def.crashRetry === undefined ? {} : { crashRetry: def.crashRetry }),
           ...(def.timeout === undefined ? {} : { timeout: def.timeout }),
         });
-        const c = await def.then(res.value, ctx, { session: res.session, exitCode: res.exitCode, timedOut: "timedOut" in res && res.timedOut === true });
+        const c = await def.then(res.value, ctx, { session: res.session, exitCode: res.exitCode, timedOut: "timedOut" in res });
         if (c.patch) await ctx.patch(c.patch);
         return ctx.exit(c.exit, c.reason);
       },

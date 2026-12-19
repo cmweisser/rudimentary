@@ -214,7 +214,7 @@ export function dur(ms: number): string {
 
 /** One line, at most `n` characters. */
 export function clip(v: unknown, n = 160): string {
-  const s = (typeof v === "string" ? v : JSON.stringify(v) ?? "").replace(/\s+/g, " ").trim();
+  const s = (typeof v === "string" ? v : ((JSON.stringify(v) as string | undefined) ?? "")).replace(/\s+/g, " ").trim();
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
@@ -226,6 +226,8 @@ function sinceMs(text: string): number {
 
 const obj = (v: Json | undefined): Record<string, Json> => (v !== null && typeof v === "object" && !Array.isArray(v) ? v : {});
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 10) : "?");
+/** A value as text: strings as they are, anything else as JSON. */
+const text = (v: Json | undefined): string => (typeof v === "string" ? v : JSON.stringify(v ?? null));
 
 function routineLine(r: Routine): string {
   return `${r.id}  ${r.status.padEnd(9)} ${r.workflow}/${r.state}  ${when(r.updatedAt)}  ${clip(r.title, 80)}${r.space ? `  [${r.space}]` : ""}${r.error ? `  — ${clip(r.error, 100)}` : ""}`;
@@ -235,9 +237,9 @@ function waitText(w: { kind: string; spec: Json }): string {
   const s = obj(w.spec);
   const where = obj(s["where"]);
   if (w.kind === "event" && s["topic"] === "routine.signal" && typeof where["name"] === "string") return `signal "${where["name"]}"`;
-  if (w.kind === "event") return `event ${String(s["topic"])}${Object.keys(where).length ? ` where ${clip(where, 80)}` : ""}`;
-  if (w.kind === "session") return `agent session ${String(s["sessionId"])} to end`;
-  if (w.kind === "routine") return `routine ${String(s["routineId"])} to finish`;
+  if (w.kind === "event") return `event ${text(s["topic"])}${Object.keys(where).length ? ` where ${clip(where, 80)}` : ""}`;
+  if (w.kind === "session") return `agent session ${text(s["sessionId"])} to end`;
+  if (w.kind === "routine") return `routine ${text(s["routineId"])} to finish`;
   if (w.kind === "approval" || w.kind === "input" || w.kind === "review") return `a person (${w.kind}: ${clip(s["title"] ?? "", 80)})`;
   if (w.kind === "timer" || w.kind === "sleep") return `a timer`;
   return `${w.kind} ${clip(w.spec, 100)}`;
@@ -247,7 +249,7 @@ function waitText(w: { kind: string; spec: Json }): string {
 function attentionLines(a: Attention, indent = ""): string[] {
   const spec = obj(a.spec);
   const reason = typeof spec["reason"] === "string" ? spec["reason"] : a.body;
-  const opts = Array.isArray(spec["options"]) ? spec["options"].map((o) => `${String(obj(o)["name"])} (${clip(obj(o)["consequence"], 60)})`) : a.options;
+  const opts = Array.isArray(spec["options"]) ? spec["options"].map((o) => `${text(obj(o)["name"])} (${clip(obj(o)["consequence"], 60)})`) : a.options;
   return [
     `${indent}[${a.kind}${a.status === "open" ? "" : `, ${a.status}`}] ${a.title}  (item ${a.id}, ${when(a.createdAt)})`,
     ...(reason ? [`${indent}  ${clip(reason, 300)}`] : []),
