@@ -1,6 +1,8 @@
 /** Shapes the dashboard reads. They mirror the server's read models (src/core/queries.ts). */
 
-export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+import type { Json, JsonSchema, Workflow } from "./workflow.ts";
+
+export type { Handler, Json, JsonSchema, StateInfo, StateManifest, Workflow } from "./workflow.ts";
 
 export interface Session {
   id: string;
@@ -146,67 +148,6 @@ export interface Pool {
   lastHour: number;
   lastDay: number;
   queued: string[];
-}
-
-export interface StateInfo {
-  name: string;
-  title: string;
-  description: string;
-  next: string[];
-  terminal: boolean;
-  manual: boolean;
-}
-
-export interface Handler {
-  event: string;
-  where: Json;
-  in: string[] | null;
-  goto: string | null;
-  cancel: boolean;
-  reason: string;
-}
-
-export interface Workflow {
-  name: string;
-  title: string;
-  description: string;
-  initial: string;
-  /** The spaces it may run in (null: global); null when it may run anywhere. */
-  spaces: (string | null)[] | null;
-  input: JsonSchema;
-  data: JsonSchema | null;
-  /** Topics it declares it publishes; null when it does not say. */
-  emits: string[] | null;
-  handlers: Handler[];
-  states: StateInfo[];
-  /** Triggers that start it. Only on /api/workflows. */
-  startedBy?: string[];
-}
-
-export interface JsonSchema {
-  type?: string | string[];
-  properties?: Record<string, JsonSchema>;
-  additionalProperties?: boolean | JsonSchema;
-  required?: string[];
-  description?: string;
-  default?: Json;
-  const?: Json;
-  enum?: Json[];
-  /** Values offered in a menu; any other string is allowed too (`suggest`). */
-  suggestions?: Json[];
-  items?: JsonSchema;
-  anyOf?: JsonSchema[];
-  oneOf?: JsonSchema[];
-  format?: string;
-  pattern?: string;
-  minLength?: number;
-  maxLength?: number;
-  minimum?: number;
-  maximum?: number;
-  exclusiveMinimum?: number;
-  exclusiveMaximum?: number;
-  minItems?: number;
-  maxItems?: number;
 }
 
 export interface Party {
