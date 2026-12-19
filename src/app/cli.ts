@@ -1,11 +1,14 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createHttpServer } from "../adapters/http/server.ts";
+import { api } from "./client.ts";
 import { defaultDataDir, findConfig, loadConfig } from "./config.ts";
+import { inspect, INSPECT_HELP } from "./inspect.ts";
 import { createRuntime } from "./runtime.ts";
-import { describeRunning } from "./version.ts";
+import { describeRunning, rememberRun, sourceReader } from "./version.ts";
 
 const HELP = `rudimentary — durable workflow state machines for agent routines
 
@@ -30,9 +33,13 @@ usage:
       change a routine's place in pool queues (higher goes first)
   rudimentary emit TOPIC JSON [--space S]
       publish an event on an external topic (in a space; default global)
+  rudimentary inspect WHAT …
+      read-only views for agents: routines, visits, transcripts, workflows,
+      attention, source; see rudimentary inspect --help
 
 Client commands talk to $RUDIMENTARY_URL (default http://127.0.0.1:7317)
-and send $RUDIMENTARY_TOKEN when set (or the contents of $RUDIMENTARY_TOKEN_FILE).
+and send $RUDIMENTARY_TOKEN when set (or the contents of $RUDIMENTARY_TOKEN_FILE;
+the read-only token in $RUDIMENTARY_READ_TOKEN_FILE comes first).
 --space defaults to $RUDIMENTARY_SPACE; "global" means no space.`;
 
 async function main(argv: string[]): Promise<number> {
@@ -56,6 +63,12 @@ async function main(argv: string[]): Promise<number> {
       return priority(rest);
     case "emit":
       return emit(rest);
+    case "inspect":
+      if (rest.length === 0 || rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h") {
+        console.log(INSPECT_HELP);
+        return 0;
+      }
+      return inspect(rest);
     case undefined:
     case "help":
     case "-h":
@@ -87,11 +100,20 @@ async function start(args: string[]): Promise<number> {
   // Agents' sessions do not inherit this process's environment, so their signal
   // command reads the token from a file only this user can read.
   const tokenFile = token ? join(dataDir, "token") : undefined;
-  if (tokenFile) {
-    mkdirSync(dataDir, { recursive: true });
-    writeFileSync(tokenFile, token ?? "", { mode: 0o600 });
-  }
-  const rt = createRuntime({ config, dataDir, contracts, signalCommand: agentCommand(host, port, tokenFile) });
+  mkdirSync(dataDir, { recursive: true });
+  if (tokenFile) writeFileSync(tokenFile, token ?? "", { mode: 0o600 });
+  // A token that may only read, new on every start, for agents that inspect (`ctx.inspectCommand()`):
+  // what they send with it the server refuses unless it is a read, with or without RUDIMENTARY_TOKEN.
+  const readToken = randomBytes(24).toString("hex");
+  const readTokenFile = join(dataDir, "read-token");
+  writeFileSync(readTokenFile, readToken, { mode: 0o600 });
+  const rt = createRuntime({
+    config,
+    dataDir,
+    contracts,
+    signalCommand: agentCommand(host, port, tokenFile),
+    inspectCommand: inspectCommand(host, port, readTokenFile),
+  });
   const about = describeRunning(configPath);
   const http = createHttpServer({
     engine: rt.engine,
@@ -101,6 +123,9 @@ async function start(args: string[]): Promise<number> {
     changes: rt.changes,
     uiDir: fileURLToPath(new URL("../../dist/ui", import.meta.url)),
     about,
+    runs: rememberRun(rt.store.kv, about),
+    source: sourceReader(about),
+    readToken,
     ...(token ? { token } : {}),
   });
   const { recovered } = rt.start();
@@ -133,27 +158,25 @@ async function start(args: string[]): Promise<number> {
  * carries the server's URL when it is not the default.
  */
 function agentCommand(host: string, port: number, tokenFile?: string): (routineId: string, name: string) => string {
-  const q = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
-  const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
+  const env = clientEnv(host, port) + (tokenFile ? `RUDIMENTARY_TOKEN_FILE=${shq(tokenFile)} ` : "");
+  return (id, name) => `${env}${shq(process.execPath)} ${shq(CLI)} signal ${shq(id)} ${shq(name)}`;
+}
+
+/** The command agents run, followed by a subcommand, to read this instance with the read-only token. */
+function inspectCommand(host: string, port: number, readTokenFile: string): string {
+  return `${clientEnv(host, port)}RUDIMENTARY_READ_TOKEN_FILE=${shq(readTokenFile)} ${shq(process.execPath)} ${shq(CLI)} inspect`;
+}
+
+const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
+const shq = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+
+/** `RUDIMENTARY_URL=… ` when the server is not at the default address. */
+function clientEnv(host: string, port: number): string {
   const url = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${String(port)}`;
-  const env = (url === "http://127.0.0.1:7317" ? "" : `RUDIMENTARY_URL=${url} `) + (tokenFile ? `RUDIMENTARY_TOKEN_FILE=${q(tokenFile)} ` : "");
-  return (id, name) => `${env}${q(process.execPath)} ${q(cli)} signal ${q(id)} ${q(name)}`;
+  return url === "http://127.0.0.1:7317" ? "" : `RUDIMENTARY_URL=${url} `;
 }
 
 /* ------------------------------------------------------------ client side */
-
-async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const base = process.env["RUDIMENTARY_URL"] ?? "http://127.0.0.1:7317";
-  const tokenFile = process.env["RUDIMENTARY_TOKEN_FILE"];
-  const token = process.env["RUDIMENTARY_TOKEN"] ?? (tokenFile ? readFileSync(tokenFile, "utf8").trim() : undefined);
-  const headers: Record<string, string> = {};
-  if (body !== undefined) headers["content-type"] = "application/json";
-  if (token) headers["authorization"] = `Bearer ${token}`;
-  const res = await fetch(base + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-  const json = (await res.json()) as T & { error?: string };
-  if (!res.ok) throw new Error(json.error ?? `${res.status} ${res.statusText}`);
-  return json;
-}
 
 function json(text: string | undefined, what: string): unknown {
   if (text === undefined) return undefined;

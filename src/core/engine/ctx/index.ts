@@ -208,6 +208,10 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     return this.d.signalCommand(this.record.id, refName(signal));
   }
 
+  inspectCommand(): string {
+    return this.d.inspectCommand ?? "rudimentary inspect";
+  }
+
   get workDir(): string {
     return this.d.workDir(this.record.id);
   }

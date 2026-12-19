@@ -323,6 +323,12 @@ export interface StateContext<S extends string, I, D> {
   writeFile(path: string, text: string): Promise<void>;
   /** Shell command an agent can run to send the named signal to this routine. */
   signalCommand(signal: string | { name: string }): string;
+  /**
+   * Shell command an agent runs, followed by a subcommand, to read this
+   * instance without changing it (`… routine <id>`, `… visits <id>`; see
+   * `rudimentary inspect --help`). It carries a read-only token when the server has one.
+   */
+  inspectCommand(): string;
   /** A directory for this routine's files, e.g. what its agents write for it (made by `writeFile`; agents make it themselves). */
   readonly workDir: string;
   go(to: S, reason?: string): Transition<S>;

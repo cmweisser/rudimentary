@@ -34,6 +34,8 @@ export interface RuntimeOptions {
   sessionPollMs?: number;
   /** Command agents run to signal a routine. */
   signalCommand?: (routineId: string, name: string) => string;
+  /** Command agents run, followed by a subcommand, to read this instance (`rudimentary inspect`). */
+  inspectCommand?: string;
   /** Where routines' work directories go. Default: `<dataDir>/work`, or a per-process temp directory in memory. */
   workRoot?: string;
   /** What a contract violation does: "enforce" (default: the state fails) or "warn" (recorded, the state goes on). `rudimentary start` uses "warn". */
@@ -64,7 +66,7 @@ export function createRuntime(o: RuntimeOptions) {
   // Files a routine's agents write for it (critiques, verdicts): under the data directory, in /tmp for an in-memory runtime.
   const workRoot = o.workRoot ?? (memory ? join(tmpdir(), `rudimentary-work-${String(process.pid)}`) : join(o.dataDir, "work"));
   const workDir = (routineId: string) => join(workRoot, routineId);
-  const engine = new Engine({ store, registry, bus, changes, clock, exec, fs, notifier, logger, signalCommand, workDir, contracts: o.contracts ?? "enforce" });
+  const engine = new Engine({ store, registry, bus, changes, clock, exec, fs, notifier, logger, signalCommand, ...(o.inspectCommand ? { inspectCommand: o.inspectCommand } : {}), workDir, contracts: o.contracts ?? "enforce" });
   const scheduler = new Scheduler({
     store,
     registry,

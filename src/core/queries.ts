@@ -39,7 +39,7 @@ export class Queries {
     };
   }
 
-  routines(filter: { status?: RoutineRecord["status"][]; space?: SpaceFilter; limit?: number } = {}) {
+  routines(filter: { status?: RoutineRecord["status"][]; workflow?: string; space?: SpaceFilter; limit?: number } = {}) {
     const { space, ...rest } = filter;
     return this.store.routines.list({ ...rest, ...(space === undefined ? {} : { space }) }).map((r) => this.routineSummary(r));
   }

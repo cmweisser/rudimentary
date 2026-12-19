@@ -4,6 +4,7 @@
  * what went wrong (the reason), the evidence as links, and what each option
  * does. Pure: no engine, no store.
  */
+import { z } from "zod";
 
 /** Something a piece of evidence points at; the dashboard renders it as a link. */
 export type EvidenceRef =
@@ -13,7 +14,24 @@ export type EvidenceRef =
   | { document: string; routine?: string; version?: number }
   /** An agent session: its transcript. */
   | { session: string }
+  /** One visit of a routine to a state (its n-th entry into a state, as the visits API counts): that visit in the run's story. */
+  | { routine: string; visit: number }
+  /** A workflow's page, opened on one state's card or one data field's flow. */
+  | { workflow: string; state?: string; field?: string }
+  /** A source file at a commit. `repo` is a build's name as `/api/about` reports it ("rudimentary", "flows"). */
+  | { repo: string; sha: string; path: string; line?: number }
   | { url: string };
+
+/** `EvidenceRef` as a schema, for refs that come from outside, such as an agent's answer. */
+export const evidenceRefSchema: z.ZodType<EvidenceRef> = z.union([
+  z.object({ url: z.string().min(1) }).strict(),
+  z.object({ session: z.string().min(1) }).strict(),
+  z.object({ document: z.string().min(1), routine: z.string().min(1).exactOptional(), version: z.number().int().positive().exactOptional() }).strict(),
+  z.object({ routine: z.string().min(1), visit: z.number().int().positive() }).strict(),
+  z.object({ routine: z.string().min(1) }).strict(),
+  z.object({ workflow: z.string().min(1), state: z.string().min(1).exactOptional(), field: z.string().min(1).exactOptional() }).strict(),
+  z.object({ repo: z.string().min(1), sha: z.string().regex(/^[0-9a-f]{7,40}$/, "a commit sha (hex)"), path: z.string().min(1), line: z.number().int().positive().exactOptional() }).strict(),
+]);
 
 /** One piece of evidence: free text (Markdown), or a labelled link with an optional note. */
 export type Evidence = string | { label: string; ref?: EvidenceRef; note?: string };
@@ -85,10 +103,14 @@ export function decisionSpec(req: DecisionRequest): DecisionSpec {
   };
 }
 
-function refText(r: EvidenceRef): string {
+/** A ref in words, for Markdown and the CLI: "routine abc", "flows@1a2b3c4:workflows/x.ts:12". */
+export function refText(r: EvidenceRef): string {
   if ("url" in r) return r.url;
-  if ("routine" in r && !("document" in r)) return `routine ${r.routine}`;
   if ("document" in r) return `document ${r.document}${r.version === undefined ? "" : ` v${String(r.version)}`}${r.routine ? ` on routine ${r.routine}` : ""}`;
+  if ("visit" in r) return `visit #${String(r.visit)} of routine ${r.routine}`;
+  if ("routine" in r) return `routine ${r.routine}`;
+  if ("workflow" in r) return `workflow ${r.workflow}${r.state ? `, state ${r.state}` : ""}${r.field ? `, field ${r.field}` : ""}`;
+  if ("sha" in r) return `${r.repo}@${r.sha.slice(0, 7)}:${r.path}${r.line === undefined ? "" : `:${String(r.line)}`}`;
   return `session ${r.session}`;
 }
 

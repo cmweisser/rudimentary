@@ -19,6 +19,8 @@ export interface Build {
   date: string | null;
   /** Tracked files changed since that commit. */
   dirty: boolean;
+  /** The checkout's directory, where it is one (absent in older reports). */
+  root?: string | null;
 }
 
 /** What /api/about reports: rudimentary, the config (null when it lives in rudimentary's checkout), and since when. */
@@ -26,6 +28,26 @@ export interface About {
   rudimentary: Build;
   config: Build | null;
   startedAt: string;
+}
+
+/** One start of the server, remembered across restarts: when, and the commit of each build it ran. */
+export interface BuildRun {
+  startedAt: string;
+  /** Commit by build name ("rudimentary", "flows"); null where it was not in git. */
+  shas: Record<string, string | null>;
+  /** Builds that had uncommitted changes. */
+  dirty: string[];
+}
+
+/** Read-only access to the builds' checkouts at any commit, by build name. Throws on a refused request. */
+export interface SourceReader {
+  repos(): { name: string; root: string }[];
+  /** A file at a commit. */
+  file(repo: string, sha: string, path: string): string;
+  /** Lines containing `text` (fixed string) at a commit, at most `limit` (default 100). */
+  grep(repo: string, sha: string, text: string, limit?: number): { path: string; line: number; text: string }[];
+  /** The last commit on the checkout's branch before `at` (ISO): what probably ran then, where no start was remembered. */
+  before(repo: string, at: string): { sha: string; date: string } | null;
 }
 
 export interface HttpDeps {
@@ -40,6 +62,16 @@ export interface HttpDeps {
   about?: About;
   /** When set, every /api request needs `Authorization: Bearer <token>` (or ?token= for the event stream). */
   token?: string;
+  /**
+   * A token that may only read: a request carrying it gets GET (and HEAD)
+   * and a 403 for anything else, whether or not `token` is set. Agents that
+   * inspect the instance get this one.
+   */
+  readToken?: string;
+  /** The server's starts, remembered across restarts, oldest first: for `GET /api/builds`. */
+  runs?: BuildRun[];
+  /** The builds' source at any commit: for `/api/source/*`. */
+  source?: SourceReader;
 }
 
 const startBody = z.object({
@@ -67,7 +99,8 @@ const eventBody = z.object({ topic: z.string(), payload: z.unknown(), space: z.s
 const signalBody = z.object({ name: z.string(), data: z.json().optional() });
 /** `?space=<name>`, or `?space=global` for what belongs to no space; left out: every space. */
 const spaceQuery = z.object({ space: z.string().optional() });
-const routineQuery = spaceQuery.extend({ status: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
+const routineQuery = spaceQuery.extend({ status: z.string().optional(), workflow: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
+const sourceQuery = z.object({ repo: z.string(), sha: z.string() });
 const eventQuery = spaceQuery.extend({ topic: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
 
 const STATUSES = ["active", "failed", "done", "cancelled"] as const;
@@ -90,13 +123,19 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     return reply.code(500).send({ error: (err as Error).message });
   });
 
-  if (d.token) {
-    const token = d.token;
+  if (d.token || d.readToken) {
+    const { token, readToken } = d;
     app.addHook("onRequest", async (req, reply) => {
       if (!req.url.startsWith("/api/")) return;
       const header = req.headers.authorization;
       const query = new URL(req.url, "http://x").searchParams.get("token");
-      if (header !== `Bearer ${token}` && query !== token) await reply.code(401).send({ error: "unauthorized" });
+      const given = header?.startsWith("Bearer ") ? header.slice(7) : query;
+      // The read-only token reads, and only reads: checked before the full token, so it never falls through to "no token needed".
+      if (readToken && given === readToken) {
+        if (req.method !== "GET" && req.method !== "HEAD") await reply.code(403).send({ error: "this token may only read" });
+        return;
+      }
+      if (token && given !== token) await reply.code(401).send({ error: "unauthorized" });
     });
   }
 
@@ -109,6 +148,37 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   };
 
   app.get("/api/about", () => d.about ?? null);
+  app.get("/api/builds", () => d.runs ?? []);
+  const source = () => {
+    if (!d.source) throw new NotFound("this server reads no source");
+    return d.source;
+  };
+  const refused = (e: unknown) => (e instanceof Error && e.name === "SourceError" ? new Invalid(e.message) : e);
+  app.get("/api/source/repos", () => source().repos());
+  app.get("/api/source/file", (req) => {
+    const q = sourceQuery.extend({ path: z.string() }).parse(req.query);
+    try {
+      return { repo: q.repo, sha: q.sha, path: q.path, text: source().file(q.repo, q.sha, q.path) };
+    } catch (e) {
+      throw refused(e);
+    }
+  });
+  app.get("/api/source/grep", (req) => {
+    const q = sourceQuery.extend({ text: z.string().min(1), limit: z.coerce.number().int().positive().max(500).optional() }).parse(req.query);
+    try {
+      return source().grep(q.repo, q.sha, q.text, q.limit);
+    } catch (e) {
+      throw refused(e);
+    }
+  });
+  app.get("/api/source/before", (req) => {
+    const q = z.object({ repo: z.string(), at: z.string() }).parse(req.query);
+    try {
+      return source().before(q.repo, q.at);
+    } catch (e) {
+      throw refused(e);
+    }
+  });
   app.get("/api/spaces", () => d.queries.spaces());
   app.get("/api/overview", (req) => d.queries.overview(spaceOf(req)));
   app.get("/api/workflows", () => d.queries.workflows());
@@ -120,7 +190,12 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     const q = routineQuery.parse(req.query);
     const status = q.status?.split(",").filter((s): s is (typeof STATUSES)[number] => (STATUSES as readonly string[]).includes(s));
     const space = spaceOf(req);
-    return d.queries.routines({ ...(status ? { status } : {}), ...(q.limit ? { limit: q.limit } : {}), ...(space === undefined ? {} : { space }) });
+    return d.queries.routines({
+      ...(status ? { status } : {}),
+      ...(q.workflow ? { workflow: q.workflow } : {}),
+      ...(q.limit ? { limit: q.limit } : {}),
+      ...(space === undefined ? {} : { space }),
+    });
   });
 
   app.get<{ Params: { id: string } }>("/api/routines/:id", (req) => {

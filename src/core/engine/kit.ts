@@ -20,6 +20,11 @@ export interface EngineDeps {
   logger: Logger;
   /** How an agent reaches this instance, e.g. `rudimentary signal {routine} {name}`. */
   signalCommand: (routineId: string, name: string) => string;
+  /**
+   * How an agent reads this instance without changing it: the shell command
+   * that `inspect` subcommands follow. Default `rudimentary inspect`.
+   */
+  inspectCommand?: string;
   /** A directory for a routine's files, e.g. what its agents write for it. Made when first written to. */
   workDir: (routineId: string) => string;
   /**
