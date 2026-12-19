@@ -59,6 +59,13 @@ export interface StateDef<S extends string, I, D> {
   sessionUses?: Uses<I, D>;
   /** The state's declared contract, as data. Set by the building blocks (`blocks()`); see contract.ts. */
   contract?: StateManifest;
+  /**
+   * Journaled operations this state's code no longer makes, as `"<op>:<name>"`
+   * (`"wait:signal:turn"`, `"step:PR now"`). A visit recorded on older code
+   * that made one skips it on replay instead of failing as non-deterministic;
+   * a wait it left pending stays pending, unanswered, until the visit ends.
+   */
+  retired?: readonly string[];
 }
 
 /** A state's contract as plain data: what the dashboard draws and the contract explorer reads. */
@@ -71,6 +78,8 @@ export interface StateManifest {
   exits: { name: string; to: string; label: string; ensures: Json }[];
   agent?: { role: string; output: Json };
   decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
+  /** The decisions the state can put up (`wait.decision`), declared in its contract; a `decision` block's own one too. */
+  decides?: { title: string; options: { name: string; label: string; consequence: string }[] }[];
   fanOut?: { workflow: string; result: Json };
   loop?: { name: string; maxRounds: number };
 }

@@ -5,6 +5,7 @@ import type { Json } from "./json.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord, SessionRecord } from "./model.ts";
 import type { PromptInput } from "./prompt.ts";
+import type { DecisionRequest, DecisionResponse } from "./decision.ts";
 import type { AgentSpec } from "../ports/runner.ts";
 import type { ExecResult } from "../ports/system.ts";
 
@@ -26,6 +27,8 @@ export interface ApprovalRequest {
 export interface ApprovalResponse {
   decision: string;
   comment: string;
+  /** Who answered (absent on answers from before this was recorded). */
+  by?: string;
 }
 
 /** A form in "Needs you": the human fills in `schema`, the routine gets the parsed value. */
@@ -201,8 +204,15 @@ export interface Waits {
   process(pid: number, options?: { timeout?: Duration }): Promise<WaitResult<null>>;
   /** Wait for an agent session started with `ctx.agent.start` to end. */
   session(sessionId: string, options?: { timeout?: Duration }): Promise<WaitResult<SessionResult>>;
-  /** Put an item on the human's dashboard and wait for a decision. */
+  /** Put an item on the human's dashboard and wait for a decision. Prefer `decision`, which says what went wrong and what each option does. */
   approval(request: ApprovalRequest): Promise<ApprovalResponse>;
+  /**
+   * Put a decision card on the dashboard: the reason (what went wrong; may not
+   * be empty), the evidence as links, and every option with what it does.
+   * The same wait as `approval` with the same title, so a routine parked on
+   * one resumes on the other.
+   */
+  decision<O extends string>(request: DecisionRequest<O>): Promise<DecisionResponse<O>>;
   /** Put a form on the dashboard and wait for it to be filled in. */
   input<T>(request: InputRequest<T>): Promise<T>;
   /** Put a document up for review, with comments on lines, and wait for a decision. */

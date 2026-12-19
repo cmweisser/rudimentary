@@ -63,6 +63,7 @@ export class VisitJournal {
 
   nextOp(op: Operation["op"], name: string): { key: string; recorded: boolean } {
     this.throwIfReplayDiverged();
+    if (this.recordOps) this.skipRetired(op, name);
     const n = this.counter++;
     const key = `${this.phaseName}/${n}:${op}:${name}`;
     if (!this.recordOps) return { key, recorded: false };
@@ -72,9 +73,22 @@ export class VisitJournal {
     return { key, recorded: expected !== undefined };
   }
 
+  /** Recorded operations the state has retired (`StateDef.retired`), where they differ from what the code does now: passed over. */
+  private skipRetired(op?: Operation["op"], name?: string): void {
+    const retired = this.def.states[this.record.state]?.retired;
+    if (!retired?.length) return;
+    for (;;) {
+      const expected = this.recordedOp(this.counter);
+      if (!expected || (op !== undefined && compareOp(expected, op, name ?? ""))) return;
+      if (!retired.includes(`${expected.op}:${expected.name}`)) return;
+      this.counter++;
+    }
+  }
+
   checkPhaseEnd(): void {
     this.throwIfReplayDiverged();
     if (!this.recordOps || this.tailUnbound) return;
+    this.skipRetired();
     const expected = this.recordedOp(this.counter);
     if (expected) this.diverged(this.counter, expected);
   }
