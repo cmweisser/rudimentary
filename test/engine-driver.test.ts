@@ -41,7 +41,7 @@ it.each([false, true])("drives a two-state workflow (handler cancels: %s)", asyn
       expect(enter).not.toHaveBeenCalled();
     } else {
       await until(() => d.store.routines.get(record.id)?.status === "done", "terminal visit finished");
-      expect(lifecycle.commit).toHaveBeenCalledExactlyOnceWith(record, "done", "", "workflow");
+      expect(lifecycle.commit).toHaveBeenCalledExactlyOnceWith(record, "done", "", "workflow", undefined);
       expect(lifecycle.finish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "done", visit: 2 }), "done");
       expect(lifecycle.cancelNow).not.toHaveBeenCalled();
       expect(enter).toHaveBeenCalledTimes(1);

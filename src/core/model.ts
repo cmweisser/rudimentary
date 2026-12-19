@@ -58,6 +58,12 @@ export interface HistoryEntry {
   to: string | null;
   message: string;
   by: string;
+  /**
+   * For a transition: the contract exit the state left through, when it left
+   * with `ctx.exit` (or a block did). Null for moves by hand, `ctx.go`, event
+   * handlers, and transitions recorded before this was kept.
+   */
+  exit: string | null;
 }
 
 export interface JournalEntry {

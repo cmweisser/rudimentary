@@ -13,6 +13,8 @@ import type { ExecResult } from "../ports/system.ts";
 export interface Transition<S extends string> {
   to: S;
   reason?: string;
+  /** The contract exit it leaves through; set by `ctx.exit`, kept on the transition's history entry. */
+  exit?: string;
 }
 
 export interface ApprovalRequest {

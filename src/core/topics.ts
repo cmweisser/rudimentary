@@ -16,6 +16,8 @@ export const builtinTopics = [
       to: z.string(),
       reason: z.string(),
       by: z.string(),
+      /** The contract exit taken, when the state left with `ctx.exit`. */
+      exit: z.string().optional(),
     }),
   }),
   defineTopic({

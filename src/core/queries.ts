@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { emitNames, type AnyWorkflow } from "./define.ts";
-import type { RoutineRecord } from "./model.ts";
+import type { HistoryEntry, RoutineRecord } from "./model.ts";
 import type { Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 
@@ -118,6 +118,7 @@ export class Queries {
     const attention = this.store.attention.list({ routineId: id });
     const waitVisit = new Map(waits.map((w) => [w.id, w.visit]));
     const kept = this.store.history.data(id);
+    const def = this.registry.workflows.get(r.workflow);
     const out = entries.map((e, i) => {
       const visit = i + 1;
       const leave = entries[i + 1];
@@ -131,10 +132,14 @@ export class Queries {
         enteredFrom: e.from,
         enteredBecause: e.message,
         enteredBy: e.by,
+        /** The exit of the previous state that led here, if it left through a declared one. */
+        enteredExit: e.kind === "transition" ? exitTaken(e, def) : null,
         leftAt: leave?.at ?? null,
         leftTo: leave?.to ?? null,
         leftBecause: leave?.message ?? null,
         leftBy: leave?.by ?? null,
+        /** The contract exit it left through; null when it has not left, or left another way (by hand, an event, `ctx.go`). */
+        leftExit: leave ? exitTaken(leave, def) : null,
         /** The data as the visit got it, and as it left it (null: from before data was kept). */
         enteredData: kept.get(e.id) ?? null,
         leftData: leave ? (kept.get(leave.id) ?? null) : null,
@@ -160,6 +165,7 @@ export class Queries {
     const history = this.store.history.list(id, 1_000_000).reverse();
     const entries = history.filter((h) => h.kind === "start" || h.kind === "transition");
     const kept = this.store.history.data(id);
+    const def = this.registry.workflows.get(this.store.routines.get(id)?.workflow ?? "");
     return entries.flatMap((e, i) => {
       if (e.kind !== "transition") return [];
       if ((from !== undefined && e.from !== from) || (to !== undefined && e.to !== to)) return [];
@@ -172,6 +178,8 @@ export class Queries {
           to: e.to,
           reason: e.message,
           by: e.by,
+          /** The contract exit it went through, if any. */
+          exit: exitTaken(e, def),
           /** The visit that left: visit n is the n-th entry. */
           visit: i,
           received: before ? (kept.get(before.id) ?? null) : null,
@@ -289,6 +297,20 @@ interface Party {
 
 function pick(s: { nextAt: number | null; lastAt: number | null; lastError: string | null; runs: number } | undefined) {
   return { nextAt: s?.nextAt ?? null, lastAt: s?.lastAt ?? null, lastError: s?.lastError ?? null, runs: s?.runs ?? 0 };
+}
+
+/**
+ * The contract exit a transition went through. Recorded since exits were kept;
+ * for older rows it is read back from the reason (`"<exit>: <why>"`, written by
+ * `ctx.exit`) when the state it left declares that exit, leading to that state.
+ */
+export function exitTaken(e: Pick<HistoryEntry, "kind" | "from" | "to" | "message" | "by" | "exit">, def: AnyWorkflow | undefined): string | null {
+  if (e.kind !== "transition") return null;
+  if (e.exit) return e.exit;
+  if (e.by !== "workflow" || e.from === null) return null;
+  const exits = def?.states[e.from]?.contract?.exits ?? [];
+  const name = e.message.split(": ", 1)[0] ?? "";
+  return exits.find((x) => x.name === name && x.to === e.to)?.name ?? null;
 }
 
 export function describeWorkflow(w: AnyWorkflow) {

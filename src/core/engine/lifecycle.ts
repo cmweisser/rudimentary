@@ -23,7 +23,7 @@ export class RoutineLifecycle {
     this.cancelRoutine = cancelRoutine;
   }
 
-  commit(r: RoutineRecord, to: string, reason: string, by: string): void {
+  commit(r: RoutineRecord, to: string, reason: string, by: string, exit?: string): void {
     const now = this.d.clock.now();
     this.d.store.tx(() => {
       this.waits.cancelWaits(r.id, r.visit);
@@ -35,9 +35,9 @@ export class RoutineLifecycle {
       if (def) this.d.store.journal.put({ routineId: r.id, visit: r.visit + 1, key: VERSION_KEY, result: versionOf(def), at: now });
       // What the next state receives: the data as the visit left it.
       const data = this.d.store.routines.get(r.id)?.data ?? r.data;
-      this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by }, data);
+      this.d.store.history.append({ routineId: r.id, at: now, kind: "transition", from: r.state, to, message: reason, by, exit: exit ?? null }, data);
     });
-    this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by }, "engine", { space: r.space });
+    this.d.bus.publish("routine.transition", { routineId: r.id, workflow: r.workflow, from: r.state, to, reason, by, ...(exit ? { exit } : {}) }, "engine", { space: r.space });
     this.cancelVisitChildren(r);
     this.admission.scheduleAdmit();
     changed(this.d, r.id);

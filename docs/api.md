@@ -833,6 +833,17 @@ whose message starts with `contract:`, and the state fails like any error):
 The contract is on `StateDef.contract` as a `StateManifest` (JSON Schemas
 instead of zod), and on `GET /api/workflows` with each state.
 
+The exit taken is recorded with the move. `ctx.exit` returns a `Transition`
+whose `exit` is the exit's name and whose reason is `"<exit>: <reason>"` (or
+just `"<exit>"`). The engine keeps the name on the transition's history entry
+(`HistoryEntry.exit`) and in the `routine.transition` event. The visits API
+(`GET /api/routines/:id/visits`) gives each visit's `enteredExit` and
+`leftExit`, and the moves API (`GET /api/routines/:id/moves`) gives each
+move's `exit`. Moves by hand, by event handlers and by `ctx.go` have none
+(null). For moves recorded before exits were kept, the name is read back from
+the reason when the state left declares that exit and it leads where the
+routine went.
+
 ## Artifacts
 
 An artifact is a named, versioned text kept with the routine: a critique, a
@@ -1043,7 +1054,7 @@ Built-in topics:
 | topic | payload | |
 |---|---|---|
 | `routine.started` | `{ routineId, workflow, key, by }` | |
-| `routine.transition` | `{ routineId, workflow, from, to, reason, by }` | |
+| `routine.transition` | `{ routineId, workflow, from, to, reason, by, exit? }` | `exit`: the contract exit taken, when the state left with `ctx.exit` |
 | `routine.finished` | `{ routineId, workflow, status }` | `done`, `failed` or `cancelled` |
 | `routine.signal` | `{ routineId, name, data? }` | external; what `wait.signal` listens to |
 | `routine.published` | any JSON | free-form events from routines |
