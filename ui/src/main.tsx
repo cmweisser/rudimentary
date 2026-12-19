@@ -21,6 +21,7 @@ import {
   type Session,
   type SpacesView,
 } from "./api.ts";
+import { AskLink, AskPage, AskThread, useAskEnabled } from "./ask.tsx";
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { answerKey, clearDraft, pruneAnswerDrafts } from "./drafts.ts";
@@ -637,13 +638,22 @@ function RoutinePage({ id }: { id: string }) {
           )}
         </div>
         {r.error && <pre className="error">{r.error}</pre>}
-        <div className="view-switch" role="tablist" aria-label="view">
-          <button role="tab" aria-selected={view === "story"} className={view === "story" ? "on" : ""} onClick={() => setView("story")}>
-            story
-          </button>
-          <button role="tab" aria-selected={view === "details"} className={view === "details" ? "on" : ""} onClick={() => setView("details")} title="the state machine, history, sessions, input, data and journal as they are">
-            state machine &amp; raw data
-          </button>
+        <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+          <div className="view-switch" role="tablist" aria-label="view">
+            <button role="tab" aria-selected={view === "story"} className={view === "story" ? "on" : ""} onClick={() => setView("story")}>
+              story
+            </button>
+            <button role="tab" aria-selected={view === "details"} className={view === "details" ? "on" : ""} onClick={() => setView("details")} title="the state machine, history, sessions, input, data and journal as they are">
+              state machine &amp; raw data
+            </button>
+          </div>
+          {r.workflow === "ask" ? (
+            <a className="button" href={to(`/ask/${r.id}`)}>
+              open the conversation
+            </a>
+          ) : (
+            <AskLink context={{ routineId: r.id, workflow: r.workflow, state: r.state, visit: r.visit }} label="ask why" />
+          )}
         </div>
       </div>
 
@@ -746,6 +756,7 @@ function App() {
   const current = currentSpace();
   const configured = spaces?.spaces.find((x) => x.name === current);
   const tint = current === undefined ? undefined : spaceColor(current, configured?.color);
+  const askEnabled = useAskEnabled();
   const nav = [
     ["", "Now"],
     ["routines", "Routines"],
@@ -754,6 +765,7 @@ function App() {
     ["topics", "Topics"],
     ["events", "Events"],
     ["capacity", "Capacity"],
+    ...(askEnabled ? ([["ask", "Ask"]] as const) : []),
   ] as const;
   const name = arg ? decodeURIComponent(arg) : undefined;
   return (
@@ -792,6 +804,10 @@ function App() {
           <JobsPage />
         ) : page === "capacity" ? (
           <CapacityPage />
+        ) : page === "ask" && name ? (
+          <AskThread key={name} id={name} />
+        ) : page === "ask" ? (
+          <AskPage />
         ) : (
           <Dashboard spaces={spaces} />
         )}

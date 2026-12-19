@@ -216,6 +216,18 @@ export function Story({ d, needsYou }: { d: RoutineDetail; needsYou: ReactNode }
     setFlash(visit);
     setTimeout(() => setFlash((f) => (f === visit ? null : f)), 1600);
   };
+  // A link to one visit (`…/routines/<id>?visit=4`, an ask's source) opens the story there, once it has loaded.
+  const loaded = visits.data !== undefined;
+  useEffect(() => {
+    const wanted = Number(new URLSearchParams(location.hash.split("?")[1] ?? "").get("visit"));
+    if (!loaded || !Number.isInteger(wanted) || wanted < 1) return;
+    const t = setTimeout(() => {
+      document.getElementById(`visit-${String(wanted)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setFlash(wanted);
+      setTimeout(() => setFlash((f) => (f === wanted ? null : f)), 1600);
+    }, 50);
+    return () => clearTimeout(t);
+  }, [loaded, r.id]);
   const c: StoryCtx = {
     title: (s) => (s === null ? "—" : (titles.get(s) ?? s)),
     contract: (s) => contractOf(d.workflow, s),

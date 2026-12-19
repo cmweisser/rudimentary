@@ -4,7 +4,7 @@ import { exploreState, formatReport } from "../src/app/explore.ts";
 import type { AnyWorkflow, Config } from "../src/core/define.ts";
 import { decisionMarkdown, decisionProblem, decisionSpec, type DecisionRequest } from "../src/core/decision.ts";
 import { blocks, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
-import { decisionCard, evidenceTarget } from "../ui/src/decisions.ts";
+import { decisionCard, evidenceItems, evidenceTarget } from "../ui/src/decisions.ts";
 import { runtime, tempDir, until } from "./helpers.ts";
 
 const config = (...workflows: unknown[]): Config => defineConfig({ modules: [defineModule({ name: "t", workflows: workflows as AnyWorkflow[] })] });
@@ -294,5 +294,17 @@ describe("the dashboard's card", () => {
     expect(evidenceTarget({ document: "plan" }, "me")).toEqual({ document: "plan", routine: "me", version: null });
     expect(evidenceTarget({ document: "plan", routine: "child", version: 2 }, "me")).toEqual({ document: "plan", routine: "child", version: 2 });
     expect(evidenceTarget({ document: "plan" }, null)).toBeNull();
+  });
+
+  it("links visits into the story, workflows to a state's card or a field's flow, and opens source files in place", () => {
+    expect(evidenceTarget({ routine: "abc", visit: 4 }, null)).toEqual({ page: "/routines/abc?visit=4" });
+    expect(evidenceTarget({ workflow: "research", state: "lanes" }, null)).toEqual({ page: "/workflows/research?state=lanes" });
+    expect(evidenceTarget({ workflow: "research", field: "criteria" }, null)).toEqual({ page: "/workflows/research?field=criteria" });
+    expect(evidenceTarget({ repo: "flows", sha: "abc1234", path: "workflows/x.ts", line: 9 }, null)).toEqual({ file: { repo: "flows", sha: "abc1234", path: "workflows/x.ts", line: 9 } });
+    // From JSON (an ask's sources): the visit is kept, unknown shapes are plain text.
+    expect(evidenceItems([{ label: "v", ref: { routine: "a", visit: 2 } }, { label: "x", ref: { nope: 1 } }])).toEqual([
+      { label: "v", ref: { routine: "a", visit: 2 }, note: "" },
+      { label: "x", ref: null, note: "" },
+    ]);
   });
 });

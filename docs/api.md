@@ -157,6 +157,7 @@ reason in the routine's history.
 | `exec(cmd, args, {cwd, input})` | **no** | runs a process, returns `{ code, stdout, stderr }`. Wrap it in `step` |
 | `readFile(path)`, `writeFile(path, text)` | **no** | wrap in `step` when the result decides what happens next |
 | `signalCommand(signal)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>`. Takes a signal definition or name |
+| `inspectCommand()` | — | the shell command an agent runs, followed by a subcommand, to read the instance without changing it: `rudimentary inspect` with the server's address and its read-only token. See [Ask](#ask-questions-about-the-installation) |
 | `workDir` | — | a directory for this routine's files, e.g. what its agents write for it (under the data directory) |
 | `go(to, reason?)` | — | builds a `Transition` |
 
@@ -314,9 +315,15 @@ if (a.option === "retry") { /* a.comment … */ }
   a card with nothing to decide on is a bug, and the call throws (a
   `ContractViolation` in a contracted state) instead of putting it up.
 - `evidence` is a list of `Evidence`: free text, or `{ label, ref?, note? }`
-  where an `EvidenceRef` is `{ routine }` (its page), `{ document, routine?,
-  version? }` (a document on a routine, this one by default), `{ session }`
-  (its transcript) or `{ url }`. The dashboard renders refs as links.
+  where an `EvidenceRef` is `{ routine }` (its page), `{ routine, visit }`
+  (one visit in its story), `{ document, routine?, version? }` (a document
+  on a routine, this one by default), `{ session }` (its transcript),
+  `{ workflow, state?, field? }` (a workflow's page, on a state's card or a
+  field's flow), `{ repo, sha, path, line? }` (a source file at a commit;
+  `repo` is a build's name from `/api/about`) or `{ url }`. The dashboard
+  renders refs as links. `evidenceRefSchema` is the same as a zod schema,
+  for refs that come from outside (an agent's answer); `refText(ref)` is one
+  in words, as the CLI prints it.
 - `options` maps each option's name (what the routine gets back) to a
   `DecisionOption`: `consequence`, what happens when it is picked (required,
   not empty), and `label`, its button (default the name). They show in order.
@@ -858,7 +865,7 @@ scope: agentStep({
 | block | what it is | its contract adds |
 |---|---|---|
 | `state({ contract, run })` | any code: the escape hatch. `run` gets `ctx.exit(name, reason?)` instead of `ctx.go` | — |
-| `agentStep({ contract, role, output, agent, then })` | one agent turn with a typed result (`agentTurn` underneath); `then(result \| null, ctx)` picks the exit and the patch | the role and the output schema |
+| `agentStep({ contract, role, output, agent, then })` | one agent turn with a typed result (`agentTurn` underneath); `then(result \| null, ctx, turn)` picks the exit and the patch. `turn` is an `AgentStepTurn`, `{ session, exitCode, timedOut }`: keep `session` to `resume` the conversation in a later turn | the role and the output schema |
 | `decision({ title, reason, evidence?, options, commentTo?, contract? })` | a question only a person can answer, when it is the whole state: the same card as [`wait.decision`](#decisions). Every option is an exit and must say what happens (`consequence`), may have a `label` (its button), and may `patch` data when picked (declare those fields in `writes`); `reason` is required and may not be empty; `evidence` returns `Evidence`; the comment goes to `commentTo`. `title` may be a function of `ctx` for a card that names the run's subject; the manifest then shows `manifestTitle` | the options with their consequences, and the card in `decides` |
 | `loop({ contract, name, maxRounds, maker, checker, onFinish?, … })` | a [critique loop](#critique-loops) (`critiqueLoop` underneath, same options but `on`). Its exits are its outcomes, `approve`, `reject` and `stalled`, so `contract.exits` names all three; the prompt functions and `onFinish` get the checked context | the loop's name and rounds |
 | `fanOut({ contract, workflow, result, items, then })` | one child routine per item, side by side, all awaited (failures included); `then` gets each child's parsed `result` (null when it failed or does not match) | the child workflow and its result schema |
@@ -1319,6 +1326,47 @@ jobs: [job("my-tickets", jiraIssues, { config: { site: "acme.atlassian.net", jql
 `JiraIssueEvent` carries `statusCategory` (`new`, `indeterminate`, `done`),
 which is the same across projects, so `where: { key, statusCategory: "done" }`
 works whatever a project calls its statuses.
+
+### Ask: questions about the installation
+
+`rudimentary/modules/inspect` adds the `ask` workflow: a question about a
+run, a workflow or the whole installation, answered by an agent from the
+real data, read-only, with links to its sources. The dashboard asks it from
+a routine's page, a workflow's state card or data flow, and its own Ask
+page. Design and limits: [design-ask.md](design-ask.md).
+
+```ts
+import { ask } from "rudimentary/modules/inspect";
+
+modules: [ask({ profile: "claude", pool: "agents", timeout: "20m", idle: "7d" })],  // or the default export: ask()
+```
+
+| state | block | what it does | exits |
+|---|---|---|---|
+| `answer` | `agentStep` | one batch turn in the routine's work directory (`<workDir>/ask`, no worktree); a follow-up resumes the last session's conversation | `answered`, `failed` (no answer: crashed, timed out, or ended without one), both to `idle` |
+| `idle` | `state` | waits for the `ask` signal (`followUp`: `{ question, context? }`) | `asked` → `answer`; `closed` → `done` after `idle` without one |
+
+Input: `AskInput`, `{ question, context }`, where `AskContext` is what the
+person was looking at: `{ routineId?, visit?, workflow?, state?, field?,
+space? }`. The agent answers with `AskAnswer`, `{ answer, sources }`:
+Markdown and `AskSource`s, `{ label, ref, note? }` with `ref` an
+`EvidenceRef` (checked by `evidenceRefSchema`; a bad one is refused and the
+agent told why). Each question becomes an `AskTurn` in `data.turns`:
+`{ question, context, askedAt, answeredAt, answer, sources, session, ok }`.
+`askWorkflow(options)` is the workflow alone (`AskOptions`: `profile`,
+`model`, `pool`, `runner`, `timeout`, `idle`); `contextText(context)` is
+the context as the prompt says it; `ASK_WORKFLOW` is its name.
+
+The agent reads through `ctx.inspectCommand()`: `rudimentary inspect`
+(`routine`, `visits`, `visit`, `transcript`, `prompt`, `doc`, `routines`,
+`workflows`, `workflow`, `attention`, `events`, `about`, `builds`,
+`source`; `rudimentary inspect --help`), compact Markdown, summaries
+first. `rudimentary start` gives the server a read-only token, new on every
+start, in `<data>/read-token`: requests carrying it get GETs only and a 403
+for anything else, with or without `RUDIMENTARY_TOKEN`. The source a visit
+ran comes from `GET /api/builds` (each start's commits, remembered across
+restarts) and `GET /api/source/file|grep|before` (the builds' checkouts at a
+commit, by build name: nothing else on disk).
 
 ## Wait providers
 

@@ -523,3 +523,20 @@ button.evidence-link:hover { text-decoration: underline; }
 
 /* The map's field legend keeps its height (two lines) whether or not a field is pointed at. */
 .map-legend { min-height: 2rem; overflow-wrap: anywhere; }
+
+/* A source file opened in place (an ask's source, a decision's evidence). */
+.source-view { max-height: 420px; font-size: 12px; line-height: 1.45; }
+.source-view > div { white-space: pre; }
+.source-ln { display: inline-block; min-width: 3.2em; padding-right: 10px; text-align: right; color: var(--muted); user-select: none; }
+.source-hit { background: color-mix(in oklab, var(--hl) 22%, transparent); }
+
+/* Ask: a conversation with the read-only agent. */
+.ask-turn { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.ask-turn:last-child { border-bottom: none; }
+.ask-question { align-self: flex-end; max-width: min(46rem, 92%); padding: 8px 12px; border-radius: 12px 12px 2px 12px; background: color-mix(in oklab, var(--accent) 12%, var(--panel)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-answer.markdown { max-height: none; }
+.ask-failed { border-left: 3px solid var(--warn); }
+.ask-working { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--muted); }
+.ask-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: ask-pulse 1.2s ease-in-out infinite; }
+@keyframes ask-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .ask-dot { animation: none; } }
