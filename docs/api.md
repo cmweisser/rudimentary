@@ -807,7 +807,7 @@ scope: agentStep({
 |---|---|---|
 | `state({ contract, run })` | any code: the escape hatch. `run` gets `ctx.exit(name, reason?)` instead of `ctx.go` | — |
 | `agentStep({ contract, role, output, agent, then })` | one agent turn with a typed result (`agentTurn` underneath); `then(result \| null, ctx)` picks the exit and the patch | the role and the output schema |
-| `decision({ title, reason, evidence?, options, commentTo?, contract? })` | a question only a person can answer. Every option is an exit and must say what happens (`consequence`); `reason` is required and may not be empty; the comment goes to `commentTo` | the options with their consequences |
+| `decision({ title, reason, evidence?, options, commentTo?, contract? })` | a question only a person can answer. Every option is an exit and must say what happens (`consequence`), and may `patch` data when picked (declare those fields in `writes`); `reason` is required and may not be empty; the comment goes to `commentTo`. `title` may be a function of `ctx` for a card that names the run's subject; the manifest then shows `manifestTitle` | the options with their consequences |
 | `loop({ contract, name, maxRounds, maker, checker, onFinish?, … })` | a [critique loop](#critique-loops) (`critiqueLoop` underneath, same options but `on`). Its exits are its outcomes, `approve`, `reject` and `stalled`, so `contract.exits` names all three; the prompt functions and `onFinish` get the checked context | the loop's name and rounds |
 | `fanOut({ contract, workflow, result, items, then })` | one child routine per item, side by side, all awaited (failures included); `then` gets each child's parsed `result` (null when it failed or does not match) | the child workflow and its result schema |
 
@@ -819,7 +819,8 @@ scope: agentStep({
 `{ exit, patch?, reason? }`. `ReadKey` is the type of a `reads` entry;
 `ContractContext` is the `ctx` a block's functions get. Helpers shared
 between states should take a `StateView` (the context without `go`), so a
-contracted `ctx` and a plain one both fit.
+contracted `ctx` and a plain one both fit; `agentTurn` and `agentTurns` take
+one.
 
 What is enforced while the state runs (a breach throws `ContractViolation`,
 whose message starts with `contract:`, and the state fails like any error):
@@ -1409,15 +1410,26 @@ for (const name of ["intake", "scope", "lanes", "laneDecision"]) {
 }
 ```
 
-A path fails on a contract violation, any other error, or getting stuck; a
-declared exit no path takes is reported as unreached. Samples are one per
+A path ends where the state leaves: every other state is a stand-in with no
+code (its guard kept, so the target's `requires` is still checked), so the
+next state's behaviour is not charged to this one. Retry policies are
+dropped, so a throw fails the path at once. A path cut off at `maxDepth` (a
+retry someone can repeat forever) is counted in `truncated`, not as a
+failure. Each path gets its own temporary work directory (`ctx.workDir`),
+removed afterwards. A path fails on a contract
+violation, any other error, or getting stuck; a declared exit no path takes
+is reported as unreached. Samples are one per
 branch code is likely to switch on (each enum value, empty and non-empty
 arrays, an optional field left out and put in), not random data. Options:
 `children` (workflows a `fanOut` starts, stood in for by stubs), `faults`
 (also crashed sessions, timeouts and failed children), `maxPaths` (64),
 `maxDepth` (24), `files` (what the in-memory file system holds), `config`
 (an installation's config, for its topics, pools, spaces and wait providers;
-its workflows, jobs, triggers and runners are left out). A routine is
+its workflows, jobs, triggers and runners are left out), `exec` (what
+commands answer: `(command, args, input) => ({ stdout, code })`; default
+success with no output), `entries` (by state, starting points to use instead
+of sampled ones: `{ input?, data? }`, merged over a sampled input and the data
+defaults; one the schemas or the state's `requires` refuse is reported). A routine is
 explored in its workflow's first allowed space, so `ctx.space.settings` is
 that space's.
 `exploreWorkflow` runs every non-terminal state; `clean(reports)` is true

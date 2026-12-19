@@ -93,6 +93,8 @@ compile.
 - **The exit name is read back from the transition's reason** (`"ready: …"`). The platform should record it as a field; the run story view needs that anyway.
 - **Different routines' waits are not interleaved.** That is deliberate, and right for fan-out. A state that races two children against each other would need it.
 - **`critiqueLoop` has no contract yet.** Its `on` table maps cleanly to exits, so an adapter is small, but the existing loops get no manifest until it exists.
+- **Sessions to resume** are not created: a state that resumes a stored session cannot be explored yet.
+- **Errors a state raises on purpose** (bad input it can only check at run time) are failures to the explorer; a test lists them by message.
 - **Speed:** about 100 ms a path (a fresh runtime, then settling). Fine for CI. Faults mode belongs in a slower job.
 
 ## Rules for agents writing flows
