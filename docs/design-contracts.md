@@ -102,7 +102,7 @@ compile.
 To go into the flows repo's `AGENTS.md` once the blocks are released:
 
 1. Write every new state with a block: `agentStep` for one agent turn, `critiqueLoop` for maker and checker, `decision` for anything a person decides, `fanOut` for child routines. Use `state` only when none fits, and say why in a comment.
-2. Never call `ctx.wait.approval` or `ctx.go` in new code. A decision's `reason` says what went wrong, from data, and each option says what happens next.
+2. Never call `ctx.wait.approval` or `ctx.go` in new code. A decision that is the whole state is a `decision` block; one in the middle of a state (raced against an event, or one of several) is `ctx.wait.decision`, listed in the contract's `decides`. Either way its `reason` says what went wrong, from data, its `evidence` links the child routine, document or session behind it, and each option says what happens next.
 3. Declare the smallest `reads` and `writes`. Put an `ensures` on every exit for what the next state needs, and a `requires` on every state that needs it.
 4. Do file I/O through `ctx.readFile`/`ctx.writeFile`, not `node:fs` in a step, so the explorer can run the state in a sandbox.
 5. Add `.meta({ examples })` to output fields whose content the code switches on.
@@ -111,6 +111,6 @@ To go into the flows repo's `AGENTS.md` once the blocks are released:
 ## Next
 
 1. Record the exit name on the transition; serve manifests on the workflow page (state cards).
-2. Add a contract adapter for `critiqueLoop`, and `wait.decision` for the existing approval call sites.
+2. Add a contract adapter for `critiqueLoop`. (`wait.decision` for approvals inside a bigger state is done: the same approval wait with a structured card, so parked routines replay onto it; `contract.decides` puts them in the manifest.)
 3. Move file access in the flows behind `ctx`, then migrate one flow (purchase-research) and run the explorer on it in the flows CI.
 4. Add a manifest diff between two versions: the basis for reviewing flow changes in the UI.
