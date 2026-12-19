@@ -97,6 +97,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `retry` | `RetryPolicy?` | overrides the workflow's |
 | `uses` | `Uses<I, D>?` | pool slots held while in this state; the routine queues for them before `onEnter` |
 | `contract` | `StateManifest?` | the state's declared contract as data; set by the [building blocks](#state-contracts), served on the workflow, read by the explorer |
+| `retired` | `string[]?` | journaled operations the code no longer makes, as `"<op>:<name>"`; a visit recorded on older code passes over them on replay. See [Changing a workflow with routines in flight](#changing-a-workflow-with-routines-in-flight) |
 
 A **visit** is one stay in a state. Entering a state increments
 `ctx.routine.visit`; coming back to a state later is a new visit, so its steps
@@ -220,7 +221,8 @@ type WaitResult<T> = { timedOut: false; value: T } | { timedOut: true };
 | `wait.file(path, { timeout? })` | the file exists | its contents |
 | `wait.process(pid, { timeout? })` | the process has exited | `null` |
 | `wait.session(sessionId, { timeout? })` | an agent session ended | `SessionResult` |
-| `wait.approval({ title, body?, options? })` | a human decided in "Needs you" | `ApprovalResponse` `{ decision, comment }`; never times out |
+| `wait.decision({ title, reason, evidence?, options })` | a human picked an option on the decision card in "Needs you" | `DecisionResponse` `{ option, decision, comment, by }`; never times out. See [Decisions](#decisions) |
+| `wait.approval({ title, body?, options? })` | a human decided in "Needs you" | `ApprovalResponse` `{ decision, comment, by? }`; never times out. Prefer `wait.decision` |
 | `wait.input({ title, body?, schema, initial? })` | a human filled in a form in "Needs you" | the values, parsed by `schema` |
 | `wait.review({ title, document, body, format?, description?, options?, replies?, meta? })` | a human reviewed the document, line by line | `ReviewResponse` |
 | `wait.routine(id, { timeout? })` | that routine is `done` or `cancelled` | `RoutineResult` `{ routineId, status, data }`; with a `timeout`, a `WaitResult<RoutineResult>` (the routine keeps running when the wait times out) |
@@ -282,6 +284,56 @@ before a restart, replay can pick a different winner (with equally ready
 promises, array order breaks the tie). If this changes which durable
 operation comes next, the visit fails with `non-deterministic replay` rather
 than running the wrong branch.
+
+## Decisions
+
+`wait.decision` puts a **decision card** in "Needs you": what went wrong,
+the evidence, and every option with what it does. It is the way to ask a
+person to choose; `wait.approval` is the same wait with a free-form body.
+
+```ts
+const a = await ctx.wait.decision({
+  title: `Research lanes need a decision`,
+  reason: `Lane **prices** did not pass its audit: ${lane.summary}`,
+  evidence: [
+    { label: "lane prices", ref: { routine: lane.routineId }, note: `outcome ${lane.outcome}` },
+    { label: "its report", ref: { document: "lanes/prices/attempt-1" } },
+    { label: "the auditor", ref: { session: auditor } },
+    { label: "the ticket", ref: { url: ticketUrl } },
+    "Two other lanes passed.",
+  ],
+  options: {
+    retry: { consequence: "runs this lane again; your comment is added to its instruction" },
+    continue: { label: "go on without it", consequence: "the report names it as an unverified gap" },
+  },
+});
+if (a.option === "retry") { /* a.comment … */ }
+```
+
+- `reason` (Markdown) says what went wrong, from data. It **may not be empty**:
+  a card with nothing to decide on is a bug, and the call throws (a
+  `ContractViolation` in a contracted state) instead of putting it up.
+- `evidence` is a list of `Evidence`: free text, or `{ label, ref?, note? }`
+  where an `EvidenceRef` is `{ routine }` (its page), `{ document, routine?,
+  version? }` (a document on a routine, this one by default), `{ session }`
+  (its transcript) or `{ url }`. The dashboard renders refs as links.
+- `options` maps each option's name (what the routine gets back) to a
+  `DecisionOption`: `consequence`, what happens when it is picked (required,
+  not empty), and `label`, its button (default the name). They show in order.
+  An option left out or `undefined` is not offered, so a card can offer one
+  only when it applies (`...(missing.length ? { except } : {})`).
+- The result is a `DecisionResponse`: `option`, the same value as `decision`,
+  the `comment` from the card's comment box, and `by`, who answered.
+
+The card is stored as the item's `spec` (a `DecisionSpec`: `reason`,
+`evidence`, `options`), and as Markdown in its `body` for the CLI. It is an
+approval wait with the title as its key, exactly like `wait.approval`, so a
+routine parked on `wait.approval` resumes on `wait.decision` with the same
+title (and the same option names) after a restart: its card stays as the old
+body until it is answered.
+
+A contracted state lists its decisions in `contract.decides` (`DecidesDef`:
+`{ title, options }`); see [State contracts](#state-contracts).
 
 ## Forms and reviews
 
@@ -807,14 +859,19 @@ scope: agentStep({
 |---|---|---|
 | `state({ contract, run })` | any code: the escape hatch. `run` gets `ctx.exit(name, reason?)` instead of `ctx.go` | — |
 | `agentStep({ contract, role, output, agent, then })` | one agent turn with a typed result (`agentTurn` underneath); `then(result \| null, ctx)` picks the exit and the patch | the role and the output schema |
-| `decision({ title, reason, evidence?, options, commentTo?, contract? })` | a question only a person can answer. Every option is an exit and must say what happens (`consequence`), and may `patch` data when picked (declare those fields in `writes`); `reason` is required and may not be empty; the comment goes to `commentTo`. `title` may be a function of `ctx` for a card that names the run's subject; the manifest then shows `manifestTitle` | the options with their consequences |
+| `decision({ title, reason, evidence?, options, commentTo?, contract? })` | a question only a person can answer, when it is the whole state: the same card as [`wait.decision`](#decisions). Every option is an exit and must say what happens (`consequence`), may have a `label` (its button), and may `patch` data when picked (declare those fields in `writes`); `reason` is required and may not be empty; `evidence` returns `Evidence`; the comment goes to `commentTo`. `title` may be a function of `ctx` for a card that names the run's subject; the manifest then shows `manifestTitle` | the options with their consequences, and the card in `decides` |
 | `loop({ contract, name, maxRounds, maker, checker, onFinish?, … })` | a [critique loop](#critique-loops) (`critiqueLoop` underneath, same options but `on`). Its exits are its outcomes, `approve`, `reject` and `stalled`, so `contract.exits` names all three; the prompt functions and `onFinish` get the checked context | the loop's name and rounds |
 | `fanOut({ contract, workflow, result, items, then })` | one child routine per item, side by side, all awaited (failures included); `then` gets each child's parsed `result` (null when it failed or does not match) | the child workflow and its result schema |
 
 `blocks<S, I, D>()` types every block for one workflow, so exit targets,
 `reads` (`"input.x"` / `"data.y"`) and `writes` are checked by the compiler.
 
-**`Contract`**: `{ reads?, writes?, requires?, exits }`. `ExitDef` is
+**`Contract`**: `{ reads?, writes?, requires?, exits, decides? }`. `decides`
+lists the [decisions](#decisions) the code puts up with `ctx.wait.decision`,
+each a `DecidesDef` `{ title, options }` (the title may describe one that
+names the run's subject), so the manifest and the state card show them; when
+it is given, a decision whose option names are not all those of one declared
+decision is a breach. `ExitDef` is
 `{ to, label, ensures? }`; `ExitChoice` is what `then` returns:
 `{ exit, patch?, reason? }`. `ReadKey` is the type of a `reads` entry;
 `ContractContext` is the `ctx` a block's functions get. Helpers shared
@@ -828,7 +885,20 @@ whose message starts with `contract:`, and the state fails like any error):
 - reading an `input` or `data` field not in `reads` (fields in `writes` may be read);
 - patching a field not in `writes`;
 - leaving through an exit not declared, by `ctx.go`, or with data that does not satisfy the exit's `ensures`;
-- entering a state whose `requires` does not hold: `requires` is the state's `guard`.
+- entering a state whose `requires` does not hold: `requires` is the state's `guard`;
+- putting up a decision with an empty reason, an option without a consequence, or options `decides` does not declare.
+
+**Warn mode.** That is the `"enforce"` mode, the default of `createRuntime`
+(and so of tests and the contract explorer). `rudimentary start` runs in
+`"warn"` mode unless given `--contracts enforce` (`RuntimeOptions.contracts`):
+a breach is recorded once per visit as an `error` entry in the routine's
+history (`contract: … (warn mode: the state went on)`), logged and notified,
+and the state carries on as if it were allowed: the read returns the value,
+the patch applies, the exit is taken. A decision with an empty reason is
+raised with a placeholder saying so. Two breaches still fail in warn mode,
+since there is nothing to carry on with: an exit name the contract does not
+declare, and a `requires` that does not hold. Warnings are not journaled
+calls, so switching modes never breaks replay.
 
 The contract is on `StateDef.contract` as a `StateManifest` (JSON Schemas
 instead of zod), and on `GET /api/workflows` with each state.
@@ -1025,6 +1095,14 @@ source of `run`, `onEnter`, `onExit` and `guard`. The fingerprint does not cover
 helpers the hooks call or values they capture. Neither a version nor a
 fingerprint change blocks replay by itself, and a change to a step body under
 the same name does not invalidate its recorded result.
+
+To drop a journaled operation from a state that routines are parked in (a
+wait that was raced against another, say), list it in the state's `retired`
+as `"<op>:<name>"`: `"wait:signal:turn"`, `"step:PR now"`. A visit that
+recorded it passes over it on replay, and the operations after it keep their
+positions; a wait it left pending stays pending, unanswered, until the visit
+ends. New visits never make it, so the entry can go once no routine is
+parked on a visit from before the change.
 
 The failure message shows the recorded and running versions. **Retry** keeps
 the same journal and does not resolve a mismatch. **Run again from scratch**
@@ -1454,6 +1532,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 |---|---|
 | `WorkflowDef`, `StateDef`, `StateContext`, `Transition` | [Workflows](#workflows), [the state context](#the-state-context-ctx) |
 | `Waits`, `WaitResult`, `ApprovalRequest`, `ApprovalResponse`, `SessionResult`, `RoutineResult` | [Waits](#waits) |
+| `DecisionRequest`, `DecisionResponse`, `DecisionOption`, `DecisionSpec`, `Evidence`, `EvidenceRef`, `DecidesDef` | [Decisions](#decisions) |
 | `InputRequest`, `AgentQuestion`, `ReviewRequest`, `ReviewResponse`, `ReviewThread`, `ReviewAnchor`, `ThreadReply` | [Forms and reviews](#forms-and-reviews) |
 | `PoolDef`, `Uses` | [Pools](#pools-concurrency-and-rate-limits) |
 | `EventHandler` | [Event handlers](#event-handlers) |

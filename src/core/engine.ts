@@ -298,7 +298,7 @@ export class Engine implements RoutineCommands {
       case "approval": {
         const b = parseWith(z.object({ decision: z.string(), comment: z.string().default("") }), body, "answer");
         if (!a.options.includes(b.decision)) throw new Invalid(`decision must be one of: ${a.options.join(", ")}`);
-        const response: ApprovalResponse = b;
+        const response: ApprovalResponse = { ...b, by };
         result = toJson(response);
         summary = `${b.decision}${b.comment ? ` — ${b.comment}` : ""}`;
         break;

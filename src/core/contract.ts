@@ -3,6 +3,7 @@ import type { AgentStart, RetryPolicy, RoutineResult, StateContext, StateDef, St
 
 export type { StateView } from "./define.ts";
 import { toJson, type Json } from "./json.ts";
+import { decidesManifest, decisionProblem, offered, type DecidesDef, type DecisionOption, type DecisionRequest, type Evidence } from "./decision.ts";
 import { joinPrompts } from "./prompt.ts";
 import { critiqueLoop, LOOP_OUTCOMES, type CritiqueLoopDef, type LoopOutcome, type LoopRecord } from "./loop.ts";
 import { agentTurn, type CrashRetry } from "./turns.ts";
@@ -23,6 +24,23 @@ import type { Duration } from "./duration.ts";
  * driving every path through a state with fake agents and answers, without
  * any hand-written test.
  */
+
+/**
+ * How the engine's ctx takes a violation in "warn" mode: it records it and
+ * returns true, and the state carries on. Absent, or returning false, the
+ * violation throws. Not on the public ctx: only blocks call it.
+ */
+export const CONTRACT_WARN: unique symbol = Symbol.for("rudimentary.contractWarn");
+type Sink = { [CONTRACT_WARN]?: (message: string) => boolean };
+
+/** Throw `ContractViolation`, unless `ctx` is in warn mode and has recorded it. */
+function violate(ctx: unknown, message: string): void {
+  const sink = (ctx as Sink)[CONTRACT_WARN];
+  if (typeof sink === "function" && sink.call(ctx, `contract: ${message}`)) return;
+  throw new ContractViolation(message);
+}
+
+const NO_REASON = "_The workflow gave no reason for this decision (a contract violation, recorded on the routine). Look at the routine's history before choosing._";
 
 export class ContractViolation extends Error {
   override name = "ContractViolation";
@@ -51,6 +69,12 @@ export interface Contract<S extends string, I, D, E extends string> {
   requires?: z.ZodType;
   /** Every way out. */
   exits: Record<E, ExitDef<S>>;
+  /**
+   * The decisions the state's code can put up with `ctx.wait.decision`, for
+   * the manifest. When given, a decision whose option names are not all
+   * those of one declared decision is a breach.
+   */
+  decides?: readonly DecidesDef[];
 }
 
 /** The context a contracted state's code gets: `exit` instead of `go`, and reads, writes and exits checked. */
@@ -68,6 +92,8 @@ interface Common<I, D> {
   description?: string;
   retry?: RetryPolicy;
   uses?: Uses<I, D>;
+  /** See `StateDef.retired`. */
+  retired?: readonly string[];
 }
 
 function schemaJson(s: z.ZodType | undefined): Json {
@@ -86,15 +112,16 @@ function manifestOf<S extends string, I, D, E extends string>(kind: StateManifes
     writes: [...(c.writes ?? [])],
     requires: schemaJson(c.requires),
     exits: Object.entries<ExitDef<S>>(c.exits).map(([name, x]) => ({ name, to: x.to, label: x.label, ensures: schemaJson(x.ensures) })),
+    ...(c.decides?.length ? { decides: c.decides.map(decidesManifest) } : {}),
   };
 }
 
-function guarded<T>(obj: T, allowed: ReadonlySet<string>, what: string, state: string): T {
+function guarded<T>(ctx: unknown, obj: T, allowed: ReadonlySet<string>, what: string, state: string): T {
   if (obj === null || typeof obj !== "object") return obj;
   return new Proxy(obj, {
     get(t, p, r) {
       if (typeof p === "string" && Object.hasOwn(t, p) && !allowed.has(p)) {
-        throw new ContractViolation(`state ${state} reads ${what}.${p}, which its contract does not declare`);
+        violate(ctx, `state ${state} reads ${what}.${p}, which its contract does not declare`);
       }
       return Reflect.get(t, p, r) as unknown;
     },
@@ -117,7 +144,7 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
     if (!x) throw new ContractViolation(`state ${state} leaves through exit ${name}, which its contract does not declare`);
     if (x.ensures) {
       const r = x.ensures.safeParse(ctx.data);
-      if (!r.success) throw new ContractViolation(`state ${state} leaves through ${name}, which promises:\n${z.prettifyError(r.error)}`);
+      if (!r.success) violate(ctx, `state ${state} leaves through ${name}, which promises:\n${z.prettifyError(r.error)}`);
     }
     const t: Transition<S> = { ...ctx.go(x.to, reason ? `${name}: ${reason}` : name), exit: name };
     issued.add(t);
@@ -125,26 +152,53 @@ function enforce<S extends string, I, D, E extends string>(ctx: StateContext<S, 
   };
   const patch = (update: Partial<D>) => {
     const bad = Object.keys(update as object).filter((k) => !writes.has(k));
-    if (bad.length) throw new ContractViolation(`state ${state} writes ${bad.map((k) => `data.${k}`).join(", ")}, which its contract does not declare`);
+    if (bad.length) violate(ctx, `state ${state} writes ${bad.map((k) => `data.${k}`).join(", ")}, which its contract does not declare`);
     return ctx.patch(update);
   };
+  // A decision card with nothing to decide on, or one the contract does not declare, is a breach.
+  const decision = <O extends string>(asked: DecisionRequest<O>) => {
+    let req = asked;
+    // In warn mode an empty reason is recorded and the card goes up with a placeholder; anything else wrong with it still throws.
+    if (!req.reason.trim()) {
+      violate(ctx, `state ${state} puts up decision "${req.title}" with an empty reason`);
+      req = { ...req, reason: NO_REASON };
+    }
+    const problem = decisionProblem(req);
+    if (problem) throw new ContractViolation(`state ${state}: ${problem}`);
+    const names = offered(req.options).map(([n]) => n);
+    if (c.decides?.length && !c.decides.some((d) => names.every((n) => Object.hasOwn(d.options, n)))) {
+      violate(ctx, `state ${state} puts up decision "${req.title}" with options ${names.join(", ")}, which its contract's decides does not declare`);
+    }
+    return ctx.wait.decision(req);
+  };
+  const waits = new Proxy(ctx.wait, {
+    get(t, p) {
+      if (p === "decision") return decision;
+      const v = Reflect.get(t, p, t) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
   const wrapped = new Proxy(ctx, {
     get(t, p) {
-      if (p === "input") return guarded(t.input, inputKeys, "input", state);
-      if (p === "data") return guarded(t.data, dataKeys, "data", state);
+      if (p === "wait") return waits;
+      if (p === "input") return guarded(t, t.input, inputKeys, "input", state);
+      if (p === "data") return guarded(t, t.data, dataKeys, "data", state);
       if (p === "patch") return patch;
       if (p === "exit") return exit;
-      if (p === "go") return (_to: S, reason?: string) => {
+      if (p === "go") return (to: S, reason?: string) => {
         const name = goAs?.(reason);
         if (name !== undefined) return exit(name, reason);
-        throw new ContractViolation(`state ${state} calls ctx.go; a contracted state leaves with ctx.exit`);
+        violate(t, `state ${state} calls ctx.go; a contracted state leaves with ctx.exit`);
+        const g = t.go(to, reason);
+        issued.add(g);
+        return g;
       };
       const v = Reflect.get(t, p, t) as unknown;
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
     },
   }) as unknown as ContractContext<S, I, D, E>;
   const check = (t: Transition<S>): Transition<S> => {
-    if (!issued.has(t)) throw new ContractViolation(`state ${state} returned a transition that did not come from ctx.exit`);
+    if (!issued.has(t)) violate(ctx, `state ${state} returned a transition that did not come from ctx.exit`);
     return t;
   };
   return { ctx: wrapped, check };
@@ -178,6 +232,7 @@ function finish<S extends string, I, D, E extends string>(
   if (common.description !== undefined) def.description = common.description;
   if (common.retry) def.retry = common.retry;
   if (common.uses) def.uses = common.uses;
+  if (common.retired) def.retired = common.retired;
   return def;
 }
 
@@ -243,18 +298,20 @@ export function blocks<S extends string, I, D>() {
       manifestTitle?: string;
       contract?: Omit<Contract<S, I, D, O>, "exits">;
       reason: (ctx: Ctx<O>) => string | Promise<string>;
-      evidence?: (ctx: Ctx<O>) => string[] | Promise<string[]>;
-      /** Each option is an exit; `patch` is what picking it writes (declare those fields in `contract.writes`). */
-      options: Record<O, { to: S; consequence: string; ensures?: z.ZodType; patch?: (ctx: Ctx<O>) => Partial<D> | Promise<Partial<D>> }>;
+      /** Free text, or labelled links to routines, documents, sessions and URLs: see `Evidence`. */
+      evidence?: (ctx: Ctx<O>) => readonly Evidence[] | Promise<readonly Evidence[]>;
+      /** Each option is an exit; `patch` is what picking it writes (declare those fields in `contract.writes`). `label` is its button. */
+      options: Record<O, { to: S; consequence: string; label?: string; ensures?: z.ZodType; patch?: (ctx: Ctx<O>) => Partial<D> | Promise<Partial<D>> }>;
       commentTo?: keyof D & string;
     },
   ): StateDef<S, I, D> {
-    type Opt = { to: S; consequence: string; ensures?: z.ZodType; patch?: (ctx: Ctx<O>) => Partial<D> | Promise<Partial<D>> };
+    type Opt = { to: S; consequence: string; label?: string; ensures?: z.ZodType; patch?: (ctx: Ctx<O>) => Partial<D> | Promise<Partial<D>> };
     const opts = Object.entries(def.options) as [O, Opt][];
     const fixedTitle = typeof def.title === "string" ? def.title : (def.manifestTitle ?? "(set per run)");
     const exits = Object.fromEntries(opts.map(([n, o]) => [n, { to: o.to, label: o.consequence, ...(o.ensures ? { ensures: o.ensures } : {}) }])) as Record<O, ExitDef<S>>;
     const writes = [...(def.contract?.writes ?? []), ...(def.commentTo ? [def.commentTo] : [])];
-    const contract: Contract<S, I, D, O> = { ...def.contract, writes, exits };
+    const cardOptions = Object.fromEntries(opts.map(([n, o]) => [n, { consequence: o.consequence, ...(o.label === undefined ? {} : { label: o.label }) }])) as Record<O, DecisionOption>;
+    const contract: Contract<S, I, D, O> = { ...def.contract, writes, exits, decides: [{ title: fixedTitle, options: cardOptions }] };
     const title = typeof def.title === "string" ? def.title : def.manifestTitle;
     const common: Common<I, D> = { ...def, ...(title === undefined ? {} : { title }) } as Common<I, D>;
     if (title === undefined) delete common.title;
@@ -263,22 +320,19 @@ export function blocks<S extends string, I, D>() {
       contract,
       common,
       async (ctx, raw) => {
-        const reason = await def.reason(ctx);
-        if (!reason.trim()) throw new ContractViolation(`decision ${fixedTitle}: the reason is empty`);
+        let reason = await def.reason(ctx);
+        if (!reason.trim()) {
+          violate(raw, `decision ${fixedTitle}: the reason is empty`);
+          reason = NO_REASON;
+        }
         const evidence = def.evidence ? await def.evidence(ctx) : [];
-        const body = [
-          reason,
-          ...(evidence.length ? ["", "**Evidence**", ...evidence.map((e) => `- ${e}`)] : []),
-          "",
-          "**Options**",
-          ...opts.map(([n, o]) => `- **${n}**: ${o.consequence}`),
-        ].join("\n");
         const title = typeof def.title === "string" ? def.title : await def.title(ctx);
-        const a = await raw.wait.approval({ title, body, options: opts.map(([n]) => n) });
+        // The same card (and the same approval wait) as ctx.wait.decision.
+        const a = await ctx.wait.decision({ title, reason, evidence, options: cardOptions });
         if (def.commentTo) await ctx.patch({ [def.commentTo]: a.comment } as Partial<D>);
-        const picked = opts.find(([n]) => n === a.decision)?.[1];
+        const picked = opts.find(([n]) => n === a.option)?.[1];
         if (picked?.patch) await ctx.patch(await picked.patch(ctx));
-        return ctx.exit(a.decision as O, a.comment || undefined);
+        return ctx.exit(a.option, a.comment || undefined);
       },
       { decision: { title: fixedTitle, options: opts.map(([n, o]) => ({ name: n, to: o.to, consequence: o.consequence })), commentTo: def.commentTo ?? null } },
     );

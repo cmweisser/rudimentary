@@ -35,6 +35,12 @@ function typeLabel(s: JsonSchema): string {
   return s.type ?? "any";
 }
 
+/** A field's type in a few characters, for a chip: `string[]`, `"a" | "b"`, `number | null`. */
+export function shortType(schema: JsonSchema): string {
+  const { schema: s, nullable } = unwrapNullable(schema);
+  return `${typeLabel(s)}${nullable ? " | null" : ""}`;
+}
+
 function constraints(s: JsonSchema): string[] {
   const out: string[] = [];
   if (s.format) out.push(s.format);

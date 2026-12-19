@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { refName, type ApprovalResponse, type ReviewResponse, type RoutineResult, type SessionResult, type SignalDef, type TopicDef, type WaitResult, type Waits } from "../../define.ts";
+import { decisionMarkdown, decisionProblem, decisionSpec, type DecisionResponse } from "../../decision.ts";
 import { parseDuration, type Duration } from "../../duration.ts";
 import { field, isRecord, toJson, type Json } from "../../json.ts";
 import type { EventRecord } from "../../model.ts";
@@ -61,6 +62,18 @@ export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
       return (await park("approval", req.title, toJson(attention), {
         attention: { kind: "approval", ...attention, spec: null },
       })) as unknown as ApprovalResponse;
+    },
+    // An approval with a structured spec: same kind and key, so journals written by either replay onto the other.
+    decision: async <O extends string>(req: Parameters<Waits["decision"]>[0]) => {
+      const problem = decisionProblem(req);
+      if (problem) throw new Error(problem);
+      const card = decisionSpec(req);
+      const spec = toJson(card);
+      const attention = { title: req.title, body: decisionMarkdown(card), options: card.options.map((o) => o.name) };
+      const raw = (await park("approval", req.title, toJson({ ...attention, decision: spec }), {
+        attention: { kind: "approval", ...attention, spec },
+      })) as unknown as ApprovalResponse;
+      return { option: raw.decision as O, decision: raw.decision as O, comment: raw.comment, by: raw.by ?? "" } satisfies DecisionResponse<O>;
     },
     input: async <T>(req: { title: string; body?: string; schema: z.ZodType<T>; initial?: Json }): Promise<T> => {
       const spec = toJson({ schema: jsonSchemaOf(req.schema), initial: req.initial ?? null });

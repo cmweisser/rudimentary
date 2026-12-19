@@ -4,7 +4,12 @@
  * (tests) can use them; `api.ts` re-exports them.
  */
 
-export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+import type { Json, JsonSchema, StateManifest, Workflow } from "./workflow.ts";
+
+// What /api/workflows serves lives in workflow.ts; re-exported so `shapes.ts` stays the one place to import from.
+export type { Handler, Json, JsonSchema, StateInfo, StateManifest, Workflow } from "./workflow.ts";
+/** A state's declared contract: the name the story view uses for `StateManifest`. */
+export type StateContract = StateManifest;
 
 export interface Session {
   id: string;
@@ -140,82 +145,6 @@ export interface Pool {
   lastHour: number;
   lastDay: number;
   queued: string[];
-}
-
-export interface StateInfo {
-  name: string;
-  title: string;
-  description: string;
-  next: string[];
-  terminal: boolean;
-  manual: boolean;
-  /** What the state declares (built with the blocks); null or absent without one. */
-  contract?: StateContract | null;
-}
-
-/** A state's declared contract, as `GET /api/workflows` serves it (`StateManifest`). */
-export interface StateContract {
-  kind: "state" | "agent" | "decision" | "fanOut" | "loop";
-  reads: string[];
-  writes: string[];
-  requires: Json;
-  exits: { name: string; to: string; label: string; ensures: Json }[];
-  agent?: { role: string; output: Json };
-  decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
-  fanOut?: { workflow: string; result: Json };
-  loop?: { name: string; maxRounds: number };
-}
-
-export interface Handler {
-  event: string;
-  where: Json;
-  in: string[] | null;
-  goto: string | null;
-  cancel: boolean;
-  reason: string;
-}
-
-export interface Workflow {
-  name: string;
-  title: string;
-  description: string;
-  initial: string;
-  /** The spaces it may run in (null: global); null when it may run anywhere. */
-  spaces: (string | null)[] | null;
-  input: JsonSchema;
-  data: JsonSchema | null;
-  /** Topics it declares it publishes; null when it does not say. */
-  emits: string[] | null;
-  handlers: Handler[];
-  states: StateInfo[];
-  /** Triggers that start it. Only on /api/workflows. */
-  startedBy?: string[];
-}
-
-export interface JsonSchema {
-  type?: string | string[];
-  properties?: Record<string, JsonSchema>;
-  additionalProperties?: boolean | JsonSchema;
-  required?: string[];
-  description?: string;
-  default?: Json;
-  const?: Json;
-  enum?: Json[];
-  /** Values offered in a menu; any other string is allowed too (`suggest`). */
-  suggestions?: Json[];
-  items?: JsonSchema;
-  anyOf?: JsonSchema[];
-  oneOf?: JsonSchema[];
-  format?: string;
-  pattern?: string;
-  minLength?: number;
-  maxLength?: number;
-  minimum?: number;
-  maximum?: number;
-  exclusiveMinimum?: number;
-  exclusiveMaximum?: number;
-  minItems?: number;
-  maxItems?: number;
 }
 
 export interface Party {

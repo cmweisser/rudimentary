@@ -10,7 +10,7 @@ import { describeRunning } from "./version.ts";
 const HELP = `rudimentary — durable workflow state machines for agent routines
 
 usage:
-  rudimentary start [--config FILE] [--data DIR] [--host H] [--port N]
+  rudimentary start [--config FILE] [--data DIR] [--host H] [--port N] [--contracts warn|enforce]
       run the engine, scheduler, API and dashboard in one process
   rudimentary status [--space S]
       routines that are active or failed, and what needs you, by space
@@ -71,8 +71,13 @@ async function main(argv: string[]): Promise<number> {
 async function start(args: string[]): Promise<number> {
   const { values } = parseArgs({
     args,
-    options: { config: { type: "string" }, data: { type: "string" }, host: { type: "string" }, port: { type: "string" } },
+    options: { config: { type: "string" }, data: { type: "string" }, host: { type: "string" }, port: { type: "string" }, contracts: { type: "string" } },
   });
+  const contracts = values.contracts ?? "warn";
+  if (contracts !== "warn" && contracts !== "enforce") {
+    console.error(`--contracts must be warn or enforce, not ${contracts}`);
+    return 2;
+  }
   const dataDir = values.data ?? defaultDataDir();
   const configPath = findConfig(values.config, dataDir);
   const config = await loadConfig(configPath);
@@ -86,7 +91,7 @@ async function start(args: string[]): Promise<number> {
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(tokenFile, token ?? "", { mode: 0o600 });
   }
-  const rt = createRuntime({ config, dataDir, signalCommand: agentCommand(host, port, tokenFile) });
+  const rt = createRuntime({ config, dataDir, contracts, signalCommand: agentCommand(host, port, tokenFile) });
   const about = describeRunning(configPath);
   const http = createHttpServer({
     engine: rt.engine,
