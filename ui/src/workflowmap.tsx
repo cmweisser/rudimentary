@@ -99,12 +99,17 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
         exitLabel={(from, to) => exitNames(wf, from, to).join(" · ") || undefined}
         {...(marks ? { marks } : {})}
       />
-      {marks && (
-        <p className="px-4 pb-2 text-xs text-muted">
-          <span className="font-mono">{field}</span>: <span className="flow-write font-semibold">written</span> and <span className="flow-read font-semibold">read</span> by the states marked
-          {marks.size === 0 ? " (none: no contract names it)" : ""}.
-        </p>
-      )}
+      {/* Always there, so pointing at a field does not push the badges away from the pointer. */}
+      <p className="map-legend px-4 pb-2 text-xs text-muted" aria-live="polite">
+        {marks ? (
+          <>
+            <span className="font-mono">{field}</span>: <span className="flow-write font-semibold">written</span> and <span className="flow-read font-semibold">read</span> by the states marked
+            {marks.size === 0 ? " (none: no contract names it)" : ""}.
+          </>
+        ) : (
+          "Point at a field to mark the states that write and read it."
+        )}
+      </p>
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === "state"} className={tab === "state" ? "primary" : "ghost"} onClick={() => setTab("state")}>
           state card
