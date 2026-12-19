@@ -308,9 +308,12 @@ export function exitTaken(e: Pick<HistoryEntry, "kind" | "from" | "to" | "messag
   if (e.kind !== "transition") return null;
   if (e.exit) return e.exit;
   if (e.by !== "workflow" || e.from === null) return null;
-  const exits = def?.states[e.from]?.contract?.exits ?? [];
-  const name = e.message.split(": ", 1)[0] ?? "";
-  return exits.find((x) => x.name === name && x.to === e.to)?.name ?? null;
+  const contract = def?.states[e.from]?.contract;
+  if (!contract) return null;
+  const words = e.message.split(": ");
+  // A loop left with "<loop>: <outcome>" before its outcomes went through ctx.exit.
+  const name = contract.loop && words[0] === contract.loop.name ? words[1] : words[0];
+  return contract.exits.find((x) => x.name === name && x.to === e.to)?.name ?? null;
 }
 
 export function describeWorkflow(w: AnyWorkflow) {

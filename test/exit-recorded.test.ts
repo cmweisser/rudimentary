@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { SqliteStore } from "../src/adapters/sqlite/store.ts";
+import { exitTaken } from "../src/core/queries.ts";
 import { blocks, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
 import { runtime, tempDir, until } from "./helpers.ts";
 
@@ -77,4 +78,12 @@ it("adds the exit column to a database from before it", () => {
   store.history.append({ routineId: "r", at: 2, kind: "log", from: null, to: null, message: "hello", by: "test" });
   expect(store.history.list("r").map((h) => h.exit)).toEqual([null, "go", null]);
   store.close();
+});
+
+it("reads an old loop's \"<loop>: <outcome>\" reason as the outcome's exit", () => {
+  const def = { states: { calibrate: { contract: { kind: "loop", reads: [], writes: [], requires: null, exits: [{ name: "approve", to: "questions", label: "approved", ensures: null }], loop: { name: "calibrate", maxRounds: 3 } } } } };
+  const e = { kind: "transition" as const, from: "calibrate", to: "questions", by: "workflow", exit: null };
+  expect(exitTaken({ ...e, message: "calibrate: approve" }, def as never)).toBe("approve");
+  expect(exitTaken({ ...e, message: "approve: calibrate: approve" }, def as never)).toBe("approve");
+  expect(exitTaken({ ...e, message: "calibrate: reject" }, def as never)).toBeNull();
 });
