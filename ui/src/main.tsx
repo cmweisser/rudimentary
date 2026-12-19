@@ -27,7 +27,7 @@ import { answerKey, clearDraft, pruneAnswerDrafts } from "./drafts.ts";
 import { JsonForm } from "./forms.tsx";
 import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
-import { Overview } from "./overview.tsx";
+import { Overview as RoutineOverview } from "./overview.tsx";
 import { Story } from "./storyview.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
@@ -673,7 +673,7 @@ function RoutinePage({ id }: { id: string }) {
       </div>
 
       {view === "overview" ? (
-        <Overview
+        <RoutineOverview
           d={data}
           needsYou={needsYou}
           jump={(visit: number) => {
