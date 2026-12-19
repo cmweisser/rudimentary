@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Workflow } from "./api.ts";
-import { type Focus, StateCard } from "./contract.tsx";
+import { type Focus, StateCard, StateChip } from "./contract.tsx";
 import { DataFlow } from "./dataflow.tsx";
-import { contractOf, exitNames, fieldFlow, marksFor } from "./flow.ts";
+import { contractOf, exitNames, fieldFlow, kindLabel, marksFor } from "./flow.ts";
 import { type Highlight, StateMap } from "./statemap.tsx";
 
 /**
@@ -26,6 +26,24 @@ function keepInUrl(state: string | null, field: string | null) {
   if (next !== location.hash) history.replaceState(null, "", next || "#");
 }
 
+/** Before a state is picked: every state, what it is and what it does, each opening its card. */
+function StateIndex({ wf, focus }: { wf: Workflow; focus: Focus }) {
+  return (
+    <div className="px-4 py-3">
+      <p className="mb-2 text-sm text-muted">Click a state, here or on the map, to see its card: what it reads and writes, which agent it runs or what it asks you, and each way out with what it guarantees.</p>
+      <ul className="plain">
+        {wf.states.map((s) => (
+          <li key={s.name} className="exit-row text-sm">
+            <StateChip wf={wf} name={s.name} focus={focus} />
+            <span className="rounded bg-chip px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-muted">{kindLabel(s)}</span>
+            {s.description && <span className="text-muted">{s.description}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function WorkflowMap({ wf }: { wf: Workflow }) {
   const [selected, setSelected] = useState<string | null>(() => query().get("state"));
   const [pinned, setPinned] = useState<string | null>(() => query().get("field"));
@@ -33,6 +51,17 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
   const [hoverState, setHoverState] = useState<string | null>(null);
   const [hoverField, setHoverField] = useState<string | null>(null);
   useEffect(() => keepInUrl(selected, tab === "flow" ? pinned : null), [selected, pinned, tab]);
+  // A link to this page with another state or field (pasted, or the back button) opens that one.
+  useEffect(() => {
+    const follow = () => {
+      const q = query();
+      setSelected(q.get("state"));
+      setPinned(q.get("field"));
+      setTab(q.get("field") && !q.get("state") ? "flow" : "state");
+    };
+    addEventListener("hashchange", follow);
+    return () => removeEventListener("hashchange", follow);
+  }, []);
 
   const select = (name: string | null) => {
     setSelected(name);
@@ -62,7 +91,6 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
         wf={wf}
         current={wf.initial}
         status="initial"
-        detailed
         legend
         highlight={highlight}
         selected={selected}
@@ -93,7 +121,7 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
       ) : selected ? (
         <StateCard wf={wf} name={selected} focus={focus} onClose={() => setSelected(null)} />
       ) : (
-        <p className="px-4 py-3 text-sm text-muted">Click a state to see its card: what it reads and writes, which agent it runs or what it asks you, and each way out with what it guarantees.</p>
+        <StateIndex wf={wf} focus={focus} />
       )}
     </>
   );

@@ -82,7 +82,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** What the block does, by kind: the agent and its output, the question and its options, the children, the loop. */
-function What({ wf, c, focus }: { wf: Workflow; c: StateManifest; focus: Focus }) {
+function What({ c }: { c: StateManifest }) {
   if (c.agent)
     return (
       <Section title="Agent">
@@ -99,18 +99,8 @@ function What({ wf, c, focus }: { wf: Workflow; c: StateManifest; focus: Focus }
       <Section title="Asks you">
         <p className="text-sm">
           <strong>{c.decision.title}</strong>
-          <span className="text-muted"> — a card with the reason, and these options:</span>
+          <span className="text-muted"> — a card that says why, with {c.decision.options.length} options. Each is an exit and says what happens when you pick it (below).</span>
         </p>
-        <ul className="plain">
-          {c.decision.options.map((o) => (
-            <li key={o.name} className="exit-row text-sm">
-              <span className="font-mono font-semibold">{o.name}</span>
-              <span className="text-muted">→</span>
-              <StateChip wf={wf} name={o.to} focus={focus} />
-              <span>{o.consequence}</span>
-            </li>
-          ))}
-        </ul>
         {c.decision.commentTo && (
           <p className="text-xs text-muted">
             Your comment is kept in <span className="font-mono">data.{c.decision.commentTo}</span> for the state it leads to.
@@ -148,7 +138,7 @@ function What({ wf, c, focus }: { wf: Workflow; c: StateManifest; focus: Focus }
 
 function Exits({ wf, c, focus }: { wf: Workflow; c: StateManifest; focus: Focus }) {
   return (
-    <Section title={`Exits (${String(c.exits.length)})`}>
+    <Section title={`${c.decision ? "Options" : "Exits"} (${String(c.exits.length)})`}>
       <ul className="plain">
         {c.exits.map((x) => (
           <li key={x.name} className="text-sm">
@@ -189,7 +179,7 @@ function Contracted({ wf, s, c, focus }: { wf: Workflow; s: StateInfo; c: StateM
   return (
     <div className="contract-grid">
       <div className="stack gap-3!">
-        <What wf={wf} c={c} focus={focus} />
+        <What c={c} />
         <Exits wf={wf} c={c} focus={focus} />
       </div>
       <div className="stack gap-3!">

@@ -197,8 +197,8 @@ textarea { width: 100%; resize: vertical; }
 /* A data field: the states that write it, and those that only read it. */
 .state-graph .node.mark-write rect { stroke: var(--accent); stroke-width: 2.6; fill: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
 .state-graph .node.mark-read rect { stroke: var(--ok); stroke-width: 2.2; stroke-dasharray: none; fill: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
-.flow-write { color: var(--accent); }
-.flow-read { color: var(--ok); }
+.flow-write, .chip.flow-write { color: var(--accent); }
+.flow-read, .chip.flow-read { color: var(--ok); }
 
 /* state cards */
 .contract-grid { display: grid; gap: 12px 20px; grid-template-columns: minmax(0, 1fr); }
@@ -216,6 +216,7 @@ textarea { width: 100%; resize: vertical; }
 .flow-head { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 @media (max-width: 759px) { .flow-head { display: none; } }
 .tabs { display: flex; gap: 4px; padding: 6px 14px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.tabs button { font-size: 13px; }
 .state-descs { margin: 10px 0 0; display: grid; gap: 4px; }
 .state-descs dt { display: inline; font-weight: 500; }
 .state-descs dt::after { content: " — "; color: var(--muted); font-weight: 400; }

@@ -1,4 +1,4 @@
-import type { JsonSchema, StateInfo, StateManifest, Workflow } from "./api.ts";
+import type { JsonSchema, StateInfo, StateManifest, Workflow } from "./workflow.ts";
 
 /**
  * What a workflow's contracts say about its data, worked out for the
@@ -87,9 +87,10 @@ export function fieldFlow(wf: Workflow): FieldFlow[] {
     const writers: string[] = [];
     const readers: string[] = [];
     for (const s of wf.states) {
-      const t = touches(contractOf(s), o.key);
-      if (t === "write") writers.push(s.name);
-      else if (t === "read") readers.push(s.name);
+      const c = contractOf(s);
+      // A state may both write a field and declare reading it (what it had before): it is in both lists.
+      if (touches(c, o.key) === "write") writers.push(s.name);
+      if (c?.reads.includes(o.key)) readers.push(s.name);
     }
     const f = { ...o, writers, readers, inResult: o.source === "data" && o.name in result };
     return { ...f, note: noteOf(f, o.schema?.default !== undefined, blind) };
