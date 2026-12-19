@@ -1,0 +1,100 @@
+import { useEffect, useState } from "react";
+import type { Workflow } from "./api.ts";
+import { type Focus, StateCard } from "./contract.tsx";
+import { DataFlow } from "./dataflow.tsx";
+import { contractOf, exitNames, fieldFlow, marksFor } from "./flow.ts";
+import { type Highlight, StateMap } from "./statemap.tsx";
+
+/**
+ * The workflow page's map, with what it lets you open under it: a state's
+ * card (click a state) and the data flow. The state and the field shown are
+ * kept in the URL (`?state=…&field=…`), so a link opens the same view.
+ */
+
+type Tab = "state" | "flow";
+
+function query(): URLSearchParams {
+  return new URLSearchParams(location.hash.split("?")[1] ?? "");
+}
+
+function keepInUrl(state: string | null, field: string | null) {
+  const q = new URLSearchParams();
+  if (state) q.set("state", state);
+  if (field) q.set("field", field);
+  const base = location.hash.split("?")[0] ?? "";
+  const next = q.size ? `${base}?${q.toString()}` : base;
+  if (next !== location.hash) history.replaceState(null, "", next || "#");
+}
+
+export function WorkflowMap({ wf }: { wf: Workflow }) {
+  const [selected, setSelected] = useState<string | null>(() => query().get("state"));
+  const [pinned, setPinned] = useState<string | null>(() => query().get("field"));
+  const [tab, setTab] = useState<Tab>(() => (query().get("field") && !query().get("state") ? "flow" : "state"));
+  const [hoverState, setHoverState] = useState<string | null>(null);
+  const [hoverField, setHoverField] = useState<string | null>(null);
+  useEffect(() => keepInUrl(selected, tab === "flow" ? pinned : null), [selected, pinned, tab]);
+
+  const select = (name: string | null) => {
+    setSelected(name);
+    if (name) setTab("state");
+  };
+  const focus: Focus = {
+    selectState: select,
+    hoverState: setHoverState,
+    hoverField: setHoverField,
+    pickField: (key) => {
+      setPinned(key);
+      setTab("flow");
+    },
+    field: pinned,
+  };
+  // What the map shows: a state pointed at, else a field pointed at or kept, else the selected state.
+  const field = hoverState ? null : (hoverField ?? (tab === "flow" ? pinned : null));
+  const lit = hoverState ?? (field ? null : selected);
+  const highlight: Highlight = lit ? { kind: "state", name: lit } : null;
+  const marks = field ? marksFor(wf, field) : undefined;
+  const contracted = wf.states.filter((s) => contractOf(s)).length;
+  const fields = fieldFlow(wf).length;
+
+  return (
+    <>
+      <StateMap
+        wf={wf}
+        current={wf.initial}
+        status="initial"
+        detailed
+        legend
+        highlight={highlight}
+        selected={selected}
+        onSelectState={select}
+        onHoverState={setHoverState}
+        exitLabel={(from, to) => exitNames(wf, from, to).join(" · ") || undefined}
+        {...(marks ? { marks } : {})}
+      />
+      {marks && (
+        <p className="px-4 pb-2 text-xs text-muted">
+          <span className="font-mono">{field}</span>: <span className="flow-write font-semibold">written</span> and <span className="flow-read font-semibold">read</span> by the states marked
+          {marks.size === 0 ? " (none: no contract names it)" : ""}.
+        </p>
+      )}
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "state"} className={tab === "state" ? "primary" : "ghost"} onClick={() => setTab("state")}>
+          state card
+        </button>
+        <button role="tab" aria-selected={tab === "flow"} className={tab === "flow" ? "primary" : "ghost"} onClick={() => setTab("flow")}>
+          data flow <span className="text-xs opacity-75">({fields} fields)</span>
+        </button>
+        <span className="ml-auto self-center text-xs text-muted">
+          {contracted} of {wf.states.length} states declare a contract
+        </span>
+      </div>
+      {tab === "flow" ? (
+        <DataFlow wf={wf} focus={focus} selected={selected} onPin={setPinned} />
+      ) : selected ? (
+        <StateCard wf={wf} name={selected} focus={focus} onClose={() => setSelected(null)} />
+      ) : (
+        <p className="px-4 py-3 text-sm text-muted">Click a state to see its card: what it reads and writes, which agent it runs or what it asks you, and each way out with what it guarantees.</p>
+      )}
+    </>
+  );
+}

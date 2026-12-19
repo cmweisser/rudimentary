@@ -155,6 +155,26 @@ export interface StateInfo {
   next: string[];
   terminal: boolean;
   manual: boolean;
+  /** Which hooks the state has: code the dashboard cannot see into. */
+  hooks?: { enter: boolean; run: boolean; exit: boolean; guard: boolean };
+  /** What a building block declares; null for a state without one (manual, final, or written before the blocks). */
+  contract?: StateManifest | null;
+}
+
+/** A state's contract as data (`StateManifest` in src/core/define.ts), with JSON Schemas instead of zod. */
+export interface StateManifest {
+  kind: "state" | "agent" | "decision" | "fanOut" | "loop";
+  /** `input.x` and `data.y`. */
+  reads: string[];
+  /** Data fields it may patch (and so read). */
+  writes: string[];
+  /** What the data must hold on entry, or null. */
+  requires: Json;
+  exits: { name: string; to: string; label: string; ensures: Json }[];
+  agent?: { role: string; output: Json };
+  decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
+  fanOut?: { workflow: string; result: Json };
+  loop?: { name: string; maxRounds: number };
 }
 
 export interface Handler {
@@ -175,6 +195,8 @@ export interface Workflow {
   spaces: (string | null)[] | null;
   input: JsonSchema;
   data: JsonSchema | null;
+  /** What a finished routine's data holds, for the routines that start it; null when it does not say. */
+  result?: JsonSchema | null;
   /** Topics it declares it publishes; null when it does not say. */
   emits: string[] | null;
   handlers: Handler[];
