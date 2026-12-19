@@ -55,6 +55,8 @@ export interface Routine {
 export interface Attention {
   id: string;
   routineId: string | null;
+  /** The wait it answers; null for failures. */
+  waitId: string | null;
   kind: "approval" | "failure" | "input" | "review";
   title: string;
   body: string;
@@ -155,6 +157,21 @@ export interface StateInfo {
   next: string[];
   terminal: boolean;
   manual: boolean;
+  /** What the state declares (built with the blocks); null or absent without one. */
+  contract?: StateContract | null;
+}
+
+/** A state's declared contract, as `GET /api/workflows` serves it (`StateManifest`). */
+export interface StateContract {
+  kind: "state" | "agent" | "decision" | "fanOut" | "loop";
+  reads: string[];
+  writes: string[];
+  requires: Json;
+  exits: { name: string; to: string; label: string; ensures: Json }[];
+  agent?: { role: string; output: Json };
+  decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
+  fanOut?: { workflow: string; result: Json };
+  loop?: { name: string; maxRounds: number };
 }
 
 export interface Handler {
@@ -233,7 +250,7 @@ export interface Overview {
 export interface RoutineDetail {
   routine: Routine;
   workflow: Workflow | null;
-  history: { id: number; at: number; kind: string; from: string | null; to: string | null; message: string; by: string }[];
+  history: { id: number; at: number; kind: string; from: string | null; to: string | null; message: string; by: string; exit?: string | null }[];
   sessions: Session[];
   attention: Attention[];
   journal: { key: string; result: Json; at: number }[];
@@ -256,6 +273,9 @@ export interface Visit {
   leftTo: string | null;
   leftBecause: string | null;
   leftBy: string | null;
+  /** The contract exit of the previous state that led here, and the one this visit left through; null: none (by hand, an event, `ctx.go`, or not left yet). */
+  enteredExit: string | null;
+  leftExit: string | null;
   /** When the routine finished in this visit (a terminal state, or cancelled). */
   endedAt: number | null;
   /** The data as the visit got it, and as it left it; null from before data was kept (or, for leftData, still here). */

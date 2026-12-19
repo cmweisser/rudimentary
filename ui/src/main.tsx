@@ -25,6 +25,7 @@ import { answerKey, clearDraft, pruneAnswerDrafts } from "./drafts.ts";
 import { JsonForm } from "./forms.tsx";
 import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
+import { Story } from "./storyview.tsx";
 import { PoolsTable } from "./pools.tsx";
 import { ReviewPage } from "./review.tsx";
 import { SchemaView } from "./schema.tsx";
@@ -571,11 +572,33 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
 
 function RoutinePage({ id }: { id: string }) {
   const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
+  const [view, setView] = useState<"story" | "details">(() => (location.hash.includes("view=details") ? "details" : "story"));
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const r = data.routine;
   const titles = new Map(data.workflow?.states.map((x) => [x.name, x.title]));
   const stateTitle = (x: string | null) => (x === null ? "—" : (titles.get(x) ?? x));
+  const open = data.attention.filter((a) => a.status === "open");
+  const needsYou = open.map((a, i) => (
+    <Card key={a.id} title="Needs you" {...(i === 0 ? { id: "needs-you" } : {})}>
+      {a.kind === "input" ? (
+        <article className="attention">
+          <Head item={{ ...a, routine: r }} kind="approval" label="questions" />
+          {a.body && (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted">context</summary>
+              <div className="markdown mt-2">
+                <Md>{a.body}</Md>
+              </div>
+            </details>
+          )}
+          <InputForm item={{ ...a, routine: r }} pad={false} />
+        </article>
+      ) : (
+        <AttentionView item={{ ...a, routine: r }} />
+      )}
+    </Card>
+  ));
   return (
     <InspectProvider routineId={r.id} sessions={data.sessions} stateTitle={stateTitle}>
       <div className="page-head">
@@ -599,79 +622,72 @@ function RoutinePage({ id }: { id: string }) {
           )}
         </div>
         {r.error && <pre className="error">{r.error}</pre>}
+        <div className="view-switch" role="tablist" aria-label="view">
+          <button role="tab" aria-selected={view === "story"} className={view === "story" ? "on" : ""} onClick={() => setView("story")}>
+            story
+          </button>
+          <button role="tab" aria-selected={view === "details"} className={view === "details" ? "on" : ""} onClick={() => setView("details")} title="the state machine, history, sessions, input, data and journal as they are">
+            state machine &amp; raw data
+          </button>
+        </div>
       </div>
 
-      <Journey wf={data.workflow} routine={r} history={data.history} />
+      {view === "story" ? (
+        <Story d={data} needsYou={needsYou} />
+      ) : (
+        <>
+          <Journey wf={data.workflow} routine={r} history={data.history} />
 
-      {data.attention
-        .filter((a) => a.status === "open")
-        .map((a) => (
-          <Card key={a.id} title="Needs you">
-            {a.kind === "input" ? (
-              <article className="attention">
-                <Head item={{ ...a, routine: r }} kind="approval" label="questions" />
-                {a.body && (
-                  <details className="text-sm">
-                    <summary className="cursor-pointer text-muted">context</summary>
-                    <div className="markdown mt-2">
-                      <Md>{a.body}</Md>
-                    </div>
-                  </details>
-                )}
-                <InputForm item={{ ...a, routine: r }} pad={false} />
-              </article>
-            ) : (
-              <AttentionView item={{ ...a, routine: r }} />
-            )}
-          </Card>
-        ))}
+          {needsYou}
 
-      {data.children.length > 0 && (
-        <Card title="Started by this routine">
-          <RoutineTable routines={data.children} />
-        </Card>
-      )}
-
-      {data.sessions.length > 0 && <SessionsCard sessions={data.sessions} />}
-
-      <div className="grid2">
-        <Card title="Input">
-          <JsonCode value={r.input} />
-          {data.workflow && (
-            <div className="pad-y">
-              <Disclosure summary={<span className="small">input schema</span>}>
-                <SchemaView schema={data.workflow.input} />
-              </Disclosure>
-            </div>
+          {data.children.length > 0 && (
+            <Card title="Started by this routine">
+              <RoutineTable routines={data.children} />
+            </Card>
           )}
-        </Card>
-        <FoldCard title="Data" summary={dataSummary(r.data)}>
-          <JsonCode value={r.data} elide={200} />
-          {data.workflow?.data && (
-            <div className="pad-y">
-              <Disclosure summary={<span className="small">data schema</span>}>
-                <SchemaView schema={data.workflow.data} />
-              </Disclosure>
-            </div>
-          )}
-        </FoldCard>
-      </div>
 
-      {data.journal.length > 0 && (
-        <Card title={`Journal (visit ${r.visit})`}>
-          <table>
-            <tbody>
-              {data.journal.map((j) => (
-                <tr key={j.key}>
-                  <td className="mono small">{j.key}</td>
-                  <td className="min-w-0">
-                    <JsonValue v={j.result} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+          {data.sessions.length > 0 && <SessionsCard sessions={data.sessions} />}
+
+          <div className="grid2">
+            <Card title="Input">
+              <JsonCode value={r.input} />
+              {data.workflow && (
+                <div className="pad-y">
+                  <Disclosure summary={<span className="small">input schema</span>}>
+                    <SchemaView schema={data.workflow.input} />
+                  </Disclosure>
+                </div>
+              )}
+            </Card>
+            <FoldCard title="Data" summary={dataSummary(r.data)}>
+              <JsonCode value={r.data} elide={200} />
+              {data.workflow?.data && (
+                <div className="pad-y">
+                  <Disclosure summary={<span className="small">data schema</span>}>
+                    <SchemaView schema={data.workflow.data} />
+                  </Disclosure>
+                </div>
+              )}
+            </FoldCard>
+          </div>
+
+          {data.journal.length > 0 && (
+            <Card title={`Journal (visit ${r.visit})`}>
+              <table>
+                <tbody>
+                  {data.journal.map((j) => (
+                    <tr key={j.key}>
+                      <td className="mono small">{j.key}</td>
+                      <td className="min-w-0">
+                        <JsonValue v={j.result} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+          )}
+        </>
       )}
     </InspectProvider>
   );
