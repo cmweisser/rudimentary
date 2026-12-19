@@ -79,13 +79,19 @@ export function Value({ v, depth = 0 }: { v: Json | undefined; depth?: number })
   if (depth < 1) return fields;
   return (
     <details className="value-nested">
-      <summary className="cursor-pointer text-muted">
-        {entries.length} fields: {entries.map(([k]) => k).slice(0, 5).join(", ")}
-        {entries.length > 5 ? ", …" : ""}
-      </summary>
+      <summary className="cursor-pointer">{headline(v) ?? <span className="text-muted">{entries.length} fields: {entries.map(([k]) => k).slice(0, 5).join(", ")}{entries.length > 5 ? ", …" : ""}</span>}</summary>
       {fields}
     </details>
   );
+}
+
+/** What a closed record is called: its title, name, question… cut to a line; null when it has none. */
+function headline(v: Record<string, Json>): string | null {
+  for (const k of ["title", "name", "question", "label", "summary", "description", "id"]) {
+    const x = v[k];
+    if (typeof x === "string" && x) return x.length > 120 ? `${x.slice(0, 120)}…` : x;
+  }
+  return null;
 }
 
 /** A record as a list of fields, each value readably. */

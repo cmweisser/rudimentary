@@ -1,4 +1,4 @@
-import type { Attention, Json, Session, StateContract, Visit, Workflow } from "./api.ts";
+import type { Attention, Json, Session, StateContract, Visit, Workflow } from "./shapes.ts";
 import { dataDiff } from "./names.ts";
 
 /**
