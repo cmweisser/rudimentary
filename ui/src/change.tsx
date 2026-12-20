@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { api, type Json, type Routine, type RoutineDetail, type Workflow } from "./api.ts";
+import { ContractDiffView } from "./contractdiff.tsx";
 import { Md } from "./rich.tsx";
 import { DiffSource } from "./review.tsx";
 import { to } from "./route.ts";
@@ -10,8 +11,9 @@ import { parseUnifiedDiff } from "./unified-diff.ts";
  * Changing flows from the dashboard (the `change` workflow of
  * `rudimentary/modules/change`): "propose a change" under an Ask
  * conversation starts one, and a change routine's overview shows what the
- * agent changed, the checks, the routines in the changed states and the code
- * diff, next to the review card that decides it.
+ * agent changed, the checks, the routines in the changed states, the
+ * contracts before and after (with the routing preview) and the code diff,
+ * next to the review card that decides it.
  */
 
 export const CHANGE = "change";
@@ -248,9 +250,16 @@ export function ChangePanel({ d }: { d: RoutineDetail }) {
         </div>
       </Card>
       {c.source && c.base && c.head && c.base !== c.head && (
-        <Card title="Code">
-          <CodeDiff repo={c.source} from={c.base} to={c.head} />
-        </Card>
+        <>
+          <Card title="Contracts: before and after" right={<span className="text-xs text-muted">and the past runs they would have routed differently</span>}>
+            <div className="pad">
+              <ContractDiffView repo={c.source} from={c.base} to={c.head} />
+            </div>
+          </Card>
+          <Card title="Code">
+            <CodeDiff repo={c.source} from={c.base} to={c.head} />
+          </Card>
+        </>
       )}
     </>
   );

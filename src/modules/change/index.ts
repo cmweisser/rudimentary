@@ -322,7 +322,7 @@ export function changeWorkflow(o: ChangeOptions) {
       }),
       review: b.decision({
         title: (ctx) => `Change flows: ${ctx.data.draft?.summary ?? ctx.input.request.slice(0, 80)}`,
-        manifestTitle: "Change flows: <summary>",
+        manifestTitle: "Review",
         description: "You review the change: the contracts before and after, the code diff and the checks",
         contract: { reads: ["input.request", "input.ask", "data.draft", "data.checks", "data.session", "data.head", "data.base", "data.rounds"], requires: Reviewable },
         reason: (ctx) => {
