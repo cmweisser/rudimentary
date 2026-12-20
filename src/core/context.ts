@@ -318,7 +318,12 @@ export interface StateContext<S extends string, I, D> {
   publish(topic: string, payload: Json): Promise<void>;
   notify(message: string): Promise<void>;
   log(message: string): Promise<void>;
-  exec(command: string, args: string[], options?: { cwd?: string; input?: string }): Promise<ExecResult>;
+  /**
+   * Run a command (default limit two minutes; `timeoutMs` for a longer one).
+   * Not journaled: a replay runs it again. Wrap a command with an effect
+   * (a push, a PR, anything slow) in `step` so it runs once per visit.
+   */
+  exec(command: string, args: string[], options?: { cwd?: string; input?: string; timeoutMs?: number }): Promise<ExecResult>;
   readFile(path: string): Promise<string>;
   writeFile(path: string, text: string): Promise<void>;
   /** Shell command an agent can run to send the named signal to this routine. */

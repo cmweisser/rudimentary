@@ -1456,6 +1456,56 @@ ran comes from `GET /api/builds` (each start's commits, remembered across
 restarts) and `GET /api/source/file|grep|before` (the builds' checkouts at a
 commit, by build name: nothing else on disk).
 
+### Change: flow changes from the dashboard
+
+`rudimentary/modules/change` adds the `change` workflow: a change to the
+installation's flows, asked for from the dashboard (under an Ask answer:
+"propose a change"), made by an agent in its own worktree, checked by the
+platform, reviewed by a person as the contracts before and after plus the
+code diff, and opened as a pull request. Nothing is merged or restarted for
+you. It is a separate workflow so `ask` stays read-only.
+
+```ts
+import { change } from "rudimentary/modules/change";
+
+modules: [change({ checkout: `${home}/git/flows`, repo: "owner/flows", pool: "agents" })],
+```
+
+| state | block | what it does | exits |
+|---|---|---|---|
+| `draft` | `agentStep` | one batch turn in a worktree of `checkout` (it reads the Ask conversation first, if `input.ask` names one); a revision resumes the session with the reviewer's comment and the failed checks; it records the worktree, branch, base (merge base with `base`) and head | `drafted`, `failed` (no result), both to `check` |
+| `check` | `state` | links the checkout's `node_modules`, runs each check in the worktree, once per visit | `checked` → `review`; `empty` → `empty` (no worktree, branch or commits) |
+| `review` | `decision` | the card: the agent's description and the checks; its evidence links the change routine (whose page shows the contract diff, routing preview and code diff), the session and the ask | `approve` → `pr`, `revise` → `draft`, `discard` → `discarded` |
+| `empty` | `decision` | the agent left no commits: no approve | `revise` → `draft`, `discard` → `discarded` |
+| `pr` | `state` | pushes the branch and opens the PR (or takes the branch's open one), once | `opened` → `done` |
+
+Input: `ChangeInput`, `{ request, context, ask? }`. The agent sends
+`ChangeDraft`, `{ summary, description, states }` (`states`: each
+`{ workflow, state }` it changed). `ChangeOptions`: `checkout`, `repo`,
+`base` (default `main`), `source` (the checkout's name for
+`/api/source/*`, default `flows`), `checks` (default `npm run check`, then
+`replayCheckCommand()`; each `{ name, command, args, timeout? }`, default
+15 minutes), `profile`, `model`, `pool`, `runner`, `timeout` (one round,
+default 1h).
+
+`rudimentary replay-check [--config FILE] [--data DIR] [--json]` answers
+"would the parked routines survive this config?": it copies the database
+read-only (`VACUUM INTO`), starts the config on the copy with fake runners
+and a fake `exec`, writes kept in memory and no jobs or triggers, lets
+every active and failed routine replay its journal, and lists any that
+would fail, move or wait on something else (exit 1 if one would).
+`replayCheck(config, dataDir)` in `rudimentary/src/app/replaycheck.ts` is
+the same as a function.
+
+`GET /api/source/diff?repo&from&to` is the code diff between two commits of
+a build's checkout: `{ files: [{ path, additions, deletions }], patch,
+clipped }`, read-only like the other source endpoints. A change's commits
+live in its worktree, which shares the checkout's object store, so the
+server reads them before anything is pushed.
+
+`ctx.exec` takes `timeoutMs` (default two minutes) and is not journaled:
+wrap a command with an effect, or a slow one, in `ctx.step`.
+
 ## Wait providers
 
 A wait kind resolved by polling. Modules contribute them; routines use them

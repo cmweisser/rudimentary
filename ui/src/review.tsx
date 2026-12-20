@@ -140,7 +140,7 @@ const fileStatus: Record<DiffFile["status"], string> = { added: "new", deleted: 
  * code line's number (new side; old side for removed lines) is what you click
  * to comment. `after(n)` renders what goes under line n of the diff text.
  */
-function DiffSource({
+export function DiffSource({
   lines,
   parsed,
   selected,

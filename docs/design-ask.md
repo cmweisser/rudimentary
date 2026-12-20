@@ -107,10 +107,22 @@ runner. Both slot in without changing the workflow.
 
 The answer itself cannot change anything: the workflow only stores it.
 
-## Flow-change proposals (later)
+## Flow-change proposals
 
-The same agent will propose changes to the flows as pull requests, with a
-before/after view of the contracts. The pieces are there:
+Built as the `change` workflow (`rudimentary/modules/change`; API in
+[api.md](api.md#change-flow-changes-from-the-dashboard)). What follows is the
+design it came from; where the build differs, it says so.
+
+- **Not a fork of the ask's session.** A fork runs in its source's directory,
+  and the change needs a worktree; the change agent starts fresh in its
+  worktree and reads the conversation with `inspect routine <ask>`.
+- **The platform runs the checks**, not only the agent: `npm run check` and
+  `rudimentary replay-check` (the parked routines of a read-only copy of the
+  live database, replayed with the changed config).
+- **A round with no commits** gets its own card without approve (the contract
+  explorer found approving nothing was possible).
+
+The original sketch:
 
 - **Read** is this: the agent already finds the state, its contract and its
   code at the commit that ran.

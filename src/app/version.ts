@@ -70,6 +70,9 @@ export function rememberRun(kv: { get(key: string): Json | undefined; set(key: s
   return runs;
 }
 
+/** The most of a patch the source reader returns, in characters. */
+const PATCH_LIMIT = 400_000;
+
 /** Thrown for a request the source reader refuses: an unknown repo, a bad sha or path. */
 export class SourceError extends Error {
   override name = "SourceError";
@@ -117,6 +120,19 @@ export function sourceReader(about: About): SourceReader {
           const m = /^[^:]+:([^:]+):(\d+):(.*)$/.exec(l);
           return m?.[1] && m[2] ? [{ path: m[1], line: Number(m[2]), text: (m[3] ?? "").slice(0, 300) }] : [];
         });
+    },
+    diff(repo, from, to) {
+      const range = `${rev(from)}..${rev(to)}`;
+      const files = git(repo, ["diff", "--numstat", "--no-color", "--no-renames", range, "--"])
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => {
+          const [add = "0", del = "0", ...path] = l.split("\t");
+          return { path: path.join("\t"), additions: add === "-" ? 0 : Number(add), deletions: del === "-" ? 0 : Number(del) };
+        });
+      const full = git(repo, ["diff", "--no-color", "--no-renames", range, "--"]);
+      const clipped = full.length > PATCH_LIMIT;
+      return { repo, from, to, files, patch: clipped ? full.slice(0, PATCH_LIMIT) : full, clipped };
     },
     before(repo, at) {
       if (Number.isNaN(Date.parse(at))) throw new SourceError(`not a time: ${at}`);

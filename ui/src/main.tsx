@@ -22,6 +22,7 @@ import {
   type SpacesView,
 } from "./api.ts";
 import { AskLink, AskPage, AskThread, useAskEnabled } from "./ask.tsx";
+import { ChangePanel } from "./change.tsx";
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
 import { answerKey, clearDraft, pruneAnswerDrafts } from "./drafts.ts";
@@ -687,7 +688,16 @@ function RoutinePage({ id }: { id: string }) {
       {view === "overview" ? (
         <RoutineOverview
           d={data}
-          needsYou={needsYou}
+          needsYou={
+            r.workflow === "change" ? (
+              <>
+                {needsYou}
+                <ChangePanel d={data} />
+              </>
+            ) : (
+              needsYou
+            )
+          }
           jump={(visit: number) => {
             show("story");
             setGoto(visit);

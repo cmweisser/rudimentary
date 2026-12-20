@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -7,6 +7,7 @@ import { createHttpServer } from "../adapters/http/server.ts";
 import { api } from "./client.ts";
 import { defaultDataDir, findConfig, loadConfig } from "./config.ts";
 import { inspect, INSPECT_HELP } from "./inspect.ts";
+import { copyDatabase, replayCheck, replayText } from "./replaycheck.ts";
 import { createRuntime } from "./runtime.ts";
 import { describeRunning, rememberRun, sourceReader } from "./version.ts";
 import { workflowVersions } from "./contracts.ts";
@@ -36,6 +37,10 @@ usage:
       change a routine's place in pool queues (higher goes first)
   rudimentary emit TOPIC JSON [--space S]
       publish an event on an external topic (in a space; default global)
+  rudimentary replay-check [--config FILE] [--data DIR] [--json]
+      would the parked routines survive this config? Replays them on a
+      read-only copy of the database with fake agents and commands, and
+      lists any that would fail, move or wait on something else (exit 1)
   rudimentary describe [--config FILE] [--out FILE]
       print the workflows a config defines, as GET /api/workflows describes
       them (JSON), without starting anything
@@ -69,6 +74,8 @@ async function main(argv: string[]): Promise<number> {
       return priority(rest);
     case "emit":
       return emit(rest);
+    case "replay-check":
+      return replay(rest);
     case "describe":
       return describe(rest);
     case "inspect":
@@ -413,6 +420,20 @@ async function emit(args: string[]): Promise<number> {
 }
 
 /** Exit once stdout is drained: piped output past the pipe's buffer (a big `show --json`) is cut short otherwise. */
+async function replay(args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { config: { type: "string" }, data: { type: "string" }, json: { type: "boolean" } } });
+  const dataDir = values.data ?? defaultDataDir();
+  const config = await loadConfig(findConfig(values.config, dataDir));
+  const copy = copyDatabase(join(dataDir, "rudimentary.db"));
+  try {
+    const report = await replayCheck(config, copy);
+    console.log(values.json ? JSON.stringify(report, null, 2) : replayText(report));
+    return report.same === report.routines.length ? 0 : 1;
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+
 function exit(code: number): void {
   process.stdout.write("", () => process.exit(code));
 }
