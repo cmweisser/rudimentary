@@ -293,3 +293,48 @@ export interface JobsView {
   jobs: JobInfo[];
   triggers: TriggerInfo[];
 }
+
+/** One side of a contract diff (`GET /api/contracts/diff`): the rev asked for, its commit, and whether it is what runs. */
+export interface DiffSide {
+  rev: string;
+  repo: string;
+  sha: string | null;
+  running: boolean;
+  dirty: boolean;
+}
+
+export type DiffStatus = "added" | "removed" | "changed" | "same";
+
+/** A difference at `path` (`exits.approved.to`, `reads`, `agent.role`); absent on a side is null. */
+export interface Change {
+  path: string;
+  before: Json;
+  after: Json;
+}
+
+export interface ContractDiff {
+  workflows: { name: string; status: DiffStatus; changes: Change[]; states: { state: string; status: DiffStatus; changes: Change[] }[] }[];
+}
+
+/** A recorded visit the `to` version would route differently. */
+export interface RoutingItem {
+  routineId: string;
+  visit: number;
+  state: string;
+  current: boolean;
+  kind: "state-removed" | "exit-removed" | "exit-retargeted" | "move-undeclared" | "requires";
+  reason: string;
+  exit: string | null;
+  title: string;
+  status: string;
+}
+
+/** `GET /api/contracts/diff`. `before` and `after` describe the workflows that are not the same. */
+export interface ContractDiffResponse {
+  from: DiffSide;
+  to: DiffSide;
+  diff: ContractDiff;
+  before: Workflow[];
+  after: Workflow[];
+  preview: { workflow: string; routines: number; items: RoutingItem[] }[];
+}

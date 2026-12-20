@@ -552,3 +552,10 @@ button.evidence-link:hover { text-decoration: underline; }
 /* A change routine: its checks and their output. */
 .change-checks { display: flex; flex-direction: column; gap: 4px; }
 .change-output { max-height: 22rem; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
+
+/* The contract diff: a state before and after, side by side on wide screens, each card in one column. */
+.diff-state { border-top: 1px solid var(--line); padding-top: 10px; }
+.diff-pair { display: grid; gap: 12px 20px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1100px) { .diff-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.diff-pair .contract-grid { grid-template-columns: minmax(0, 1fr); }
+.diff-side { min-width: 0; border-left: 2px solid var(--line); padding-left: 10px; }

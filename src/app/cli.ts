@@ -10,6 +10,9 @@ import { inspect, INSPECT_HELP } from "./inspect.ts";
 import { copyDatabase, replayCheck, replayText } from "./replaycheck.ts";
 import { createRuntime } from "./runtime.ts";
 import { describeRunning, rememberRun, sourceReader } from "./version.ts";
+import { workflowVersions } from "./contracts.ts";
+import { describeWorkflow } from "../core/queries.ts";
+import type { AnyWorkflow } from "../core/define.ts";
 
 const HELP = `rudimentary — durable workflow state machines for agent routines
 
@@ -38,6 +41,9 @@ usage:
       would the parked routines survive this config? Replays them on a
       read-only copy of the database with fake agents and commands, and
       lists any that would fail, move or wait on something else (exit 1)
+  rudimentary describe [--config FILE] [--out FILE]
+      print the workflows a config defines, as GET /api/workflows describes
+      them (JSON), without starting anything
   rudimentary inspect WHAT …
       read-only views for agents: routines, visits, transcripts, workflows,
       attention, source; see rudimentary inspect --help
@@ -70,6 +76,8 @@ async function main(argv: string[]): Promise<number> {
       return emit(rest);
     case "replay-check":
       return replay(rest);
+    case "describe":
+      return describe(rest);
     case "inspect":
       if (rest.length === 0 || rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h") {
         console.log(INSPECT_HELP);
@@ -132,6 +140,7 @@ async function start(args: string[]): Promise<number> {
     about,
     runs: rememberRun(rt.store.kv, about),
     source: sourceReader(about),
+    versions: workflowVersions({ about, configPath, cacheDir: join(dataDir, "contracts") }),
     readToken,
     ...(token ? { token } : {}),
   });
@@ -156,6 +165,21 @@ async function start(args: string[]): Promise<number> {
   rt.logger.info("stopping");
   await http.close();
   await rt.stop();
+  return 0;
+}
+
+/**
+ * The workflows a config defines, described as `GET /api/workflows` does:
+ * how the contract diff loads another commit's config (in a child process,
+ * so its code never runs in the server). Nothing is started.
+ */
+async function describe(args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { config: { type: "string" }, out: { type: "string" } } });
+  const config = await loadConfig(findConfig(values.config, defaultDataDir()));
+  const workflows = config.modules.flatMap((m) => m.workflows ?? []).map((w) => describeWorkflow(w as unknown as AnyWorkflow));
+  const text = JSON.stringify(workflows);
+  if (values.out) writeFileSync(values.out, text);
+  else console.log(text);
   return 0;
 }
 

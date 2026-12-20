@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { api, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
+import { api, type About, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
 import { RecentEvents } from "./events.tsx";
 import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
 import { WorkflowMap } from "./workflowmap.tsx";
+import { CompareVersions } from "./contractdiff.tsx";
 import { AskLink } from "./ask.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
 import { currentSpace, spaceParam, to, toSpace } from "./route.ts";
@@ -106,6 +107,7 @@ export function WorkflowPage({ name }: { name: string }) {
   const { data, error } = useLive<Workflow[]>("/api/workflows");
   const topics = useLive<Topic[]>("/api/topics");
   const jobs = useLive<JobsView>("/api/jobs");
+  const about = useLive<About | null>("/api/about");
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const w = data.find((x) => x.name === name);
@@ -129,6 +131,10 @@ export function WorkflowPage({ name }: { name: string }) {
 
       <Card title="State machine">
         <WorkflowMap key={w.name} wf={w} />
+      </Card>
+
+      <Card title="Compare with another version">
+        <CompareVersions key={w.name} workflow={w.name} repo={about.data?.config?.name ?? about.data?.rudimentary.name ?? "rudimentary"} />
       </Card>
 
       <div className="grid2">
