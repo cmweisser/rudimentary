@@ -12,7 +12,8 @@ import {
   type SpacesView,
 } from "./api.ts";
 import { AskPage, AskPalette, AskThread } from "./ask.tsx";
-import { useAskEnabled } from "./asklink.tsx";
+import { useAskTarget } from "./asklink.tsx";
+import { ChatPage, ChatPalette, ChatThread } from "./chat.tsx";
 import { AnswerRoute, AttentionRow, InputForm, ReviewRoute } from "./attention.tsx";
 import { Icon, type IconName } from "./glyph.tsx";
 import { inView, NowPage } from "./now.tsx";
@@ -373,7 +374,10 @@ function App() {
   const current = currentSpace();
   const configured = spaces?.spaces.find((x) => x.name === current);
   const tint = current === undefined ? undefined : spaceColor(current, configured?.color);
-  const askEnabled = useAskEnabled();
+  const askTarget = useAskTarget();
+  const askEnabled = askTarget !== null;
+  const askLabel = askTarget === "chat" ? "Chat" : "Ask";
+  const asked = page === "ask" || page === "chat";
   const [asking, setAsking] = useState(false);
   const needs = needsCount(spaces);
   useEffect(() => {
@@ -409,9 +413,9 @@ function App() {
         {spaces && spaces.spaces.length > 0 && <SpaceSwitcher view={spaces} />}
         <span className="topbar-tabs">{nav.map(([p, label, icon]) => tab(p, label, icon, "topbar-tab"))}</span>
         {askEnabled && (
-          <button type="button" className={`ask-button ${page === "ask" ? "on" : ""}`} onClick={() => setAsking(true)} title="Ask an agent about what you are looking at (⌘K / Ctrl+K)">
+          <button type="button" className={`ask-button ${asked ? "on" : ""}`} onClick={() => setAsking(true)} title={`${askTarget === "chat" ? "Chat with" : "Ask"} an agent about what you are looking at (⌘K / Ctrl+K)`}>
             <Icon name="sparkle" size={15} />
-            <span className="ask-label">Ask</span>
+            <span className="ask-label">{askLabel}</span>
             <kbd>⌘K</kbd>
           </button>
         )}
@@ -449,7 +453,11 @@ function App() {
         ) : page === "ask" && name ? (
           <AskThread key={name} id={name} />
         ) : page === "ask" ? (
-          <AskPage />
+          askTarget === "chat" ? <ChatPage /> : <AskPage />
+        ) : page === "chat" && name ? (
+          <ChatThread key={name} id={name} />
+        ) : page === "chat" ? (
+          <ChatPage />
         ) : (
           <NowPage spaces={spaces} />
         )}
@@ -457,13 +465,13 @@ function App() {
       <nav className="tabbar" aria-label="sections">
         {nav.map(([p, label, icon]) => tab(p, label, icon, "tabbar-item"))}
         {askEnabled && (
-          <button type="button" className={`tabbar-item ${page === "ask" ? "active" : ""}`} onClick={() => setAsking(true)}>
+          <button type="button" className={`tabbar-item ${asked ? "active" : ""}`} onClick={() => setAsking(true)}>
             <Icon name="sparkle" size={20} />
-            <span>Ask</span>
+            <span>{askLabel}</span>
           </button>
         )}
       </nav>
-      {asking && <AskPalette onClose={() => setAsking(false)} />}
+      {asking && (askTarget === "chat" ? <ChatPalette onClose={() => setAsking(false)} /> : <AskPalette onClose={() => setAsking(false)} />)}
     </SpacesContext.Provider>
   );
 }

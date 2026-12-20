@@ -39,7 +39,7 @@ export const ChangeInput = z.object({
   /** What should change, in the person's words. */
   request: z.string().min(1).max(8000),
   context: ChangeContext.default({}),
-  /** The ask routine whose conversation led here: the agent reads it first. */
+  /** The ask or chat routine whose conversation led here: the agent reads it first. */
   ask: z.string().min(1).optional(),
 });
 
@@ -233,7 +233,7 @@ export function changeWorkflow(o: ChangeOptions) {
             });
             return { profile: o.profile ?? "claude", mode: "batch", prompt, resume: ctx.data.session, tags: { role: "flow-changer" }, ...(pools.length ? { uses: pools } : {}) };
           }
-          const conversation = ctx.input.ask ? `This request comes from a conversation with the Ask agent: read it first with \`${ctx.inspectCommand()} routine ${ctx.input.ask}\` (its answers and their sources). ` : "";
+          const conversation = ctx.input.ask ? `This request comes from a conversation (an ask or a chat): read it first with \`${ctx.inspectCommand()} routine ${ctx.input.ask}\` and the transcript of its last session (\`${ctx.inspectCommand()} transcript SESSION\`). ` : "";
           const prompt = renderParts("change", FIRST, {
             request: { value: ctx.input.request, source: "the person's request" },
             context: contextText(ctx.input.context),
