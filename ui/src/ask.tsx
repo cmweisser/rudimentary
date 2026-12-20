@@ -6,7 +6,7 @@ import { ProposeChange } from "./change.tsx";
 import { TranscriptView } from "./inspect.tsx";
 import { duration } from "./names.ts";
 import { Md } from "./rich.tsx";
-import { currentSpace, to } from "./route.ts";
+import { currentSpace, routeParts, to } from "./route.ts";
 import { ago, Badge, Card, Disclosure, useAction, useLive } from "./ui.tsx";
 
 /**
@@ -156,7 +156,23 @@ function suggestions(c: AskContext): string[] {
 }
 
 /** A question box: a new ask, or a follow-up. */
-function Ask({ context, onAsk, label, busy, error, placeholder }: { context: AskContext; onAsk: (q: string) => void; label: string; busy: boolean; error: string | null; placeholder: string }) {
+function Ask({
+  context,
+  onAsk,
+  label,
+  busy,
+  error,
+  placeholder,
+  autoFocus = false,
+}: {
+  context: AskContext;
+  onAsk: (q: string) => void;
+  label: string;
+  busy: boolean;
+  error: string | null;
+  placeholder: string;
+  autoFocus?: boolean;
+}) {
   const [q, setQ] = useState("");
   const send = () => {
     if (q.trim()) onAsk(q.trim());
@@ -166,6 +182,7 @@ function Ask({ context, onAsk, label, busy, error, placeholder }: { context: Ask
       <textarea
         value={q}
         rows={3}
+        autoFocus={autoFocus}
         placeholder={placeholder}
         aria-label="your question"
         onChange={(e) => setQ(e.target.value)}
@@ -365,5 +382,62 @@ export function AskThread({ id }: { id: string }) {
       ) : null}
       {turns.some((t) => t.ok) && <ProposeChange askId={id} context={{ ...first }} />}
     </>
+  );
+}
+
+/** What the page you are on is about: the routine or workflow in the URL, and the space. */
+function contextFromRoute(): AskContext {
+  const [page, arg] = routeParts();
+  const c: AskContext = {};
+  const name = arg ? decodeURIComponent(arg) : undefined;
+  if (page === "routines" && name) c.routineId = name;
+  if (page === "workflows" && name) c.workflow = name;
+  const sp = currentSpace();
+  if (sp && sp !== "global") c.space = sp;
+  return c;
+}
+
+/**
+ * Ask from anywhere (⌘K, Ctrl+K or the Ask button): a box over the page,
+ * with what the page is about as context. Sending opens the conversation.
+ */
+export function AskPalette({ onClose }: { onClose: () => void }) {
+  const [context, setContext] = useState<AskContext>(contextFromRoute);
+  const [run, error, busy] = useAction();
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [onClose]);
+  const drop = (k: keyof AskContext) => setContext(({ [k]: _gone, ...rest }) => rest);
+  const ask = (question: string) =>
+    run(async () => {
+      const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: ASK, input: { question, context } });
+      onClose();
+      location.hash = to(`/ask/${res.routine.id}`);
+    });
+  return (
+    <div className="palette-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="palette card" role="dialog" aria-modal="true" aria-label="Ask">
+        <header>
+          <h2>Ask</h2>
+          <ContextChips c={context} onDrop={drop} />
+          <a href={to("/ask")} className="small" onClick={onClose}>
+            earlier asks
+          </a>
+        </header>
+        <Ask
+          context={context}
+          onAsk={ask}
+          label="ask"
+          busy={busy}
+          error={error}
+          placeholder={Object.keys(context).length ? "Ask about what you are looking at…" : "Ask about any run, workflow or what is going on…"}
+          autoFocus
+        />
+      </div>
+    </div>
   );
 }

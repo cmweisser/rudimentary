@@ -65,7 +65,7 @@ export function SpaceHead() {
 }
 
 /** Pages that exist in every space; switching keeps you on them. Others (a routine, a review) go to the space's start. */
-const SPACE_PAGES = new Set(["routines", "workflows", "jobs", "topics", "events", "capacity"]);
+const SPACE_PAGES = new Set(["routines", "workflows", "system", "jobs", "topics", "events", "capacity"]);
 
 function samePage(): string {
   const [page, arg] = routeParts();
@@ -137,47 +137,57 @@ export function SpaceSwitcher({ view }: { view: SpacesView }) {
   );
 }
 
-/** One row per space on the all-spaces overview: is anything waiting for you, running, stuck or broken there. */
-export function SpacesTable({ view }: { view: SpacesView }) {
+/** One card per space on the all-spaces overview: what needs you and what runs there, and anything stuck or broken only when there is some. */
+export function SpaceCards({ view }: { view: SpacesView }) {
   const rows: (SpaceCounts & { name: string; title: string; description: string; color: string })[] = [
     ...view.spaces.map((x) => ({ ...x, color: spaceColor(x.name, x.color) })),
     ...(view.global.active + view.global.failed + view.global.attention > 0
       ? [{ ...view.global, name: "global", title: "Global", description: "no space", color: "var(--muted)" }]
       : []),
   ];
-  const n = (v: number, cls = "") => (v > 0 ? <strong className={cls}>{v}</strong> : <span className="muted">–</span>);
   return (
-    <table className="stack spaces">
-      <thead>
-        <tr>
-          <th>Space</th>
-          <th>Needs you</th>
-          <th>Running</th>
-          <th>Queued</th>
-          <th>Failed</th>
-          <th>Agents</th>
-          <th>Failing jobs</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.name} className="clickable" style={spaceStyle(r.color)} onClick={() => (location.hash = toSpace(r.name))}>
-            <td>
-              <div className="space-cell">
-                <span className="space-dot" />
-                <span className="title">{r.title}</span>
-              </div>
-              {r.description && <div className="muted small">{r.description}</div>}
-            </td>
-            <td data-label="needs you">{r.attention > 0 ? <span className="count">{r.attention}</span> : <span className="muted">–</span>}</td>
-            <td data-label="running">{n(r.active)}</td>
-            <td data-label="queued">{n(r.queued)}</td>
-            <td data-label="failed">{n(r.failed, "error")}</td>
-            <td data-label="agents">{n(r.sessions)}</td>
-            <td data-label="failing jobs">{n(r.failingJobs, "error")}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="space-cards">
+      {rows.map((r) => {
+        const extra: [number, string, string][] = [
+          [r.queued, "queued", ""],
+          [r.sessions, r.sessions === 1 ? "agent" : "agents", ""],
+          [r.failed, "failed", "error"],
+          [r.failingJobs, r.failingJobs === 1 ? "failing job" : "failing jobs", "error"],
+        ];
+        return (
+          <a key={r.name} className="space-card" style={spaceStyle(r.color)} href={toSpace(r.name)} title={r.description || undefined}>
+            <span className="space-card-name">
+              <span className="space-dot" />
+              {r.title}
+            </span>
+            <span className="stackbar" aria-hidden>
+              {r.attention + r.active === 0 ? (
+                <i style={{ flex: 1, background: "var(--line)" }} />
+              ) : (
+                <>
+                  {r.attention > 0 && <i style={{ flex: r.attention, background: "var(--you)" }} />}
+                  {r.active > 0 && <i style={{ flex: r.active, background: "var(--run)", opacity: 0.55 }} />}
+                </>
+              )}
+            </span>
+            <span className="space-card-nums">
+              <span>
+                <strong>{r.attention}</strong> need you
+              </span>
+              <span>
+                <strong>{r.active}</strong> running
+              </span>
+              {extra
+                .filter(([n]) => n > 0)
+                .map(([n, label, cls]) => (
+                  <span key={label} className={cls}>
+                    <strong>{n}</strong> {label}
+                  </span>
+                ))}
+            </span>
+          </a>
+        );
+      })}
+    </div>
   );
 }
