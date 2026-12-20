@@ -13,7 +13,8 @@ import {
   type Session,
   type SpacesView,
 } from "./api.ts";
-import { AskLink, AskPage, AskPalette, AskThread, useAskEnabled } from "./ask.tsx";
+import { AskPage, AskPalette, AskThread } from "./ask.tsx";
+import { AskLink, useAskEnabled } from "./asklink.tsx";
 import { AnswerRoute, AttentionRow, InputForm, ReviewRoute } from "./attention.tsx";
 import { Icon, type IconName } from "./glyph.tsx";
 import { inView, NowPage } from "./now.tsx";

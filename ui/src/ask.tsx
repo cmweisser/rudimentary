@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Json, type Routine, type RoutineDetail, type Workflow } from "./api.ts";
+import { ASK, askHref, type AskContext } from "./asklink.tsx";
 import { evidenceItems, type EvidenceItem } from "./decisions.ts";
 import { EvidenceList } from "./evidence.tsx";
 import { ProposeChange } from "./change.tsx";
@@ -16,18 +17,6 @@ import { ago, Badge, Card, Disclosure, useAction, useLive } from "./ui.tsx";
  * state card or data flow, or the Ask page itself; the page shows the
  * conversation, the agent at work, and the earlier asks.
  */
-
-export const ASK = "ask";
-
-/** What the person was looking at; mirrors the module's `AskContext`. */
-export interface AskContext {
-  routineId?: string;
-  visit?: number;
-  workflow?: string;
-  state?: string;
-  field?: string;
-  space?: string;
-}
 
 interface Turn {
   question: string;
@@ -80,31 +69,6 @@ function pendingOf(r: Routine): { question: string; context: AskContext } | null
 }
 
 /** True when the installation has the ask workflow (the module is enabled). */
-export function useAskEnabled(): boolean {
-  return useLive<Workflow[]>("/api/workflows").data?.some((w) => w.name === ASK) ?? false;
-}
-
-/** `#/ask?…` with the context in the URL. */
-export function askHref(c: AskContext): string {
-  const q = new URLSearchParams();
-  if (c.routineId) q.set("routine", c.routineId);
-  if (c.visit !== undefined) q.set("visit", String(c.visit));
-  if (c.workflow) q.set("workflow", c.workflow);
-  if (c.state) q.set("state", c.state);
-  if (c.field) q.set("field", c.field);
-  return to(`/ask${q.size ? `?${q.toString()}` : ""}`);
-}
-
-/** "Ask about this": shown where the ask workflow is enabled. */
-export function AskLink({ context, label = "ask about this", className = "button" }: { context: AskContext; label?: string; className?: string }) {
-  if (!useAskEnabled()) return null;
-  return (
-    <a className={className} href={askHref(context)} title="Ask an agent about this, from the real data (read-only); it answers with links to its sources">
-      {label}
-    </a>
-  );
-}
-
 function contextFromUrl(): AskContext {
   const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const c: AskContext = {};

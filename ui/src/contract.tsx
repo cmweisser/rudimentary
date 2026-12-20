@@ -5,7 +5,7 @@ import { LatestSessions } from "./latest.tsx";
 import { to } from "./route.ts";
 import { SchemaView, shortType } from "./schema.tsx";
 import { Disclosure } from "./ui.tsx";
-import { AskLink } from "./ask.tsx";
+import { AskLink } from "./asklink.tsx";
 
 /**
  * A state's card on the workflow page: what it is, what it reads and writes,
