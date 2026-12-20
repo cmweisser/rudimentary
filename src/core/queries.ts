@@ -315,11 +315,21 @@ export class Queries {
     return this.store.events.recent({ ...rest, ...(space === undefined ? {} : { space }) });
   }
 
-  overview(space?: SpaceFilter) {
+  /**
+   * What runs, what finished lately, and what needs you. `finished`: every
+   * routine that ended in the day before `now`, as its end time and status
+   * only (enough to count and chart them without loading each one).
+   */
+  overview(space?: SpaceFilter, now = Date.now()) {
     const where = space === undefined ? {} : { space };
     const active = this.routines({ status: ["active", "failed"], ...where });
     const recent = this.store.routines.list({ status: ["done", "cancelled"], limit: 20, ...where }).map((r) => this.routineSummary(r));
-    return { active, recent, attention: this.attention(space), modules: this.registry.modules };
+    const dayAgo = now - 86_400_000;
+    const finished = this.store.routines
+      .list({ status: ["done", "cancelled"], limit: 2000, ...where })
+      .filter((r) => r.updatedAt >= dayAgo)
+      .map((r) => ({ at: r.updatedAt, status: r.status }));
+    return { active, recent, finished, attention: this.attention(space), modules: this.registry.modules };
   }
 }
 
