@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from "zod";
 import type { Bus } from "../../core/bus.ts";
 import type { Changes } from "../../core/changes.ts";
+import { changedStates, diffWorkflows, previewRouting, type ContractDiff, type RoutingItem, type WorkflowDescription } from "../../core/contractdiff.ts";
 import { parseDuration } from "../../core/duration.ts";
 import type { Engine } from "../../core/engine.ts";
 import type { Queries, SpaceFilter } from "../../core/queries.ts";
@@ -50,6 +51,21 @@ export interface SourceReader {
   before(repo: string, at: string): { sha: string; date: string } | null;
 }
 
+/**
+ * The installation's workflows at other commits, for the contract diff
+ * (`GET /api/contracts/diff`). Throws an error named `SourceError` on a
+ * refused request: another repo, a commit it does not have, a config that
+ * does not load.
+ */
+export interface WorkflowVersions {
+  /** The repo workflows are loaded from: the config's checkout ("flows"). */
+  repo(): string;
+  /** A commit, branch or tag of `repo`, as a full sha. */
+  resolve(repo: string, rev: string): string;
+  /** The workflows the config at `rev` describes; kept by commit. */
+  load(repo: string, rev: string): Promise<{ sha: string; workflows: WorkflowDescription[] }>;
+}
+
 export interface HttpDeps {
   engine: Engine;
   scheduler: Scheduler;
@@ -72,6 +88,8 @@ export interface HttpDeps {
   runs?: BuildRun[];
   /** The builds' source at any commit: for `/api/source/*`. */
   source?: SourceReader;
+  /** The config's workflows at other commits: for `/api/contracts/diff`. */
+  versions?: WorkflowVersions;
 }
 
 const startBody = z.object({
@@ -101,6 +119,14 @@ const signalBody = z.object({ name: z.string(), data: z.json().optional() });
 const spaceQuery = z.object({ space: z.string().optional() });
 const routineQuery = spaceQuery.extend({ status: z.string().optional(), workflow: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
 const sourceQuery = z.object({ repo: z.string(), sha: z.string() });
+const diffQuery = z.object({
+  repo: z.string().optional(),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  workflow: z.string().optional(),
+  /** Recent routines per workflow the preview replays. */
+  limit: z.coerce.number().int().positive().max(500).optional(),
+});
 const eventQuery = spaceQuery.extend({ topic: z.string().optional(), limit: z.coerce.number().int().positive().max(1000).optional() });
 
 const STATUSES = ["active", "failed", "done", "cancelled"] as const;
@@ -175,6 +201,14 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     const q = z.object({ repo: z.string(), at: z.string() }).parse(req.query);
     try {
       return source().before(q.repo, q.at);
+    } catch (e) {
+      throw refused(e);
+    }
+  });
+  app.get("/api/contracts/diff", async (req) => {
+    const q = diffQuery.parse(req.query);
+    try {
+      return await contractDiff(d, q);
     } catch (e) {
       throw refused(e);
     }
@@ -393,6 +427,66 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   }
 
   return app;
+}
+
+/** One side of a contract diff: what was asked for, the commit it is, and whether it is what the server runs. */
+export interface DiffSide {
+  rev: string;
+  repo: string;
+  /** The full sha; for `running`, the commit the server started from (null outside git). */
+  sha: string | null;
+  running: boolean;
+  /** For `running`: the checkout had uncommitted changes when the server started. */
+  dirty: boolean;
+}
+
+/** A visit the new version would route differently, with its routine. */
+export type PreviewItem = RoutingItem & { title: string; status: string };
+
+export interface DiffResponse {
+  from: DiffSide;
+  to: DiffSide;
+  diff: ContractDiff;
+  /** The descriptions of the workflows that are not the same, on each side, to draw their states. */
+  before: WorkflowDescription[];
+  after: WorkflowDescription[];
+  /** Per changed or removed workflow: recent routines replayed against the `to` version. */
+  preview: { workflow: string; routines: number; items: PreviewItem[] }[];
+}
+
+async function contractDiff(d: HttpDeps, q: z.infer<typeof diffQuery>): Promise<DiffResponse> {
+  const config = d.about?.config ?? d.about?.rudimentary ?? null;
+  const repo = q.repo ?? d.versions?.repo() ?? config?.name ?? "";
+  const side = async (rev: string): Promise<DiffSide & { workflows: WorkflowDescription[] }> => {
+    if (rev === "running") {
+      return { rev, repo, sha: config?.sha ?? null, running: true, dirty: config?.dirty ?? false, workflows: d.queries.workflows() };
+    }
+    if (!d.versions) throw new NotFound("this server loads no other versions of its workflows");
+    const v = await d.versions.load(repo, rev);
+    return { rev, repo, sha: v.sha, running: false, dirty: false, workflows: v.workflows };
+  };
+  const [from, to] = await Promise.all([side(q.from), side(q.to)]);
+  const only = (ws: WorkflowDescription[]) => (q.workflow ? ws.filter((w) => w.name === q.workflow) : ws);
+  const before = only(from.workflows);
+  const after = only(to.workflows);
+  if (q.workflow && !before.length && !after.length) throw new NotFound(`no workflow ${q.workflow} in either version`);
+  const diff = diffWorkflows(before, after);
+  const preview = diff.workflows.flatMap((w) => {
+    const states = changedStates(w);
+    if (!states.length) return [];
+    const recorded = d.queries.recordedVisits(w.name, q.limit ?? 30);
+    const routines = new Map(recorded.map((r) => [r.routine.id, r.routine]));
+    const items = previewRouting(
+      w.name,
+      after.find((x) => x.name === w.name) ?? null,
+      recorded.flatMap((r) => r.visits),
+      { states, before: before.find((x) => x.name === w.name) ?? null },
+    ).map((i) => ({ ...i, title: routines.get(i.routineId)?.title ?? "", status: routines.get(i.routineId)?.status ?? "" }));
+    return [{ workflow: w.name, routines: recorded.length, items }];
+  });
+  const strip = ({ workflows: _w, ...s }: DiffSide & { workflows: unknown }): DiffSide => s;
+  const differs = new Set(diff.workflows.filter((w) => w.status !== "same").map((w) => w.name));
+  return { from: strip(from), to: strip(to), diff, before: before.filter((w) => differs.has(w.name)), after: after.filter((w) => differs.has(w.name)), preview };
 }
 
 function stripUndefined<T extends object>(o: T): { [K in keyof T]: Exclude<T[K], undefined> } {

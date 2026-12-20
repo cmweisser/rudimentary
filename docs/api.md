@@ -921,6 +921,94 @@ move's `exit`. Moves by hand, by event handlers and by `ctx.go` have none
 the reason when the state left declares that exit and it leads where the
 routine went.
 
+### Comparing two versions: the contract diff
+
+Because contracts are data, two versions of a workflow can be compared state
+by state, and the routines that ran can be replayed against the new one.
+
+**`diffWorkflows(before, after)`** takes two lists of workflow descriptions
+(`WorkflowDescription`: what `GET /api/workflows` serves, `describeWorkflow`
+underneath) and returns a `ContractDiff`:
+
+```ts
+type ContractDiff = { workflows: WorkflowDiff[] };
+type WorkflowDiff = { name: string; status: DiffStatus; changes: Change[]; states: StateDiff[] };
+type StateDiff = { state: string; status: DiffStatus; changes: Change[] };
+type DiffStatus = "added" | "removed" | "changed" | "same";
+type Change = { path: string; before: unknown; after: unknown };   // absent on a side: null
+```
+
+Workflows are matched by name, states by name: the after version's order,
+then removed ones. An added or removed state has no `changes` (its whole
+description is on its side). `WorkflowDiff.changes` holds `title`, `initial`,
+`input`, `data` and `result`. A state's `Change.path` is one of:
+
+| path | what changed |
+|---|---|
+| `title`, `description`, `terminal`, `manual`, `kind` | the state itself |
+| `reads`, `writes`, `retired` | the list (compared as a set; `before`/`after` are the lists) |
+| `requires` | the JSON Schema of what must hold on entry |
+| `exits.<name>` | an exit added or removed (`before` or `after` is the exit) |
+| `exits.<name>.to`, `.label`, `.ensures` | an exit's target, label or guarantee |
+| `agent.role`, `agent.output` | an `agentStep`'s role or result schema |
+| `decision.title`, `decision.commentTo` | a `decision` block's card (its options are its exits) |
+| `decides.title`, `decides.options.<o>`, `decides.options.<o>.label`, `.consequence` | the decision the state can put up; with several, `decides.<title>.…` |
+| `fanOut.workflow`, `fanOut.result` | a `fanOut`'s child workflow or its result schema |
+| `loop.name`, `loop.maxRounds` | a `loop` |
+| `contract`, `next` | a state that gained or lost its contract: the manifest as a whole, and its declared moves |
+| `agent`, `decision`, `fanOut`, `loop` | the block kind's part added or removed as a whole |
+
+`diffState(before, after)` gives one state's changes; `changedStates(workflowDiff)`
+the names of its changed and removed states.
+
+**`previewRouting(workflow, after, visits, only?)`** replays recorded visits
+(`RecordedVisit`: a visit as the visits API gives it, with its `routineId`)
+against the new version `after` (null when the workflow is gone) and returns
+a `RoutingItem` `{ routineId, visit, state, current, kind, reason, exit }`
+for each one it would route differently. `kind` (`RoutingKind`) and `reason`:
+
+| kind | reason | when |
+|---|---|---|
+| `state-removed` | `state removed` (`workflow W removed`) | the visit's state is gone |
+| `exit-removed` | `exit removed` | the exit it left through is gone |
+| `exit-retargeted` | `exit now leads to X` | the exit now leads elsewhere |
+| `requires` | `requires not met: <path>: <problem>; …` | the new `requires` rejects the data it came in with (`schemaProblem`) |
+| `move-undeclared` | `no longer moves to X` | its code moved on without an exit (`ctx.go`), to a state the new version does not declare |
+
+`only.states` limits it to visits in those states (use `changedStates`);
+`only.before` limits the `requires` check to states whose `requires`
+differs from it, so visits from before a guard was enforced are not
+reported. `current` marks a visit still in progress: a routine parked in a
+changed state.
+
+**Over HTTP.** `GET /api/contracts/diff?from=<rev>&to=<rev>[&workflow=W][&repo=R][&limit=N]`
+(read-only, so the read token may call it). A rev is a commit sha (or a
+branch or tag) of the installation's repo (the config's checkout, `flows`;
+`repo` defaults to it), or `running`: the workflows the server has loaded.
+The commit is resolved in that checkout, so an unpushed commit on a branch of
+another worktree of the same repository works. Its tree is unpacked into a
+temporary directory (`git archive`; the repository is not touched) with the
+checkout's `node_modules` linked in, and a child process imports its config
+(`rudimentary describe`), so that code never runs in the server. The result
+is kept by commit in memory and under `<data dir>/contracts/`. The
+installation's code at that commit runs against the rudimentary the server
+runs. The answer:
+
+```ts
+{
+  from: DiffSide; to: DiffSide;          // { rev, repo, sha, running, dirty }
+  diff: ContractDiff;
+  preview: { workflow: string; routines: number; items: (RoutingItem & { title: string; status: string })[] }[];
+}
+```
+
+`preview` has one entry per changed or removed workflow: its latest `limit`
+routines (30) replayed against the `to` version, limited to changed states.
+A commit the repo lacks, another repo, or a config that does not load is a
+400 with the reason. From the CLI: `rudimentary inspect diff --from <rev|running> --to <rev> [--workflow W] [--repo R]`
+prints it as Markdown. On the workflow page, **compare with…** takes a commit
+and shows the changed states' cards before and after, and the preview.
+
 ## Artifacts
 
 An artifact is a named, versioned text kept with the routine: a critique, a
@@ -1588,6 +1676,7 @@ Types exported from `rudimentary/sdk`, for annotations:
 | `Artifacts`, `Artifact`, `ArtifactRef` | [Artifacts](#artifacts) |
 | `LoopExecution`, `ExecutionBudget` | [Pool-aware execution](#critique-loops) |
 | `Contract`, `ContractContext`, `StateView`, `ExitDef`, `ExitChoice`, `ReadKey`, `StateManifest` | [State contracts](#state-contracts) |
+| `ContractDiff`, `WorkflowDiff`, `StateDiff`, `Change`, `DiffStatus`, `WorkflowDescription`, `StateDescription`, `RecordedVisit`, `RoutingItem`, `RoutingKind` | [The contract diff](#comparing-two-versions-the-contract-diff) |
 | `CritiqueLoopDef`, `LoopStateDef`, `LoopRole`, `LoopOutput`, `LoopTurn`, `LoopRecord`, `LoopRound`, `LoopOutcome`, `Verdict` | [Critique loops](#critique-loops) |
 | `Sessions`, `SessionInfo`, `PromptValue`, `PromptInput`, `Prompt`, `PromptPart`, `PartValue` | [Looking back at sessions](#looking-back-at-sessions), [Prompts](#prompts) |
 | `TopicDef`, `EventRecord`, `Where` | [Topics and events](#topics-and-events) |
@@ -1601,5 +1690,5 @@ Types exported from `rudimentary/sdk`, for annotations:
 
 Functions: `defineWorkflow`, `defineTopic`, `defineSignal`, `workflowRef`, `defineJob`, `job`,
 `eventTrigger`, `scheduleTrigger`, `defineModule`, `defineConfig`, `pool`, `space`,
-`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `renderParts`, `joinPrompts`, `promptText`, `promptParts`, `isPrompt`, `critiqueLoop`, `critiqueSource`, `loopRecord`, `blocks`, `ModelUnavailableError` and `ContractViolation` (classes), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
+`renderReview`, `agentTurn`, `agentTurns`, `renderPrompt`, `renderParts`, `joinPrompts`, `promptText`, `promptParts`, `isPrompt`, `critiqueLoop`, `critiqueSource`, `loopRecord`, `blocks`, `diffWorkflows`, `diffState`, `changedStates`, `previewRouting`, `schemaProblem`, `ModelUnavailableError` and `ContractViolation` (classes), and `z`. Constants: `LOOP_OUTCOMES`, `DEFAULT_CRASH_RETRY` (zod 4, re-exported so modules use the same instance
 as the engine). Schemas: `threadRepliesSchema`.

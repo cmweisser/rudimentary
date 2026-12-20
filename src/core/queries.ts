@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { emitNames, type AnyWorkflow } from "./define.ts";
 import type { HistoryEntry, RoutineRecord } from "./model.ts";
+import type { RecordedVisit } from "./contractdiff.ts";
 import type { Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 
@@ -153,6 +154,38 @@ export class Queries {
       };
     });
     return state === undefined ? out : out.filter((v) => v.state === state);
+  }
+
+  /**
+   * The visits of a workflow's latest routines (newest first), with only what
+   * the routing preview replays: how each visit came and left, and the data
+   * it came in with.
+   */
+  recordedVisits(workflow: string, limit = 30): { routine: { id: string; title: string; status: RoutineRecord["status"]; state: string }; visits: RecordedVisit[] }[] {
+    const def = this.registry.workflows.get(workflow);
+    return this.store.routines.list({ workflow, limit }).map((r) => {
+      const entries = this.store.history
+        .list(r.id, 1_000_000)
+        .reverse()
+        .filter((h) => h.kind === "start" || h.kind === "transition");
+      const kept = this.store.history.data(r.id);
+      const visits = entries.map((e, i): RecordedVisit => {
+        const leave = entries[i + 1];
+        return {
+          routineId: r.id,
+          visit: i + 1,
+          state: e.to ?? "",
+          current: i + 1 === r.visit && (r.status === "active" || r.status === "failed"),
+          enteredFrom: e.from,
+          enteredExit: exitTaken(e, def),
+          enteredData: kept.get(e.id) ?? null,
+          leftTo: leave?.to ?? null,
+          leftExit: leave ? exitTaken(leave, def) : null,
+          leftBy: leave?.by ?? null,
+        };
+      });
+      return { routine: { id: r.id, title: r.title, status: r.status, state: r.state }, visits };
+    });
   }
 
   /**
@@ -346,6 +379,8 @@ export function describeWorkflow(w: AnyWorkflow) {
       hooks: { enter: Boolean(s.onEnter), run: Boolean(s.run), exit: Boolean(s.onExit), guard: Boolean(s.guard) },
       /** The declared contract (building blocks), or null for a state without one. */
       contract: s.contract ?? null,
+      /** Journaled operations its code no longer makes (`StateDef.retired`). */
+      retired: s.retired ? [...s.retired] : [],
     })),
   };
 }
