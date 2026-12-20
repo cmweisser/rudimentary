@@ -30,6 +30,16 @@ export function valueText(v: Json): string {
   return clip(text(v));
 }
 
+/** A list item: an event handler as what it reacts to and does, anything else as short text. */
+function itemText(x: Json): string {
+  const o = obj(x);
+  if (typeof o["event"] === "string") {
+    const where = Array.isArray(o["in"]) ? (o["in"].length ? ` in ${o["in"].map(text).join(", ")}` : " (in no state)") : "";
+    return `on ${o["event"]}${where} → ${o["cancel"] === true ? "cancel" : text(o["goto"])}`;
+  }
+  return clip(text(x), 100);
+}
+
 export function changeText(c: Change): ChangeText {
   const bp = obj(obj(c.before)["properties"]);
   const ap = obj(obj(c.after)["properties"]);
@@ -50,8 +60,8 @@ export function changeText(c: Change): ChangeText {
     };
   }
   if (Array.isArray(c.before) && Array.isArray(c.after)) {
-    const b = c.before.map((x) => clip(text(x), 100));
-    const a = c.after.map((x) => clip(text(x), 100));
+    const b = c.before.map(itemText);
+    const a = c.after.map(itemText);
     return { kind: "list", added: a.filter((x) => !b.includes(x)), removed: b.filter((x) => !a.includes(x)) };
   }
   return { kind: "value", before: c.before === null ? null : valueText(c.before), after: c.after === null ? null : valueText(c.after) };
