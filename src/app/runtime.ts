@@ -63,7 +63,7 @@ export function createRuntime(o: RuntimeOptions) {
   const runners = a.runners ?? [
     new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts"), ...o.config.ais }),
     ...(o.config.local
-      ? [new LocalRunner({ exec, clock, config: o.config.local, dir: join(memory ? tmpdir() : o.dataDir, "agents"), ...(o.agentReads ? { agentReads: o.agentReads } : {}) })]
+      ? [new LocalRunner({ exec, clock, config: o.config.local, dir: join(memory ? tmpdir() : o.dataDir, "agents"), worktrees: join(memory ? tmpdir() : o.dataDir, "worktrees"), ...(o.agentReads ? { agentReads: o.agentReads } : {}) })]
       : []),
   ];
   const registry = new Registry(o.config, {

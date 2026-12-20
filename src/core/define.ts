@@ -424,7 +424,7 @@ export interface LocalAgentProfile {
 export interface LocalRunnerConfig {
   /** By name: what a workflow puts in `profile` when it runs on `runner: "local"`. */
   profiles: Record<string, LocalAgentProfile>;
-  /** Where worktrees go: `<base>/<session name>/<repo>`. Default `~/wt`. */
+  /** Where worktrees go: `<base>/<session name>/<repo>`. Default `<data dir>/worktrees` (`~/.rudimentary/worktrees`), apart from ais's. */
   worktreeBase?: string;
 }
 

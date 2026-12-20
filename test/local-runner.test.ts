@@ -80,9 +80,9 @@ describe("sandbox", () => {
 
   it("writes secrets to an env file, not the script", () => {
     expect(envFileText({ A: "x y", "B-C": "no", D: "it's" })).toBe("A='x y'\nD='it'\\''s'\n");
-    const s = runScript({ command: [["claude", "-p"]], exitFile: "/t/exit", envFile: "/t/env", cwd: "/w" });
+    const s = runScript({ command: [["claude", "-p"]], exitFile: "/t/exit", secrets: "/t/env", envFile: "/t/env", cwd: "/w" });
     expect(s).toContain("set -a; . /t/env; set +a");
-    expect(s).toContain("echo $? > /t/exit");
+    expect(s).toContain("rm -f /t/env\necho $code > /t/exit");
   });
 
   it("names sessions after their description", () => {
@@ -140,7 +140,8 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","tot
       exec: nodeExec,
       clock: systemClock,
       dir: join(root, "data"),
-      config: { worktreeBase: join(root, "wt"), profiles: { fake: { harness: "claude", command: fake, instructions: [join(root, "rules.md")], env: { TOKEN: { command: ["echo", "t0k"] } } } } },
+      worktrees: join(root, "wt"),
+      config: { profiles: { fake: { harness: "claude", command: fake, instructions: [join(root, "rules.md")], env: { TOKEN: { command: ["echo", "t0k"] } } } } },
     });
     const wait = async (ref: Json) => {
       for (let i = 0; i < 100; i++) {
@@ -163,6 +164,8 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","tot
     const key = (ref as { key: string }).key;
     expect(execFileSync("git", ["-C", repos[0] ?? "", "log", "--oneline", key]).toString()).toContain("agent");
     expect(existsSync(join(root, "wt", key, "beta", "README.md"))).toBe(true);
+    // The secrets file is gone once the turn has ended.
+    expect(existsSync(join((ref as { turns: string[] }).turns[0] ?? "", "env"))).toBe(false);
 
     const again = await runner.start({ profile: "ignored", description: "two repos", mode: "batch", resume: ref, prompt: "more" });
     expect((again as { conv: string }).conv).toBe((ref as { conv: string }).conv);

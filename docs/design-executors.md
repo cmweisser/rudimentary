@@ -60,8 +60,8 @@ status: systemctl --user show (active?) ─► exit file (code) ─► events.js
   format, not a private session file. A conversation is its turns' files in
   order; pi transcripts work now.
 - **`run.sh` is the record** of exactly what the agent could see: one mount
-  per line. Secrets are in `env` (0600, mounted read-only, sourced inside),
-  never in an argv.
+  per line. Secrets are in `env` (0600, mounted read-only, sourced inside,
+  deleted when the turn ends), never in an argv.
 
 ## The sandbox
 
@@ -73,7 +73,7 @@ and transcripts name real paths.
 | `/usr`, `/etc`, `/opt`, DNS | read-only |
 | `/home`, `/tmp`, `/run` | empty |
 | `/home/agent` | the session's private home: the profile's instructions and skills, a git config (your identity, `gh` for GitHub, ssh remotes rewritten to https) |
-| the session's worktrees: `<base>/<key>/<repo>`, several side by side | read-write |
+| the session's worktrees: `~/.rudimentary/worktrees/<key>/<repo>`, several side by side | read-write |
 | each repository's git directory | read-write (commits land), but `hooks` and `config` read-only, so nothing planted runs later on the host |
 | `read` paths | read-only |
 | the routine's work directory | read-write |
@@ -81,7 +81,14 @@ and transcripts name real paths.
 | the network | open |
 
 Worktrees are made by the runner (`git worktree add --no-track -b <key>`
-from the remote's default branch), not by ais.
+from the remote's default branch), not by ais, under rudimentary's data
+directory (`~/.rudimentary/worktrees`; `local.worktreeBase` overrides), apart
+from ais's `~/wt`.
+
+**Tokens are only what a profile names.** The sandbox starts with an empty
+environment and no view of `~/.config/gh` or `~/.ssh`; a profile without
+`GH_TOKEN` in its `env` has no GitHub access. The git config in the agent's
+home always routes GitHub through `gh`, which uses that variable.
 
 ## What it does not do yet
 

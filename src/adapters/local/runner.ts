@@ -38,6 +38,8 @@ export interface LocalRunnerOptions {
   config: LocalRunnerConfig;
   /** Where sessions keep their homes and turns: `<dir>/<key>/{home,turns/<turn>}`. */
   dir: string;
+  /** Where worktrees go unless the config's `worktreeBase` says otherwise: `<worktrees>/<key>/<repo>`. Default `<dir>/../worktrees`. */
+  worktrees?: string;
   /** What every sandboxed agent sees read-only so it can reach this instance: the CLI's checkout, the token files. */
   agentReads?: string[];
   /** PATH for turns that run on the host (a systemd unit gets the user manager's, which is short). */
@@ -102,9 +104,9 @@ export class LocalRunner implements AgentRunner {
       const mounts = await this.mounts(where.place, profile);
       const optional = await existing(["/opt", "/run/systemd/resolve"]);
       const bw = bwrapArgs({ home, envFile, cwd: where.cwd, mounts, optional });
-      script = runScript({ command: [[this.o.bin?.bwrap ?? "bwrap"], ...bw, insideCommand(command)], exitFile });
+      script = runScript({ command: [[this.o.bin?.bwrap ?? "bwrap"], ...bw, insideCommand(command)], exitFile, secrets: envFile });
     } else {
-      script = runScript({ command: [command], exitFile, envFile, cwd: where.cwd });
+      script = runScript({ command: [command], exitFile, secrets: envFile, envFile, cwd: where.cwd });
     }
     const scriptFile = join(turn, "run.sh");
     await writeFile(scriptFile, script, { mode: 0o700 });
@@ -232,7 +234,7 @@ export class LocalRunner implements AgentRunner {
    * agent cannot leave code behind that later runs on the host.
    */
   private async place(spec: AgentSpec, key: string): Promise<{ cwd: string; place: Mounts }> {
-    const base = expand(this.o.config.worktreeBase ?? "~/wt");
+    const base = expand(this.o.config.worktreeBase ?? this.o.worktrees ?? join(this.o.dir, "..", "worktrees"));
     const rw: string[] = [];
     const ro: string[] = [];
     const repos: string[] = [];

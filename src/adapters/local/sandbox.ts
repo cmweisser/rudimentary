@@ -57,13 +57,17 @@ export function sandboxEnv(user: string, lang: string | undefined): Record<strin
   };
 }
 
-/** A shell script that runs one turn and writes the exit code where the runner reads it. */
-export function runScript(o: { command: string[][]; exitFile: string; envFile?: string; cwd?: string }): string {
+/**
+ * A shell script that runs one turn and writes the exit code where the runner
+ * reads it. `secrets`: the env file, deleted once the turn ends, so tokens do
+ * not stay on disk (a resumed turn writes a new one).
+ */
+export function runScript(o: { command: string[][]; exitFile: string; secrets: string; envFile?: string; cwd?: string }): string {
   const lines = ["#!/bin/sh", "# Written by rudimentary's local runner: one agent turn. The prompt is on stdin."];
   if (o.envFile) lines.push(`set -a; . ${shq(o.envFile)}; set +a`);
   if (o.cwd) lines.push(`cd ${shq(o.cwd)} || exit 1`);
   lines.push(o.command.map((g) => g.map(shq).join(" ")).join(" \\\n  "));
-  lines.push(`echo $? > ${shq(o.exitFile)}`, "");
+  lines.push("code=$?", `rm -f ${shq(o.secrets)}`, `echo $code > ${shq(o.exitFile)}`, "");
   return lines.join("\n");
 }
 

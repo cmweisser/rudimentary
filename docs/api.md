@@ -1617,7 +1617,7 @@ a `LocalAgentProfile`:
 
 ```ts
 local: {
-  worktreeBase: "~/wt",                       // <base>/<session name>/<repo>
+  worktreeBase: "~/.rudimentary/worktrees",   // the default: <data dir>/worktrees/<session name>/<repo>
   profiles: {
     "claude-sandbox": {
       harness: "claude",                      // or "pi"
