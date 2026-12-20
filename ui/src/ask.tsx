@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Json, type Routine, type RoutineDetail, type Workflow } from "./api.ts";
 import { evidenceItems, type EvidenceItem } from "./decisions.ts";
 import { EvidenceList } from "./evidence.tsx";
+import { ProposeChange } from "./change.tsx";
 import { TranscriptView } from "./inspect.tsx";
 import { duration } from "./names.ts";
 import { Md } from "./rich.tsx";
@@ -362,6 +363,7 @@ export function AskThread({ id }: { id: string }) {
           This conversation is closed. <a href={askHref(first)}>Ask a new question</a>
         </p>
       ) : null}
+      {turns.some((t) => t.ok) && <ProposeChange askId={id} context={{ ...first }} />}
     </>
   );
 }

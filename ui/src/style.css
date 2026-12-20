@@ -548,3 +548,7 @@ button.evidence-link:hover { text-decoration: underline; }
 .overview-points { list-style: none; margin: 0; padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
 .overview-point { display: flex; flex-direction: column; gap: 3px; padding-left: 10px; border-left: 2px solid var(--line); }
 .overview-point-open { border-left-color: var(--warn); }
+
+/* A change routine: its checks and their output. */
+.change-checks { display: flex; flex-direction: column; gap: 4px; }
+.change-output { max-height: 22rem; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
