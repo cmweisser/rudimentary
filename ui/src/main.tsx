@@ -7,7 +7,6 @@ import {
   type Build,
   type Json,
   type Pool,
-  type Routine,
   type RoutineDetail,
   type Session,
   type SpacesView,
@@ -17,7 +16,7 @@ import { useAskEnabled } from "./asklink.tsx";
 import { AnswerRoute, AttentionRow, InputForm, ReviewRoute } from "./attention.tsx";
 import { Icon, type IconName } from "./glyph.tsx";
 import { inView, NowPage } from "./now.tsx";
-import { RoutineTable } from "./routinetable.tsx";
+import { RoutinesPage } from "./routines.tsx";
 import { ChangePanel } from "./change.tsx";
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
@@ -32,7 +31,7 @@ import { SchemaView } from "./schema.tsx";
 import { ago, Badge, Card, copyText, Disclosure, FoldCard, Menu, useAction, useLive } from "./ui.tsx";
 import "@fontsource-variable/inter";
 import "./style.css";
-import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
+import { currentSpace, routeParts, to } from "./route.ts";
 import { SpaceHead, SpaceSwitcher, SpacesContext, spaceColor, spaceStyle } from "./space.tsx";
 
 /* ------------------------------------------------------------ plumbing */
@@ -49,17 +48,6 @@ function useRoute(): string[] {
 }
 
 /* --------------------------------------------------------------- pages */
-
-function RoutinesPage() {
-  const active = useLive<Routine[]>(`/api/routines?status=active,failed${spaceParam("&")}`);
-  const done = useLive<Routine[]>(`/api/routines?status=done,cancelled&limit=100${spaceParam("&")}`);
-  return (
-    <>
-      <Card title="Active">{active.data ? <RoutineTable routines={active.data} /> : <p className="muted pad">{active.error ?? "Loading…"}</p>}</Card>
-      <Card title="Finished (last 100)">{done.data ? <RoutineTable routines={done.data} /> : <p className="muted pad">{done.error ?? "Loading…"}</p>}</Card>
-    </>
-  );
-}
 
 function CapacityPage() {
   const pools = useLive<Pool[]>("/api/pools");
