@@ -311,7 +311,7 @@ export function previewRouting(
     // The workflow moved on without an exit (`ctx.go`, before contracts, or an event handler): is that move still possible?
     if (v.leftBy === "workflow") {
       const targets = c ? c.exits.map((e) => e.to) : (s.next ?? []);
-      const handled = (after?.handlers ?? []).some((h) => h.goto === v.leftTo && (h.in === null || h.in === undefined || h.in.includes(v.state)));
+      const handled = (after?.handlers ?? []).some((h) => h.goto === v.leftTo && (h.in === null || h.in.includes(v.state)));
       if (!targets.includes(v.leftTo) && !handled) items.push({ ...base, kind: "move-undeclared", reason: `no longer moves to ${v.leftTo}`, exit: null });
     }
   }
