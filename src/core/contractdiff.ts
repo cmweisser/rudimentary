@@ -33,6 +33,8 @@ export interface WorkflowDescription {
   data?: unknown;
   result?: unknown;
   states: StateDescription[];
+  /** Event handlers: a move they make needs no exit. */
+  handlers?: { goto: string | null; in: readonly string[] | null }[];
 }
 
 export type DiffStatus = "added" | "removed" | "changed" | "same";
@@ -188,6 +190,7 @@ function diffWorkflow(before: WorkflowDescription | undefined, after: WorkflowDe
   c.value("input", before.input, after.input);
   c.value("data", before.data, after.data);
   c.value("result", before.result, after.result);
+  c.value("handlers", before.handlers ?? [], after.handlers ?? []);
   const old = new Map(before.states.map((s) => [s.name, s]));
   const now = new Set(after.states.map((s) => s.name));
   const out: StateDiff[] = after.states.map((s) => {
@@ -305,10 +308,11 @@ export function previewRouting(
       }
       continue;
     }
-    // The state's own code moved on without an exit (`ctx.go`, before contracts): is that move still declared?
+    // The workflow moved on without an exit (`ctx.go`, before contracts, or an event handler): is that move still possible?
     if (v.leftBy === "workflow") {
       const targets = c ? c.exits.map((e) => e.to) : (s.next ?? []);
-      if (!targets.includes(v.leftTo)) items.push({ ...base, kind: "move-undeclared", reason: `no longer moves to ${v.leftTo}`, exit: null });
+      const handled = (after?.handlers ?? []).some((h) => h.goto === v.leftTo && (h.in === null || h.in === undefined || h.in.includes(v.state)));
+      if (!targets.includes(v.leftTo) && !handled) items.push({ ...base, kind: "move-undeclared", reason: `no longer moves to ${v.leftTo}`, exit: null });
     }
   }
   return items;

@@ -175,6 +175,13 @@ describe("previewRouting", () => {
     ]);
   });
 
+  it("does not count a move an event handler makes as undeclared", () => {
+    const visits = [v({ visit: 4, state: "report", enteredFrom: "pick", leftTo: "dropped", leftExit: null, leftBy: "workflow" })];
+    const withHandler = { ...after, name: "research", states: after?.states ?? [], handlers: [{ goto: "dropped", in: null }] };
+    expect(previewRouting("research", withHandler, visits)).toEqual([]);
+    expect(previewRouting("research", { ...withHandler, handlers: [{ goto: "dropped", in: ["scope"] }] }, visits)).toHaveLength(1);
+  });
+
   it("reports every visit of a state or workflow that is gone", () => {
     const visits = [v({ visit: 1, state: "scope", current: true })];
     expect(previewRouting("research", null, visits)).toMatchObject([{ kind: "state-removed", reason: "workflow research removed", current: true }]);

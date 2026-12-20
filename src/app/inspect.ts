@@ -572,18 +572,41 @@ interface ContractDiffResponse {
 
 const sideText = (s: DiffSide) => (s.running ? `running (${short(s.sha)}${s.dirty ? "+dirty" : ""})` : short(s.sha));
 
-/** One change as text: a list as what came and went, a value as before → after. */
+/** A changed value, short: an exit as its target and label, a decision as its title and options, anything else as clipped JSON. */
+function valueText(v: Json, n = 160): string {
+  const o = obj(v);
+  if (typeof o["to"] === "string" && typeof o["label"] === "string") return `→ ${o["to"]} "${clip(o["label"], 80)}"${o["ensures"] ? " (with ensures)" : ""}`;
+  if (typeof o["title"] === "string" && Array.isArray(o["options"])) return `"${clip(o["title"], 80)}" (${o["options"].map((x) => text(obj(x)["name"])).join(", ")})`;
+  if (typeof o["consequence"] === "string") return `"${clip(o["consequence"], 100)}"`;
+  return clip(v, n);
+}
+
+/** One change as text: a list as what came and went, a schema as the fields that came, went or changed, a value as before → after. */
 export function changeText(c: { path: string; before: Json; after: Json }): string {
+  const bp = obj(obj(c.before)["properties"]);
+  const ap = obj(obj(c.after)["properties"]);
+  if (Object.keys(bp).length && Object.keys(ap).length) {
+    const fields = [
+      ...Object.keys(ap).filter((k) => !(k in bp)).map((k) => `+${k}`),
+      ...Object.keys(bp).filter((k) => !(k in ap)).map((k) => `-${k}`),
+      ...Object.keys(ap).filter((k) => k in bp && JSON.stringify(ap[k]) !== JSON.stringify(bp[k])).map((k) => `~${k}`),
+    ];
+    const req = (s: Json) => (Array.isArray(obj(s)["required"]) ? (obj(s)["required"] as Json[]).map((x) => text(x)) : []);
+    const rb = req(c.before);
+    const ra = req(c.after);
+    const required = [...ra.filter((k) => !rb.includes(k)).map((k) => `+${k}`), ...rb.filter((k) => !ra.includes(k)).map((k) => `-${k}`)];
+    return `${c.path}: fields ${fields.join(" ") || "the same"}${required.length ? `; required ${required.join(" ")}` : ""}`;
+  }
   if (Array.isArray(c.before) && Array.isArray(c.after)) {
-    const b = c.before.map((x) => text(x));
-    const a = c.after.map((x) => text(x));
+    const b = c.before.map((x) => clip(text(x), 100));
+    const a = c.after.map((x) => clip(text(x), 100));
     const added = a.filter((x) => !b.includes(x)).map((x) => `+${x}`);
     const removed = b.filter((x) => !a.includes(x)).map((x) => `-${x}`);
     return `${c.path}: ${[...added, ...removed].join(" ") || `${clip(b.join(", "), 80)} → ${clip(a.join(", "), 80)}`}`;
   }
-  if (c.before === null) return `${c.path}: added ${clip(c.after, 200)}`;
-  if (c.after === null) return `${c.path}: removed (was ${clip(c.before, 200)})`;
-  return `${c.path}: ${clip(c.before, 120)} → ${clip(c.after, 120)}`;
+  if (c.before === null) return `${c.path}: added ${valueText(c.after, 200)}`;
+  if (c.after === null) return `${c.path}: removed (was ${valueText(c.before, 200)})`;
+  return `${c.path}: ${valueText(c.before, 120)} → ${valueText(c.after, 120)}`;
 }
 
 async function diff(v: Values): Promise<void> {
