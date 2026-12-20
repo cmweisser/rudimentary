@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { api, type About, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
+import { api, type About, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Routine, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
+import { Icon } from "./glyph.tsx";
+import { routineTone } from "./vocab.ts";
 import { RecentEvents } from "./events.tsx";
 import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
@@ -61,41 +63,136 @@ const unique = (xs: string[]) => [...new Set(xs)];
 
 /* ------------------------------------------------------------ workflows */
 
+/** What a state does, for its segment on a workflow card: asks you, runs an agent, fans out, or neither. */
+function stateRole(st: Workflow["states"][number]): "you" | "agent" | "fan" | "code" | "end" {
+  const c = st.contract;
+  if (st.terminal) return "end";
+  if (st.manual || c?.kind === "decision" || (c?.decides?.length ?? 0) > 0) return "you";
+  if (c?.kind === "agent" || c?.kind === "loop") return "agent";
+  if (c?.kind === "fanOut") return "fan";
+  return "code";
+}
+const ROLE_WORD = { you: "asks you", agent: "an agent works", fan: "fans out to lanes", code: "code or waiting", end: "final" } as const;
+
+/**
+ * Which workflows are lanes of another (lane → parent): declared by a state's
+ * fan-out, or seen in the routines, where every run of the lane has a parent
+ * and the parents run one workflow.
+ */
+function lanesFrom(workflows: Workflow[], routines: Routine[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const w of workflows) for (const st of w.states) if (st.contract?.fanOut) out.set(st.contract.fanOut.workflow, w.name);
+  const byId = new Map(routines.map((r) => [r.id, r]));
+  for (const w of workflows) {
+    if (out.has(w.name)) continue;
+    const runs = routines.filter((r) => r.workflow === w.name);
+    if (runs.length === 0 || runs.some((r) => r.parentId === null)) continue;
+    const parents = unique(runs.flatMap((r) => byId.get(r.parentId ?? "")?.workflow ?? []));
+    if (parents.length === 1 && parents[0] && parents[0] !== w.name) out.set(w.name, parents[0]);
+  }
+  return out;
+}
+
+/**
+ * Workflows as cards: what each does in two lines, one segment per state
+ * (amber where it asks you, blue where an agent works), how it starts, what
+ * it listens to, and how many run and wait on you now. A lane workflow (one
+ * a state fans out to) shows under the workflow that uses it.
+ */
 export function WorkflowsPage() {
   const { data, error } = useLive<Workflow[]>("/api/workflows");
+  const jobs = useLive<JobsView>("/api/jobs");
+  const active = useLive<Routine[]>(`/api/routines?status=active,failed${spaceParam("&")}`);
+  const recent = useLive<Routine[]>(`/api/routines?status=done,cancelled&limit=100${spaceParam("&")}`);
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
+  const parentOf = lanesFrom(data, [...(active.data ?? []), ...(recent.data ?? [])]);
+  const lanesOf = (name: string) => [...parentOf].filter(([, p]) => p === name).map(([l]) => l);
+  // Each lane right after the workflow that runs it.
+  const ordered = data.filter((w) => !parentOf.has(w.name)).flatMap((w) => [w, ...data.filter((l) => parentOf.get(l.name) === w.name)]);
+  const running = (name: string) => active.data?.filter((r) => r.workflow === name) ?? [];
   return (
-    <Card title="Workflows">
-      <table>
-        <thead>
-          <tr>
-            <th>Workflow</th>
-            <th>Input</th>
-            <th>Started by</th>
-            <th>Listens to</th>
-            <th>Emits</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((w) => (
-            <tr key={w.name} className="clickable" onClick={() => (location.hash = to(`/workflows/${encodeURIComponent(w.name)}`))}>
-              <td>
-                <div className="title">{w.title}</div>
-                <div className="muted small mono">{w.name}</div>
-                {w.description && <div className="small">{w.description}</div>}
-              </td>
-              <td className="small">{fieldCount(w.input)} fields</td>
-              <td className="small">{w.startedBy?.length ? w.startedBy.join(", ") : <span className="muted">by hand</span>}</td>
-              <td>
-                <Chips names={unique(w.handlers.map((h) => h.event))} />
-              </td>
-              <td>{w.emits === null ? <span className="muted small">not declared</span> : <Chips names={w.emits} />}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Card>
+    <div className="wf-grid">
+      {ordered.map((w) => {
+          const triggers = jobs.data?.triggers.filter((t) => t.workflow === w.name) ?? [];
+          const runs = running(w.name);
+          const yours = runs.filter((r) => routineTone(r) === "you").length;
+          const failed = runs.filter((r) => r.status === "failed").length;
+          const listens = unique(w.handlers.map((h) => h.event));
+          const lanes = lanesOf(w.name);
+          const laneOf = parentOf.get(w.name);
+          return (
+            <a key={w.name} className={`wf-card ${laneOf ? "wf-lane" : ""}`} href={to(`/workflows/${encodeURIComponent(w.name)}`)}>
+              {laneOf && (
+                <span className="wf-lane-of">
+                  <Icon name="branch" size={12} /> lane of {data.find((x) => x.name === laneOf)?.title ?? laneOf}
+                </span>
+              )}
+              <span className="wf-head">
+                <span className="wf-icon">
+                  <Icon name="layers" size={16} />
+                </span>
+                <span className="min-w-0">
+                  <strong>{w.title}</strong>
+                  <span className="mono muted small wf-name">{w.name}</span>
+                </span>
+              </span>
+              {w.description && (
+                <span className="wf-desc" title={w.description}>
+                  {w.description}
+                </span>
+              )}
+              <span className="wf-states" aria-label={`${String(w.states.length)} states`}>
+                {w.states
+                  .filter((st) => !st.terminal)
+                  .map((st) => (
+                    <i key={st.name} className={`wf-state wf-${stateRole(st)}`} title={`${st.title}: ${ROLE_WORD[stateRole(st)]}`} />
+                  ))}
+              </span>
+              <span className="wf-foot">
+                {triggers.length === 0 ? (
+                  <span>
+                    <Icon name="hand" size={12} /> by hand
+                  </span>
+                ) : (
+                  triggers.map((t) => (
+                    <span key={t.name} title={t.description || t.name}>
+                      <Icon name={t.kind === "schedule" ? "calendar" : "zap"} size={12} /> {t.name}
+                    </span>
+                  ))
+                )}
+                {listens.length > 0 && (
+                  <span title={`listens to ${listens.join(", ")}`}>
+                    <Icon name="activity" size={12} /> {listens.join(", ")}
+                  </span>
+                )}
+                <span>{fieldCount(w.input)} input{fieldCount(w.input) === 1 ? "" : "s"}</span>
+                <span>{w.states.length} states</span>
+              </span>
+              {(runs.length > 0 || lanes.length > 0) && (
+                <span className="wf-foot wf-live">
+                  {runs.length > 0 && (
+                    <span>
+                      <Icon name="play" size={12} /> <strong>{runs.length}</strong> active
+                    </span>
+                  )}
+                  {yours > 0 && (
+                    <span className="text-warn">
+                      <Icon name="user" size={12} /> {yours} on you
+                    </span>
+                  )}
+                  {failed > 0 && <span className="error">{failed} failed</span>}
+                  {lanes.map((l) => (
+                    <span key={l} title={`each lane runs the ${l} workflow`}>
+                      <Icon name="branch" size={12} /> lanes: {l}
+                    </span>
+                  ))}
+                </span>
+              )}
+            </a>
+          );
+        })}
+    </div>
   );
 }
 
