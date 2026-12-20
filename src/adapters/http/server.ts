@@ -48,6 +48,18 @@ export interface SourceReader {
   grep(repo: string, sha: string, text: string, limit?: number): { path: string; line: number; text: string }[];
   /** The last commit on the checkout's branch before `at` (ISO): what probably ran then, where no start was remembered. */
   before(repo: string, at: string): { sha: string; date: string } | null;
+  /** What changed from one commit to another: the files with their line counts, and the patch (clipped). */
+  diff(repo: string, from: string, to: string): SourceDiff;
+}
+
+export interface SourceDiff {
+  repo: string;
+  from: string;
+  to: string;
+  files: { path: string; additions: number; deletions: number }[];
+  patch: string;
+  /** The patch was longer than the reader returns. */
+  clipped: boolean;
 }
 
 export interface HttpDeps {
@@ -175,6 +187,14 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     const q = z.object({ repo: z.string(), at: z.string() }).parse(req.query);
     try {
       return source().before(q.repo, q.at);
+    } catch (e) {
+      throw refused(e);
+    }
+  });
+  app.get("/api/source/diff", (req) => {
+    const q = z.object({ repo: z.string(), from: z.string(), to: z.string() }).parse(req.query);
+    try {
+      return source().diff(q.repo, q.from, q.to);
     } catch (e) {
       throw refused(e);
     }

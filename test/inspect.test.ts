@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHttpServer } from "../src/adapters/http/server.ts";
 import { inspect } from "../src/app/inspect.ts";
@@ -89,6 +90,18 @@ describe("rudimentary inspect", () => {
     expect(await run("source", "--grep", "createHttpServer", "--repo", "rudimentary", "--at", "HEAD")).toContain("src/adapters/http/server.ts:");
     await expect(inspect(["source", "../etc/passwd", "--repo", "rudimentary", "--at", "HEAD"])).rejects.toThrow(/not a path inside the repo/);
     await expect(inspect(["source", "x", "--repo", "elsewhere", "--at", "HEAD"])).rejects.toThrow(/unknown repo/);
+  });
+
+  it("shows what changed between two commits, for a change's review", async () => {
+    const base = execFileSync("git", ["rev-parse", "HEAD~1"], { encoding: "utf8" }).trim();
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const res = await fetch(`${process.env["RUDIMENTARY_URL"] ?? ""}/api/source/diff?repo=rudimentary&from=${base}&to=${head}`, { headers: { authorization: "Bearer read" } });
+    const d = (await res.json()) as { files: { path: string; additions: number }[]; patch: string; clipped: boolean };
+    expect(res.status).toBe(200);
+    expect(d.files.length).toBeGreaterThan(0);
+    expect(d.patch.startsWith("diff --git")).toBe(true);
+    const bad = await fetch(`${process.env["RUDIMENTARY_URL"] ?? ""}/api/source/diff?repo=rudimentary&from=--output=x&to=${head}`, { headers: { authorization: "Bearer read" } });
+    expect(bad.status).toBe(400);
   });
 
   it("cannot change anything with the read-only token", async () => {
