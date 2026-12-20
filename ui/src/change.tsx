@@ -176,6 +176,33 @@ function InChangedStates({ states }: { states: Draft["states"] }) {
   );
 }
 
+/** After the merge: pull and restart, and what a restart would end right now. */
+function GoingLive() {
+  const active = useLive<Routine[]>("/api/routines?status=active&limit=500");
+  const running = (active.data ?? []).flatMap((r) => r.sessions.filter((s) => s.status !== "ended").map((s) => ({ s, r })));
+  return (
+    <p className="m-0 text-xs text-muted">
+      Going live after you merge: pull the service&apos;s checkout and restart it. A restart ends the agent sessions running then;{" "}
+      {active.data === undefined ? (
+        "checking which run now…"
+      ) : running.length === 0 ? (
+        "none is running now."
+      ) : (
+        <span className="text-warn">
+          {running.length} {running.length === 1 ? "is" : "are"} running now (
+          {running.map(({ s, r }, i) => (
+            <span key={s.id}>
+              {i > 0 && ", "}
+              <a href={to(`/routines/${r.id}`)}>{s.description || r.title}</a>
+            </span>
+          ))}
+          ): wait for {running.length === 1 ? "it" : "them"} before you restart.
+        </span>
+      )}
+    </p>
+  );
+}
+
 function CodeDiff({ repo, from, to: head }: { repo: string; from: string; to: string }) {
   const d = useLive<{ files: { path: string; additions: number; deletions: number }[]; patch: string; clipped: boolean }>(`/api/source/diff?repo=${encodeURIComponent(repo)}&from=${from}&to=${head}`);
   const lines = useMemo(() => (d.data ? d.data.patch.split("\n") : []), [d.data]);
@@ -244,9 +271,7 @@ export function ChangePanel({ d }: { d: RoutineDetail }) {
             <div className="mb-1 text-sm font-semibold">Checks</div>
             <Checks checks={c.checks} />
           </div>
-          {!c.pr && (r.state === "review" || r.state === "pr") && (
-            <p className="m-0 text-xs text-muted">Going live after you merge: pull the service&apos;s checkout and restart it. A restart ends running headless agent sessions; check before you restart.</p>
-          )}
+          {(r.state === "review" || r.state === "pr" || r.state === "done") && <GoingLive />}
         </div>
       </Card>
       {c.source && c.base && c.head && c.base !== c.head && (
