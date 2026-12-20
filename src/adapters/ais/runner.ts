@@ -121,9 +121,13 @@ export class AisRunner implements AgentRunner {
       if (spec.mode === "interactive") extra = this.o.interactiveArgs?.[spec.profile] ?? [];
       args.push(spec.profile, "-d", spec.description);
       if (spec.cwd) args.push("--cwd", spec.cwd);
-      if (spec.worktree === true) args.push("--worktree");
-      if (spec.worktree === false) args.push("--no-worktree");
-      if (spec.repos?.length) args.push("--repos", spec.repos.join(","));
+      if (spec.repos?.length) {
+        if (spec.worktree === false) throw new Error("repos require worktrees; cannot use repos with worktree: false");
+        args.push("--repos", spec.repos.join(","));
+      } else {
+        if (spec.worktree === true) args.push("--worktree");
+        if (spec.worktree === false) args.push("--no-worktree");
+      }
     }
     if (spec.model !== undefined) {
       const m = typeof spec.model === "string" ? { id: spec.model, fallback: [] } : spec.model;

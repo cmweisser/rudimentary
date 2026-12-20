@@ -167,6 +167,26 @@ describe("ais runner", () => {
     expect(calls.slice(before).some((a) => a[0] === "kill-pane")).toBe(false);
   });
 
+  it("lets ais create worktrees for multiple repos without conflicting flags", async () => {
+    const calls: string[][] = [];
+    const exec: Exec = {
+      run: (_cmd, args) => {
+        calls.push(args);
+        return Promise.resolve({ code: 0, stdout: "%42\n", stderr: "" });
+      },
+    };
+    const runner = new AisRunner({ exec, fs, clock: { now: () => 1 }, promptDir: "/p", headless: false });
+    for (const worktree of [true, undefined]) {
+      await runner.start({ profile: "claude", mode: "interactive", description: "chat", repos: ["/one", "/two"], ...(worktree === undefined ? {} : { worktree }) });
+      expect(calls.at(-1)).toContain("--repos");
+      expect(calls.at(-1)).toContain("/one,/two");
+      expect(calls.at(-1)).not.toContain("--worktree");
+      expect(calls.at(-1)).not.toContain("--no-worktree");
+    }
+    await expect(runner.start({ profile: "claude", mode: "interactive", description: "chat", repos: ["/one", "/two"], worktree: false })).rejects.toThrow(/repos require worktrees/);
+    expect(calls).toHaveLength(2);
+  });
+
   it("runs batch sessions headless, resumes them, reads their transcript and stops them", async () => {
     const t = Date.parse("2026-11-29T12:00:00Z");
     const calls: string[][] = [];
