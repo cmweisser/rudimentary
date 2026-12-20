@@ -158,6 +158,7 @@ reason in the routine's history.
 | `readFile(path)`, `writeFile(path, text)` | **no** | wrap in `step` when the result decides what happens next |
 | `signalCommand(signal)` | — | the shell command an agent runs to signal this routine: `rudimentary signal <id> <name>`. Takes a signal definition or name |
 | `inspectCommand()` | — | the shell command an agent runs, followed by a subcommand, to read the instance without changing it: `rudimentary inspect` with the server's address and its read-only token. See [Ask](#ask-questions-about-the-installation) |
+| `cliCommand()` | — | the shell command an agent runs, followed by a subcommand, to use the instance with full rights (`run`, `signal`, `emit`, `show`, `inspect`): the CLI with the server's address and its full token, never the read-only one. Only for agents that act for the person. See [Chat](#chat-conversations-with-an-agent) |
 | `workDir` | — | a directory for this routine's files, e.g. what its agents write for it (under the data directory) |
 | `go(to, reason?)` | — | builds a `Transition` |
 
@@ -1414,6 +1415,47 @@ jobs: [job("my-tickets", jiraIssues, { config: { site: "acme.atlassian.net", jql
 `JiraIssueEvent` carries `statusCategory` (`new`, `indeterminate`, `done`),
 which is the same across projects, so `where: { key, statusCategory: "done" }`
 works whatever a project calls its statuses.
+
+### Chat: conversations with an agent
+
+`rudimentary/modules/chat` adds the `chat` workflow: a conversation with an
+agent harness from the dashboard, in a space's repos, one headless turn per
+message. Where it is loaded it supersedes Ask: ⌘K and the "ask about this"
+links start a chat. Design and limits: [design-chat.md](design-chat.md).
+
+```ts
+import { chat } from "rudimentary/modules/chat";
+
+modules: [chat({
+  harnesses: [{ profile: "claude", models: ["opus", "sonnet", "default"] }, { profile: "pi", label: "pi", models: ["gpt-6-luna"] }],
+  repos: { soi: { backend: "/home/me/git/backend" } },  // each space's repos by short name
+  pool: "agents", timeout: "2h", idle: "30d",
+})],
+```
+
+| state | block | what it does | exits |
+|---|---|---|---|
+| `turn` | `state` | one batch turn: the first starts the conversation (in worktrees of the picked repos, in place, or in `<workDir>/chat`), later ones resume it; a `stop` signal stops it | `replied`, `stopped`, `failed` (crashed or ran out of `timeout`), all to `idle` |
+| `idle` | `state` | waits for the `message` signal (`messageSignal`: `{ text, model? }`) or `close` (`closeSignal`) | `message` → `turn`; `closed` → `done`, also after `idle` without a message |
+
+Input: `{ message, context, profile?, model?, repos, worktree }`, with
+`ChatContext` the same fields as `AskContext`; `profile` must be one of the
+`harnesses` (`ChatHarness`: `{ profile, label?, models }`; default
+`DEFAULT_HARNESSES`, claude with its aliases). The choices travel in the
+input schema as `x-chat` (`chatChoices(options)`), so `GET /api/workflows`
+gives the dashboard its pickers. Each message becomes a `ChatMessage` in
+`data.messages`: `{ text, at, model, session, status, note, endedAt }`; the
+replies themselves are the harness's own conversation
+(`GET /api/sessions/:id/transcript`, the newest session holds all of it).
+The first prompt puts its instructions before `MESSAGE_MARKER`, and the
+dashboard shows only what follows. `stopSignal` stops a turn.
+`chatWorkflow(options)` is the workflow alone (`ChatOptions`); `contextText`
+says the context as the prompt does; `CHAT_WORKFLOW` is its name.
+
+The agent gets `ctx.cliCommand()`: it reads with `inspect` and starts
+routines (`run WORKFLOW --space S --input-file F`), sends signals and
+publishes events when the person asks. `inspect workflow NAME` prints the
+input's JSON Schema so it can fill one in.
 
 ### Ask: questions about the installation
 
