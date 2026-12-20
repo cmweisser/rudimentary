@@ -212,6 +212,10 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     return this.d.inspectCommand ?? "rudimentary inspect";
   }
 
+  cliCommand(): string {
+    return this.d.cliCommand ?? "rudimentary";
+  }
+
   get workDir(): string {
     return this.d.workDir(this.record.id);
   }

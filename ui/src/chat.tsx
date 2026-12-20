@@ -1,0 +1,653 @@
+import { useEffect, useState } from "react";
+import { api, type Json, type Routine, type RoutineDetail, type Session, type Workflow } from "./api.ts";
+import { ASK, CHAT, type AskContext } from "./asklink.tsx";
+import { ProposeChange } from "./change.tsx";
+import { TranscriptView } from "./inspect.tsx";
+import { duration } from "./names.ts";
+import { Md } from "./rich.tsx";
+import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
+import { ago, Badge, Card, useAction, useLive } from "./ui.tsx";
+
+/**
+ * Chat: a conversation with an agent harness in a space's repos (the `chat`
+ * workflow of `rudimentary/modules/chat`). Each message is one headless turn
+ * that resumes the conversation; the page shows the conversation as the
+ * harness recorded it (replies, and the steps it took folded away), the turn
+ * at work, and the box for the next message. It supersedes Ask: ⌘K and the
+ * "ask about this" links start a chat with the page as context.
+ */
+
+interface Harness {
+  profile: string;
+  label?: string;
+  models: string[];
+}
+interface Choices {
+  harnesses: Harness[];
+  repos: Record<string, Record<string, string>>;
+}
+
+/** The marker the workflow puts between its instructions and the person's first message. */
+const MARKER = "<!-- the person's message -->";
+
+const obj = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+
+/** The harnesses, models and repos the installation offers; null: the chat workflow is not loaded; undefined: loading. */
+export function useChatChoices(): Choices | null | undefined {
+  const wfs = useLive<Workflow[]>("/api/workflows").data;
+  if (!wfs) return undefined;
+  const w = wfs.find((x) => x.name === CHAT);
+  if (!w) return null;
+  const c = obj(obj(w.input)["x-chat"]);
+  const harnesses = (Array.isArray(c["harnesses"]) ? c["harnesses"] : []).map((h): Harness => {
+    const o = obj(h);
+    return { profile: str(o["profile"]) ?? "claude", ...(str(o["label"]) ? { label: str(o["label"]) ?? "" } : {}), models: (Array.isArray(o["models"]) ? o["models"] : []).filter((m): m is string => typeof m === "string") };
+  });
+  const repos: Choices["repos"] = {};
+  for (const [space, list] of Object.entries(obj(c["repos"]))) {
+    repos[space] = Object.fromEntries(Object.entries(obj(list)).filter((e): e is [string, string] => typeof e[1] === "string"));
+  }
+  return { harnesses: harnesses.length ? harnesses : [{ profile: "claude", models: ["default"] }], repos };
+}
+
+/* ------------------------------------------------------------ the routine's data */
+
+interface Message {
+  text: string;
+  at: number | null;
+  model: string | null;
+  session: string | null;
+  status: "replied" | "stopped" | "failed";
+  note: string | null;
+  endedAt: number;
+}
+
+function messagesOf(data: Json): Message[] {
+  const list = obj(data)["messages"];
+  return (Array.isArray(list) ? list : []).map((m) => {
+    const o = obj(m);
+    const status = o["status"] === "stopped" || o["status"] === "failed" ? o["status"] : "replied";
+    return {
+      text: str(o["text"]) ?? "",
+      at: typeof o["at"] === "number" ? o["at"] : null,
+      model: str(o["model"]) ?? null,
+      session: str(o["session"]) ?? null,
+      status,
+      note: str(o["note"]) ?? null,
+      endedAt: typeof o["endedAt"] === "number" ? o["endedAt"] : 0,
+    };
+  });
+}
+
+/** The message the agent is working on now, if a turn is running or about to. */
+function pendingOf(r: Routine): string | null {
+  if (r.state !== "turn" || r.status === "done" || r.status === "cancelled") return null;
+  return str(obj(obj(r.data)["pending"])["text"]) ?? str(obj(r.input)["message"]) ?? null;
+}
+
+function contextOf(v: unknown): AskContext {
+  const o = obj(v);
+  const c: AskContext = {};
+  for (const k of ["routineId", "workflow", "state", "field", "space"] as const) {
+    const s = str(o[k]);
+    if (s) c[k] = s;
+  }
+  if (typeof o["visit"] === "number") c.visit = o["visit"];
+  return c;
+}
+
+function contextFromUrl(): AskContext {
+  const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  const c: AskContext = {};
+  const routine = q.get("routine");
+  if (routine) c.routineId = routine;
+  const visit = Number(q.get("visit"));
+  if (Number.isInteger(visit) && visit > 0) c.visit = visit;
+  for (const k of ["workflow", "state", "field"] as const) {
+    const v = q.get(k);
+    if (v) c[k] = v;
+  }
+  return c;
+}
+
+/** What the page you are on is about: the routine or workflow in the URL. */
+function contextFromRoute(): AskContext {
+  const [page, arg] = routeParts();
+  const c: AskContext = {};
+  const name = arg ? decodeURIComponent(arg) : undefined;
+  if (page === "routines" && name) c.routineId = name;
+  if (page === "workflows" && name) c.workflow = name;
+  return c;
+}
+
+function chatStatus(r: Routine): string {
+  if (r.status === "failed") return "failed";
+  if (r.status === "done" || r.status === "cancelled") return "closed";
+  return r.state === "turn" ? "working" : "your turn";
+}
+
+/* ------------------------------------------------------------ remembered choices */
+
+const KEY = "rudimentary.chat.last";
+function remembered(): { profile?: string; model?: string } {
+  try {
+    const o = obj(JSON.parse(localStorage.getItem(KEY) ?? "{}"));
+    const profile = str(o["profile"]);
+    const model = str(o["model"]);
+    return { ...(profile ? { profile } : {}), ...(model ? { model } : {}) };
+  } catch {
+    return {};
+  }
+}
+function remember(v: { profile: string; model: string }) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(v));
+  } catch {
+    /* private window: nothing to remember */
+  }
+}
+
+/* ------------------------------------------------------------ starting a chat */
+
+function ContextChips({ c, onDrop }: { c: AskContext; onDrop?: (k: keyof AskContext) => void }) {
+  const parts: [keyof AskContext, string][] = [];
+  if (c.routineId) parts.push(["routineId", `routine ${c.routineId}`]);
+  if (c.visit !== undefined) parts.push(["visit", `visit #${String(c.visit)}`]);
+  if (c.workflow) parts.push(["workflow", `workflow ${c.workflow}`]);
+  if (c.state) parts.push(["state", `state ${c.state}`]);
+  if (c.field) parts.push(["field", `field ${c.field}`]);
+  if (!parts.length) return null;
+  return (
+    <span className="chips">
+      {parts.map(([k, label]) => (
+        <span key={k} className="chip mono">
+          {label}
+          {onDrop && (
+            <button type="button" className="linkish ml-1" aria-label={`leave out ${label}`} onClick={() => onDrop(k)}>
+              ×
+            </button>
+          )}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function suggestions(c: AskContext): string[] {
+  if (c.routineId) return ["Why is this routine where it is, and what is it waiting for?", "What went wrong in this run, and what would fix it?"];
+  if (c.field) return [`Where does ${c.field} come from, and which states read it?`];
+  if (c.state) return ["What does this state do, and when does it leave each way?"];
+  if (c.workflow) return ["How does this workflow work, step by step?"];
+  return ["What needs me right now, and what should I do next?", "Let's plan a new feature and break it into tickets"];
+}
+
+function ModelSelect({ models, value, onChange }: { models: string[]; value: string; onChange: (m: string) => void }) {
+  const list = models.includes(value) ? models : [value, ...models];
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="model">
+      {list.map((m) => (
+        <option key={m} value={m}>
+          {m === "default" ? "default model" : m}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The box that starts a chat: the message, the harness and model, and where it works. */
+function NewChat({ choices, initial, compact = false, onStarted }: { choices: Choices; initial: AskContext; compact?: boolean; onStarted?: () => void }) {
+  const here = currentSpace();
+  const [context, setContext] = useState<AskContext>(initial);
+  const [text, setText] = useState("");
+  const last = remembered();
+  const [profile, setProfile] = useState(() => choices.harnesses.find((h) => h.profile === last.profile)?.profile ?? choices.harnesses[0]?.profile ?? "claude");
+  const harness = choices.harnesses.find((h) => h.profile === profile) ?? choices.harnesses[0];
+  const [model, setModel] = useState(() => (last.profile === profile && last.model ? last.model : (harness?.models[0] ?? "default")));
+  const spaces = Object.keys(choices.repos);
+  const [space, setSpace] = useState<string>(here && here !== "global" ? here : "");
+  const repos = Object.keys(choices.repos[space] ?? {});
+  const [picked, setPicked] = useState<string[]>([]);
+  const [worktree, setWorktree] = useState(true);
+  const [run, error, busy] = useAction();
+  useEffect(() => setPicked([]), [space]);
+  const pickHarness = (p: string) => {
+    setProfile(p);
+    setModel(choices.harnesses.find((h) => h.profile === p)?.models[0] ?? "default");
+  };
+  const send = () => {
+    const message = text.trim();
+    if (!message) return;
+    run(async () => {
+      remember({ profile, model });
+      const input = { message, context, profile, ...(model === "default" ? {} : { model }), repos: picked, worktree };
+      const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: CHAT, input, ...(space ? { space } : {}) });
+      onStarted?.();
+      location.hash = to(`/chat/${res.routine.id}`);
+    });
+  };
+  return (
+    <div className="flex flex-col gap-2 px-3.5 py-3">
+      <ContextChips c={context} onDrop={(k) => setContext(({ [k]: _gone, ...rest }) => rest)} />
+      <textarea
+        value={text}
+        rows={compact ? 3 : 5}
+        autoFocus={compact}
+        placeholder={Object.keys(context).length ? "Ask about what you are looking at, or anything else…" : "Plan a feature, break down tickets, ask what to do next, change a workflow…"}
+        aria-label="your message"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+        }}
+      />
+      <div className="chat-options">
+        {choices.harnesses.length > 1 && (
+          <select value={profile} onChange={(e) => pickHarness(e.target.value)} aria-label="harness">
+            {choices.harnesses.map((h) => (
+              <option key={h.profile} value={h.profile}>
+                {h.label ?? h.profile}
+              </option>
+            ))}
+          </select>
+        )}
+        <ModelSelect models={harness?.models ?? ["default"]} value={model} onChange={setModel} />
+        {here === undefined && spaces.length > 0 && (
+          <select value={space} onChange={(e) => setSpace(e.target.value)} aria-label="space">
+            <option value="">no space</option>
+            {spaces.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        )}
+        {repos.map((name) => (
+          <label key={name} className="chat-repo">
+            <input type="checkbox" checked={picked.includes(name)} onChange={(e) => setPicked(e.target.checked ? [...picked, name] : picked.filter((p) => p !== name))} /> {name}
+          </label>
+        ))}
+        {picked.length > 0 && (
+          <label className="chat-repo" title="Off: in your own checkout, where you may have work in progress">
+            <input type="checkbox" checked={worktree} onChange={(e) => setWorktree(e.target.checked)} /> worktree
+          </label>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="primary" disabled={busy || !text.trim()} onClick={send}>
+          start chat
+        </button>
+        <span className="text-xs text-muted">
+          {picked.length === 0 ? "No repo: it works in a scratch directory." : worktree ? `In a worktree of ${picked.join(", ")}.` : `In your checkout of ${picked.join(", ")}.`} It can read and act on rudimentary when you ask.
+        </span>
+        {error && <span className="error">{error}</span>}
+      </div>
+      {!compact && (
+        <div className="flex flex-wrap gap-1.5">
+          {suggestions(context).map((s) => (
+            <button key={s} type="button" className="ghost" onClick={() => setText(s)}>
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The Chat page: a new chat (with the context it was opened with), the chats, and the asks from before chat. */
+export function ChatPage() {
+  const choices = useChatChoices();
+  const [initial, setInitial] = useState<AskContext>(contextFromUrl);
+  const list = useLive<Routine[]>(`/api/routines?workflow=${CHAT}&limit=50${spaceParam("&")}`);
+  const asks = useLive<Routine[]>(`/api/routines?workflow=${ASK}&limit=50${spaceParam("&")}`);
+  useEffect(() => {
+    const follow = () => setInitial(contextFromUrl());
+    addEventListener("hashchange", follow);
+    return () => removeEventListener("hashchange", follow);
+  }, []);
+  return (
+    <>
+      <div className="page-head">
+        <h1>Chat</h1>
+        <p className="m-0 text-sm text-muted">A conversation with an agent in this space&apos;s repos: plan, break work into tickets, ask what is going on, change the flows, start routines.</p>
+      </div>
+      {choices === null ? (
+        <Card title="Not enabled">
+          <p className="pad text-sm">
+            This installation does not load the chat workflow. Add <span className="mono">chat()</span> from <span className="mono">rudimentary/modules/chat</span> to the config&apos;s modules.
+          </p>
+        </Card>
+      ) : choices ? (
+        <Card title="New chat">
+          <NewChat key={JSON.stringify(initial)} choices={choices} initial={initial} />
+        </Card>
+      ) : null}
+      <Card title="Chats">
+        {list.error && <p className="error pad">{list.error}</p>}
+        {list.data?.length === 0 && <p className="muted pad">None yet.</p>}
+        {list.data && list.data.length > 0 && (
+          <ul className="plain py-1">
+            {list.data.map((r) => {
+              const n = messagesOf(r.data).length;
+              return (
+                <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3.5 py-1.5">
+                  <a href={to(`/chat/${r.id}`)} className="min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
+                    {r.title}
+                  </a>
+                  <span className="text-xs text-muted">
+                    <Badge status={chatStatus(r)} /> {n > 1 ? `${String(n)} messages · ` : ""}
+                    {r.space ? `${r.space} · ` : ""}
+                    {ago(r.updatedAt)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+      {asks.data && asks.data.length > 0 && (
+        <Card title="Asks, from before chat">
+          <ul className="plain py-1">
+            {asks.data.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 px-3.5 py-1.5">
+                <a href={to(`/ask/${r.id}`)} className="min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
+                  {r.title}
+                </a>
+                <span className="text-xs text-muted">{ago(r.updatedAt)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </>
+  );
+}
+
+/** ⌘K: start a chat about the page you are on, without leaving it. */
+export function ChatPalette({ onClose }: { onClose: () => void }) {
+  const choices = useChatChoices();
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="palette-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="palette card" role="dialog" aria-modal="true" aria-label="Chat">
+        <header>
+          <h2>Chat</h2>
+          <a href={to("/chat")} className="small" onClick={onClose}>
+            all chats
+          </a>
+        </header>
+        {choices ? <NewChat choices={choices} initial={contextFromRoute()} compact onStarted={onClose} /> : <p className="muted pad">Loading…</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ the conversation */
+
+type Item = { kind: "text"; text: string } | { kind: "call"; name: string; input: Json } | { kind: "result"; text: string; error: boolean };
+type Turn = { who: "you" | "agent"; at: string | null; items: Item[] };
+
+/** The conversation of the newest session that has one (a turn just starting has none yet: the one before still shows). */
+function useConversation(sessions: Session[], live: boolean): { turns: Turn[] | null; text: string | null; session: string | null; loaded: boolean } {
+  const ids = sessions.map((s) => s.id).reverse().join(",");
+  const [state, setState] = useState<{ turns: Turn[] | null; text: string | null; session: string | null; loaded: boolean }>({ turns: null, text: null, session: null, loaded: false });
+  useEffect(() => {
+    let stop = false;
+    const load = async () => {
+      for (const id of ids.split(",").filter(Boolean)) {
+        try {
+          const r = await api<{ text: string | null; turns?: Turn[] | null }>(`/api/sessions/${id}/transcript`);
+          if (r.turns?.length || r.text) {
+            if (!stop) setState({ turns: r.turns ?? null, text: r.text, session: id, loaded: true });
+            return;
+          }
+        } catch {
+          /* try the one before */
+        }
+      }
+      if (!stop) setState((s) => ({ ...s, loaded: true }));
+    };
+    void load();
+    const timer = live ? setInterval(() => void load(), 3000) : undefined;
+    return () => {
+      stop = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [ids, live]);
+  return state;
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+function callHead(name: string, input: Json): string {
+  const o = obj(input);
+  for (const k of ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"]) {
+    const v = o[k];
+    if (typeof v === "string") return `${name} ${oneLine(v)}`;
+  }
+  return `${name} ${oneLine(JSON.stringify(input))}`;
+}
+
+/** What the person wrote: the first message without the instructions in front of it. */
+function yourText(t: Turn): string {
+  const text = t.items
+    .filter((i): i is Extract<Item, { kind: "text" }> => i.kind === "text")
+    .map((i) => i.text)
+    .join("\n\n");
+  const at = text.indexOf(MARKER);
+  return at >= 0 ? text.slice(at + MARKER.length).trim() : text;
+}
+
+/** An agent's tool calls and their results, folded to one line each. */
+function Steps({ items }: { items: Item[] }) {
+  const calls = items.filter((i) => i.kind === "call");
+  const failed = items.some((i) => i.kind === "result" && i.error);
+  const last = calls.at(-1);
+  return (
+    <details className="chat-steps">
+      <summary>
+        {calls.length} {calls.length === 1 ? "step" : "steps"}
+        {failed ? " (one failed)" : ""}
+        {last ? <span className="mono"> · {callHead(last.name, last.input).slice(0, 100)}</span> : null}
+      </summary>
+      <div className="flex flex-col gap-1 pt-1">
+        {items.map((it, i) =>
+          it.kind === "call" ? (
+            <div key={i} className="mono text-xs">
+              → {callHead(it.name, it.input)}
+            </div>
+          ) : it.kind === "result" ? (
+            <details key={i} className={`tx-result ${it.error ? "tx-error" : ""}`}>
+              <summary className="mono text-xs">
+                {it.error ? "✗" : "←"} {oneLine(it.text).slice(0, 160) || "(no output)"}
+              </summary>
+              <pre className="chat-result">{it.text}</pre>
+            </details>
+          ) : null,
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** One agent turn: its text as Markdown, the steps between folded away. */
+function AgentTurn({ t }: { t: Turn }) {
+  const groups: ({ kind: "text"; text: string } | { kind: "steps"; items: Item[] })[] = [];
+  for (const it of t.items) {
+    const last = groups.at(-1);
+    if (it.kind === "text") groups.push({ kind: "text", text: it.text });
+    else if (last?.kind === "steps") last.items.push(it);
+    else groups.push({ kind: "steps", items: [it] });
+  }
+  return (
+    <div className="chat-agent">
+      {groups.map((g, i) =>
+        g.kind === "text" ? (
+          <div key={i} className="ask-answer markdown">
+            <Md>{g.text}</Md>
+          </div>
+        ) : (
+          <Steps key={i} items={g.items} />
+        ),
+      )}
+    </div>
+  );
+}
+
+function useElapsed(from: number | null): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (from === null) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [from]);
+  return from === null ? 0 : now - from;
+}
+
+/** One chat: the conversation, the turn at work, and the box for the next message. */
+export function ChatThread({ id }: { id: string }) {
+  const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
+  const choices = useChatChoices();
+  const [run, sendError, busy] = useAction();
+  const [text, setText] = useState("");
+  const [model, setModel] = useState<string | null>(null);
+  const r = data?.routine;
+  const sessions = [...(data?.sessions ?? [])].sort((a, b) => a.startedAt - b.startedAt);
+  const working = sessions.filter((s) => s.status !== "ended").at(-1);
+  const pending = r ? pendingOf(r) : null;
+  const running = pending !== null && r?.status === "active";
+  const convo = useConversation(sessions, running);
+  const elapsed = useElapsed(running ? (working?.startedAt ?? r.updatedAt) : null);
+  if (error) return <p className="error">{error}</p>;
+  if (!data || !r) return <p className="muted">Loading…</p>;
+  if (r.workflow !== CHAT) return <p className="pad">This is not a chat. <a href={to(`/routines/${id}`)}>Open the routine</a></p>;
+  const messages = messagesOf(r.data);
+  const input = obj(r.input);
+  const profile = str(input["profile"]) ?? sessions[0]?.profile ?? choices?.harnesses[0]?.profile ?? "claude";
+  const models = choices?.harnesses.find((h) => h.profile === profile)?.models ?? ["default"];
+  const latest = sessions.at(-1);
+  // What the conversation runs on now: a resume keeps its model unless a message asks for another.
+  const current = model ?? messages.at(-1)?.model ?? (latest?.model && models.includes(latest.model) ? latest.model : null) ?? str(input["model"]) ?? "default";
+  const turns = convo.turns ?? [];
+  const shownYou = turns.filter((t) => t.who === "you").map(yourText);
+  const pendingShown = pending !== null && shownYou.at(-1) !== pending.trim();
+  const last = messages.at(-1);
+  const open = r.state === "idle" && r.status === "active";
+  const send = () => {
+    const t = text.trim();
+    if (!t) return;
+    run(async () => {
+      await api(`/api/routines/${id}/signal`, { name: "message", data: { text: t, ...(current === "default" ? {} : { model: current }) } });
+      setText("");
+    });
+  };
+  const signal = (name: string) => run(() => api(`/api/routines/${id}/signal`, { name, data: {} }));
+  return (
+    <>
+      <div className="page-head">
+        <a href={to("/chat")} className="muted">
+          ← all chats
+        </a>
+        <h1 className="[overflow-wrap:anywhere]">{r.title}</h1>
+        <div className="row text-sm">
+          <Badge status={chatStatus(r)} />
+          <span className="chip mono">
+            {profile}
+            {latest?.model ? ` · ${latest.model}` : ""}
+          </span>
+          {r.space && <span className="chip mono">space {r.space}</span>}
+          <ContextChips c={contextOf(input["context"])} />
+          {latest?.cwd && (
+            <span className="mono text-xs text-muted" title="where it works">
+              {latest.cwd}
+            </span>
+          )}
+          <span className="muted">started {ago(r.createdAt)}</span>
+          <a className="small" href={to(`/routines/${id}`)}>
+            the chat&apos;s run
+          </a>
+        </div>
+      </div>
+      <Card title="Conversation">
+        <div className="chat-thread">
+          {convo.turns === null && convo.text !== null && convo.session ? (
+            <TranscriptView sessionId={convo.session} live={running} />
+          ) : (
+            turns.map((t, i) =>
+              t.who === "you" ? (
+                <div key={i} className="ask-question">
+                  {yourText(t)}
+                </div>
+              ) : (
+                <AgentTurn key={i} t={t} />
+              ),
+            )
+          )}
+          {!convo.loaded && <p className="muted">Loading the conversation…</p>}
+          {pendingShown && <div className="ask-question">{pending}</div>}
+          {running && (
+            <div className="ask-working" role="status">
+              <span className="ask-dot" aria-hidden />
+              <span>
+                {working ? "Working" : r.waiting.some((w) => w.kind === "slot") ? "Waiting for a free agent slot" : "Starting the agent"}
+                {elapsed > 1000 ? ` · ${duration(elapsed)}` : ""}
+              </span>
+              {working && (
+                <button type="button" className="ghost" disabled={busy} onClick={() => signal("stop")}>
+                  stop
+                </button>
+              )}
+            </div>
+          )}
+          {!running && last && last.status !== "replied" && (
+            <p className={last.status === "failed" ? "error" : "muted"}>
+              {last.status === "stopped" ? "You stopped this turn." : `The turn failed: ${last.note ?? "no reason given"}.`} Send a message to carry on.
+            </p>
+          )}
+          {r.status === "failed" && (
+            <p className="error">
+              {r.error} <a href={to(`/routines/${id}`)}>open the run to retry</a>
+            </p>
+          )}
+        </div>
+      </Card>
+      {r.status === "active" ? (
+        <Card title={open ? "Your turn" : "Next message"}>
+          <div className="flex flex-col gap-2 px-3.5 py-3">
+            <textarea
+              value={text}
+              rows={3}
+              placeholder={open ? "Reply… (⌘Enter to send)" : "The agent is working; you can write your next message meanwhile"}
+              aria-label="your message"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && open) send();
+              }}
+            />
+            <div className="chat-options">
+              <ModelSelect models={models} value={current} onChange={setModel} />
+              <button className="primary" disabled={busy || !open || !text.trim()} onClick={send}>
+                send
+              </button>
+              <span className="flex-1" />
+              <button type="button" className="ghost" disabled={busy || !open} onClick={() => signal("close")} title="End the conversation; its worktree stays">
+                close chat
+              </button>
+              {sendError && <span className="error">{sendError}</span>}
+            </div>
+          </div>
+        </Card>
+      ) : r.status === "done" || r.status === "cancelled" ? (
+        <p className="pad text-sm text-muted">
+          This chat is closed. <a href={to("/chat")}>Start a new one</a>
+        </p>
+      ) : null}
+      {messages.some((m) => m.status === "replied") && <ProposeChange askId={id} context={{ ...contextOf(input["context"]) }} />}
+    </>
+  );
+}

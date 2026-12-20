@@ -29,6 +29,8 @@ export interface Session {
   /** What ran ("default": the harness's own); null until the runner says. */
   model: string | null;
   modelRequested: string | null;
+  /** The directory it runs in (its worktree, if it has one), once the runner says. */
+  cwd?: string | null;
   forkOf: string | null;
   resumes: string | null;
   tags: Record<string, string>;

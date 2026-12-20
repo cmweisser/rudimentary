@@ -1,7 +1,9 @@
 # Ask: an agent that answers questions about the installation
 
 Status: built on branch `ask-agent`. The API is in
-[api.md](api.md#ask-questions-about-the-installation).
+[api.md](api.md#ask-questions-about-the-installation). Superseded by
+[chat](design-chat.md) where that is loaded: the dashboard's Ask entry points
+start chats, and asks from before stay readable.
 
 ## What it is
 

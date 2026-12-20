@@ -63,8 +63,8 @@ export function RunHeader({ d }: { d: RoutineDetail }) {
           </a>
         )}
         <span className="flex-1" />
-        {r.workflow === "ask" ? (
-          <a className="button" href={to(`/ask/${r.id}`)}>
+        {r.workflow === "ask" || r.workflow === "chat" ? (
+          <a className="button" href={to(`/${r.workflow}/${r.id}`)}>
             open the conversation
           </a>
         ) : (

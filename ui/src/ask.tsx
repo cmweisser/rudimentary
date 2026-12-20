@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Json, type Routine, type RoutineDetail, type Workflow } from "./api.ts";
-import { ASK, askHref, type AskContext } from "./asklink.tsx";
+import { ASK, askHref, CHAT, type AskContext } from "./asklink.tsx";
+import { ChatThread } from "./chat.tsx";
 import { evidenceItems, type EvidenceItem } from "./decisions.ts";
 import { EvidenceList } from "./evidence.tsx";
 import { ProposeChange } from "./change.tsx";
@@ -287,6 +288,7 @@ export function AskThread({ id }: { id: string }) {
   const elapsed = useElapsed(since);
   if (error) return <p className="error">{error}</p>;
   if (!data || !r) return <p className="muted">Loading…</p>;
+  if (r.workflow === CHAT) return <ChatThread id={id} />;
   if (r.workflow !== ASK) return <p className="pad">This is not an ask. <a href={to(`/routines/${id}`)}>Open the routine</a></p>;
   const turns = turnsOf(r.data);
   const first = contextOf(obj(r.input)["context"]);
@@ -341,7 +343,7 @@ export function AskThread({ id }: { id: string }) {
         </Card>
       ) : r.status === "done" || r.status === "cancelled" ? (
         <p className="pad text-sm text-muted">
-          This conversation is closed. <a href={askHref(first)}>Ask a new question</a>
+          This conversation is closed. <a href={askHref(first)}>Start a chat about it</a>
         </p>
       ) : null}
       {turns.some((t) => t.ok) && <ProposeChange askId={id} context={{ ...first }} />}

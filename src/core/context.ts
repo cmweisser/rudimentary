@@ -334,6 +334,14 @@ export interface StateContext<S extends string, I, D> {
    * `rudimentary inspect --help`). It carries a read-only token when the server has one.
    */
   inspectCommand(): string;
+  /**
+   * Shell command an agent runs, followed by a subcommand, to use this
+   * instance with full rights: start routines (`… run WORKFLOW --input …`),
+   * send signals, publish events, and everything `inspect` reads (`… inspect …`).
+   * It carries the full token when the server has one. Give it only to agents
+   * that act for the person (the chat), never to ones that should only read.
+   */
+  cliCommand(): string;
   /** A directory for this routine's files, e.g. what its agents write for it (made by `writeFile`; agents make it themselves). */
   readonly workDir: string;
   go(to: S, reason?: string): Transition<S>;
