@@ -474,6 +474,7 @@ const sessionId = await ctx.agent.start({
   cwd: "/home/me/git/repo",
   worktree: true,             // a git worktree of cwd
   repos: ["/home/me/git/a", "/home/me/git/b"], // or several repos, one worktree each
+  read: ["/home/me/git/c"],   // read-only (the local runner's sandbox; ais ignores it)
   group: "work",              // runner-specific; for ais, the tmux session to open a window in
   runner: "ais",              // optional; the config's defaultRunner otherwise
 });
@@ -1427,7 +1428,11 @@ links start a chat. Design and limits: [design-chat.md](design-chat.md).
 import { chat } from "rudimentary/modules/chat";
 
 modules: [chat({
-  harnesses: [{ profile: "claude", models: ["opus", "sonnet", "default"] }, { profile: "pi", label: "pi", models: ["gpt-6-luna"] }],
+  harnesses: [
+    { profile: "claude", models: ["opus", "sonnet", "default"] },
+    { profile: "pi", label: "pi", models: ["gpt-6-luna"] },
+    { profile: "claude-sandbox", label: "claude (sandbox)", runner: "local", models: ["default"] }, // a local profile
+  ],
   repos: { soi: { backend: "/home/me/git/backend" } },  // each space's repos by short name
   pool: "agents", timeout: "2h", idle: "30d",
 })],
@@ -1602,6 +1607,42 @@ the session id). Register a runner in a module's `runners`; select it per
 agent call with `runner:` or for everything with the config's
 `defaultRunner`.
 
+### The local runner
+
+`runner: "local"`, built in when the config has `local`: rudimentary starts
+claude or pi headless itself, one transient systemd user unit per turn, in a
+bubblewrap sandbox unless the profile says `sandbox: false`. Batch turns only
+(interactive sessions stay on ais). `profile` names one of `local.profiles`,
+a `LocalAgentProfile`:
+
+```ts
+local: {
+  worktreeBase: "~/wt",                       // <base>/<session name>/<repo>
+  profiles: {
+    "claude-sandbox": {
+      harness: "claude",                      // or "pi"
+      instructions: ["./agents/rules.md"],    // the agent's CLAUDE.md / AGENTS.md, and nothing else
+      skills: ["./agents/skills/review"],     // copied into the agent's home; no other skill exists
+      env: {                                  // AgentEnvValue: a string, { file }, or { command }, read each turn
+        CLAUDE_CODE_OAUTH_TOKEN: { file: "~/.config/rudimentary/claude-oauth-token" },
+        GH_TOKEN: { command: ["gh", "auth", "token"] },
+      },
+      ro: [], rw: [],                         // more paths the sandbox shows
+      memoryMax: "8G", runtimeMax: "2h",      // systemd limits per turn
+    },
+  },
+} satisfies LocalRunnerConfig
+```
+
+The sandbox shows `/usr`, `/etc` and `/opt` read-only; the session's
+worktrees (or its checkout, or a scratch directory) read-write at their own
+paths; each repository's git directory read-write but its `hooks` and
+`config` read-only (`git push -u` pushes but cannot record the upstream); `read` paths read-only; the routine's work directory; the
+CLI's checkout and token files (so agents can signal). `/home` and `/tmp` are
+empty; the agent's home is its own. The network is open. `local` is a
+`LocalRunnerConfig`; each `env` value an `AgentEnvValue`. Design:
+[design-executors.md](design-executors.md).
+
 ## Modules
 
 ```ts
@@ -1674,6 +1715,8 @@ export default defineConfig({
   server: { host: "127.0.0.1", port: 7317 },
   // extra harness arguments for interactive ais sessions and take-overs, by profile
   ais: { interactiveArgs: { claude: ["--remote-control"] } },
+  // agent profiles for the local runner (see Runners)
+  local: { profiles: { /* … */ } },
 });
 ```
 

@@ -240,7 +240,8 @@ routine ends; rate limits count leases acquired in the last hour or day.
   config today). Adding them as data, validated by the job's schema, is the
   natural next step.
 - Diagram layout for state machines (the UI shows states and their `next`).
-- Container, systemd or macOS runners: implement `AgentRunner` in a module
-  and register it under `runners`.
+- The local runner (systemd units, bubblewrap, agent profiles) is built in:
+  [design-executors.md](design-executors.md). Container or macOS runners:
+  implement `AgentRunner` in a module and register it under `runners`.
 - Durable job runs (a job interrupted by a restart simply runs again at its
   next slot).
