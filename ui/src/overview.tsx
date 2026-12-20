@@ -1,44 +1,23 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { RoutineDetail, Visit } from "./api.ts";
+import { Age, Glyph } from "./glyph.tsx";
 import { duration } from "./names.ts";
+import { RoutineTable } from "./routinetable.tsx";
 import { asked, type Asked } from "./story.ts";
-import { Now, PathStrip, useStory } from "./storyview.tsx";
+import type { StoryState } from "./storyview.tsx";
+import { to } from "./route.ts";
 import { Card } from "./ui.tsx";
+import { routineTone, type Tone } from "./vocab.ts";
 import { Value } from "./value.tsx";
 import type { StoryCtx } from "./visitcard.tsx";
 
 /**
- * The first tab of a routine's page: the run in a few lines (where it is and
- * why, how it got there, what it amounted to), what needs you now, and every
- * point where it asked a person something, with the answer. The story and the
- * raw data are the other two tabs; `jump` opens the story at a visit.
+ * The Overview tab of a routine's page (where it is and how it went sit above
+ * every tab): what needs you now, every earlier point where it asked a person
+ * something with the answer, and the routines it started.
  */
 
 const KIND: Record<string, string> = { approval: "decision", input: "questions", review: "review", failure: "failure" };
-
-function Facts({ d, list }: { d: RoutineDetail; list: Visit[] }) {
-  const r = d.routine;
-  const end = r.status === "done" || r.status === "cancelled" ? r.updatedAt : Date.now();
-  const states = new Set(list.map((v) => v.state));
-  const repeats = list.length - states.size;
-  const errors = list.reduce((n, v) => n + v.history.filter((h) => h.kind === "error").length, 0);
-  const asks = list.reduce((n, v) => n + v.attention.filter((a) => a.kind !== "failure").length, 0);
-  const facts: ReactNode[] = [
-    `${r.status === "active" ? "running for" : "took"} ${duration(end - r.createdAt)}`,
-    `${String(list.length)} ${list.length === 1 ? "visit" : "visits"} to ${String(states.size)} ${states.size === 1 ? "state" : "states"}${repeats ? `, ${String(repeats)} of them repeats` : ""}`,
-    `${String(d.sessions.length)} agent ${d.sessions.length === 1 ? "session" : "sessions"}`,
-    ...(d.children.length ? [`${String(d.children.length)} child ${d.children.length === 1 ? "routine" : "routines"}`] : []),
-    `${String(asks)} ${asks === 1 ? "question" : "questions"} to you`,
-    ...(errors ? [<span key="e" className="text-bad">{errors} {errors === 1 ? "error" : "errors"}</span>] : []),
-  ];
-  return (
-    <p className="overview-facts text-xs text-muted">
-      {facts.map((f, i) => (
-        <span key={i}>{f}</span>
-      ))}
-    </p>
-  );
-}
 
 interface Point extends Asked {
   v: Visit;
@@ -62,75 +41,98 @@ function points(list: Visit[]): Point[] {
 function PointRow({ p, c }: { p: Point; c: StoryCtx }) {
   const open = p.item.status === "open";
   const answer = p.decision ?? (p.values !== null ? "answered" : p.item.status === "dismissed" ? "dismissed" : open ? null : "resolved");
+  const tone = open ? "you" : answer === "dismissed" ? "off" : "ok";
   return (
-    <li className={`overview-point ${open ? "overview-point-open" : ""}`}>
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="value-chip">{KIND[p.item.kind] ?? p.item.kind}</span>
-        <strong>{p.item.title}</strong>
-        <span className="text-xs text-muted">
-          in{" "}
-          <button className="linkish" onClick={() => c.jump(p.v.visit)}>
-            #{p.v.visit} {c.title(p.v.state)}
-          </button>
-          {" · "}
-          {duration(Date.now() - p.at)} ago
-        </span>
+    <li className="asked-row">
+      <Glyph tone={tone} small title={open ? "waiting on you" : (answer ?? "")} />
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <strong className="font-medium">{p.item.title}</strong>
+          <span className="text-xs text-muted">
+            {KIND[p.item.kind] ?? p.item.kind} in{" "}
+            <button className="linkish" onClick={() => c.jump(p.v.visit)}>
+              #{p.v.visit} {c.title(p.v.state)}
+            </button>
+          </span>
+        </div>
+        {open ? (
+          <div className="text-sm">
+            <a href="#needs-you" onClick={(e) => (e.preventDefault(), document.getElementById("needs-you")?.scrollIntoView({ behavior: "smooth" }))}>
+              waiting for you, above
+            </a>
+          </div>
+        ) : (
+          <div className="text-sm">
+            <strong>{answer}</strong>
+            {p.by && <span className="text-muted"> by {p.by}</span>}
+            {p.answeredAt !== null && <span className="text-muted"> after {duration(p.answeredAt - p.at)}</span>}
+            {p.comment && <div className="story-quote">{p.comment}</div>}
+            {p.values !== null && p.decision === null && (
+              <details className="text-xs">
+                <summary className="cursor-pointer text-muted">the answers</summary>
+                <div className="story-value">
+                  <Value v={p.values} depth={1} />
+                </div>
+              </details>
+            )}
+          </div>
+        )}
       </div>
-      {open ? (
-        <div className="text-sm">
-          <strong className="text-warn">Waiting for you</strong>
-          {p.item.options.length > 0 && p.item.kind !== "input" && <span className="text-muted"> ({p.item.options.join(" / ")})</span>}{" "}
-          <a href="#needs-you" onClick={(e) => (e.preventDefault(), document.getElementById("needs-you")?.scrollIntoView({ behavior: "smooth" }))}>
-            answer above
-          </a>
-        </div>
-      ) : (
-        <div className="text-sm">
-          <span className="text-muted">Answer: </span>
-          <strong>{answer}</strong>
-          {p.by && <span className="text-muted"> by {p.by}</span>}
-          {p.answeredAt !== null && <span className="text-muted"> after {duration(p.answeredAt - p.at)}</span>}
-          {p.comment && <div className="story-quote">{p.comment}</div>}
-          {p.values !== null && p.decision === null && (
-            <details className="text-xs">
-              <summary className="cursor-pointer text-muted">the answers</summary>
-              <div className="story-value">
-                <Value v={p.values} depth={1} />
-              </div>
-            </details>
-          )}
-        </div>
-      )}
+      <Age at={p.at} />
     </li>
   );
 }
 
-/** `needsYou`: the open questions' cards; `jump`: open the story at a visit. */
-export function Overview({ d, needsYou, jump }: { d: RoutineDetail; needsYou: ReactNode; jump: (visit: number) => void }) {
-  const { list, loaded, error, c, stops, current } = useStory(d, jump);
-  if (error) return <p className="error">{error}</p>;
-  if (!loaded) return <p className="muted">Loading…</p>;
+const TONE_COLOR: Record<Tone, string> = { you: "var(--you)", run: "var(--run)", idle: "var(--idle)", ok: "var(--ok)", bad: "var(--bad)", off: "var(--line)" };
+
+/** The routines it started: a square each in its tone (a click opens it), counts by tone, and the full table on demand when there are many. */
+function Children({ d }: { d: RoutineDetail }) {
+  const kids = d.children;
+  const [all, setAll] = useState(kids.length <= 5);
+  const counts = new Map<Tone, number>();
+  for (const k of kids) counts.set(routineTone(k), (counts.get(routineTone(k)) ?? 0) + 1);
+  const words: Record<Tone, string> = { you: "on you", run: "working", idle: "waiting", ok: "done", bad: "failed", off: "cancelled" };
+  return (
+    <Card title={`Started by this routine · ${String(kids.length)}`} right={kids.length > 5 && <button type="button" className="ghost" onClick={() => setAll(!all)}>{all ? "fold" : "show all"}</button>}>
+      <div className="kids-strip">
+        <span className="dots">
+          {kids.map((k) => (
+            <a key={k.id} href={to(`/routines/${k.id}`)} title={`${k.title} · ${k.stateTitle}`} style={{ ["--g" as string]: TONE_COLOR[routineTone(k)] }} />
+          ))}
+        </span>
+        <span className="legend">
+          {[...counts].map(([t, n]) => (
+            <span key={t}>
+              <i style={{ background: TONE_COLOR[t] }} />
+              {n} {words[t]}
+            </span>
+          ))}
+        </span>
+      </div>
+      {all && <RoutineTable routines={kids} />}
+    </Card>
+  );
+}
+
+/** `needsYou`: the open questions; `story`: the visits, for the earlier questions. */
+export function Overview({ d, story, needsYou }: { d: RoutineDetail; story: StoryState; needsYou: ReactNode }) {
   const r = d.routine;
-  const ps = points(list);
+  const ps = points(story.list);
   return (
     <>
-      <div className="overview-short">
-        <Now d={d} v={current} c={c} />
-        <Facts d={d} list={list} />
-        <PathStrip stops={stops} title={(s) => c.title(s)} jump={jump} failed={r.status === "failed"} />
-      </div>
       {needsYou}
-      <Card title="Where it asked you" right={<span className="text-xs text-muted">decisions, questions and reviews, oldest first</span>}>
+      <Card title="Asked before" right={<span className="text-xs text-muted">decisions, questions and reviews, oldest first</span>}>
         {ps.length === 0 ? (
           <p className="px-4 py-3 text-sm text-muted">It has not asked anyone anything{r.status === "active" ? " yet" : ""}.</p>
         ) : (
-          <ol className="overview-points">
+          <ol className="asked-list">
             {ps.map((p) => (
-              <PointRow key={p.item.id} p={p} c={c} />
+              <PointRow key={p.item.id} p={p} c={story.c} />
             ))}
           </ol>
         )}
       </Card>
+      {d.children.length > 0 && <Children d={d} />}
     </>
   );
 }

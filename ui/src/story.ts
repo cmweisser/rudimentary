@@ -174,3 +174,83 @@ export function pathStops(visits: Visit[]): Stop[] {
     return { visit: v.visit, state: v.state, nth, current: v.current, again: nth > 1 };
   });
 }
+
+/** A stretch of the path: a state, or a loop of states it went round `rounds` times. `stop`/`stops`: the latest visit to each. */
+export type PathPart = { kind: "stop"; stop: Stop } | { kind: "loop"; states: string[]; rounds: number; stops: Stop[] };
+
+/**
+ * The path with its loops folded: each state once, in the order it was first
+ * reached, and wherever the routine came back to a state, the states it went
+ * through in between become one loop with the number of rounds (the most
+ * visits of any state in it). Rounds need not be alike: a round that adds a
+ * step still folds into the same loop.
+ */
+export function foldPath(stops: Stop[]): PathPart[] {
+  const order: string[] = [];
+  const last = new Map<string, Stop>();
+  const visits = new Map<string, number>();
+  for (const s of stops) {
+    if (!last.has(s.state)) order.push(s.state);
+    last.set(s.state, s);
+    visits.set(s.state, (visits.get(s.state) ?? 0) + 1);
+  }
+  const at = new Map(order.map((st, i) => [st, i]));
+  // For each return to a state, the span of states (by first-reached order) it went through.
+  const spans: [number, number][] = [];
+  const seen = new Map<string, number>();
+  stops.forEach((s, i) => {
+    const before = seen.get(s.state);
+    if (before !== undefined) {
+      const idx = stops.slice(before, i + 1).map((x) => at.get(x.state) ?? 0);
+      spans.push([Math.min(...idx), Math.max(...idx)]);
+    }
+    seen.set(s.state, i);
+  });
+  spans.sort((x, y) => x[0] - y[0]);
+  const merged: [number, number][] = [];
+  for (const sp of spans) {
+    const top = merged[merged.length - 1];
+    if (top && sp[0] <= top[1]) top[1] = Math.max(top[1], sp[1]);
+    else merged.push([sp[0], sp[1]]);
+  }
+  const out: PathPart[] = [];
+  let i = 0;
+  for (const [from, to] of merged) {
+    for (; i < from; i++) {
+      const stop = last.get(order[i] ?? "");
+      if (stop) out.push({ kind: "stop", stop });
+    }
+    const states = order.slice(from, to + 1);
+    out.push({ kind: "loop", states, rounds: Math.max(...states.map((st) => visits.get(st) ?? 1)), stops: states.flatMap((st) => last.get(st) ?? []) });
+    i = to + 1;
+  }
+  for (; i < order.length; i++) {
+    const stop = last.get(order[i] ?? "");
+    if (stop) out.push({ kind: "stop", stop });
+  }
+  return out;
+}
+
+/** How long the union of `spans` covers, clipped to [from, to]. */
+function covered(spans: [number, number][], from: number, to: number): number {
+  const clipped = spans.map(([a, b]) => [Math.max(a, from), Math.min(b, to)] as const).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  let total = 0;
+  let end = -Infinity;
+  for (const [a, b] of clipped) {
+    if (b <= end) continue;
+    total += b - Math.max(a, end);
+    end = b;
+  }
+  return total;
+}
+
+/**
+ * Who held the routine between `from` and `to`: you (a question, review or
+ * decision was open), its agents (a session ran, and nothing waited on you),
+ * or anything else (CI, events, timers, code). In milliseconds.
+ */
+export function heldBy(you: [number, number][], agents: [number, number][], from: number, to: number): { you: number; agents: number; other: number } {
+  const yours = covered(you, from, to);
+  const either = covered([...you, ...agents], from, to);
+  return { you: yours, agents: either - yours, other: Math.max(0, to - from - either) };
+}

@@ -50,7 +50,7 @@ export function RoutineTable({ routines }: { routines: Routine[] }) {
                 )}
                 {r.error && <div className="error small">{r.error}</div>}
               </td>
-              <td className="small" data-label="waiting on">
+              <td className="small" {...(waits.length > 0 || idle ? { "data-label": "waiting on" } : {})}>
                 <WaitChips waits={waits} />
                 {idle && <span className="muted">{idle}</span>}
               </td>

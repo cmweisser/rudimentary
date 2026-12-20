@@ -9,12 +9,11 @@ import {
   type Pool,
   type Routine,
   type RoutineDetail,
-  progressText,
   type Session,
   type SpacesView,
 } from "./api.ts";
 import { AskPage, AskPalette, AskThread } from "./ask.tsx";
-import { AskLink, useAskEnabled } from "./asklink.tsx";
+import { useAskEnabled } from "./asklink.tsx";
 import { AnswerRoute, AttentionRow, InputForm, ReviewRoute } from "./attention.tsx";
 import { Icon, type IconName } from "./glyph.tsx";
 import { inView, NowPage } from "./now.tsx";
@@ -25,14 +24,16 @@ import { EventsPage } from "./events.tsx";
 import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
 import { Overview as RoutineOverview } from "./overview.tsx";
-import { Story } from "./storyview.tsx";
+import { Origins, Story, useStory } from "./storyview.tsx";
+import { RunHeader, Stats, StatusBlock, TimeSpent, Track } from "./runhead.tsx";
+import { routineTone } from "./vocab.ts";
 import { PoolsTable } from "./pools.tsx";
 import { SchemaView } from "./schema.tsx";
 import { ago, Badge, Card, copyText, Disclosure, FoldCard, Menu, useAction, useLive } from "./ui.tsx";
 import "@fontsource-variable/inter";
 import "./style.css";
 import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
-import { SpaceHead, SpaceSwitcher, SpaceTag, SpacesContext, spaceColor, spaceStyle } from "./space.tsx";
+import { SpaceHead, SpaceSwitcher, SpacesContext, spaceColor, spaceStyle } from "./space.tsx";
 
 /* ------------------------------------------------------------ plumbing */
 
@@ -133,18 +134,22 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
   );
 }
 
-type View = "overview" | "story" | "details";
-const VIEWS: [View, string, string][] = [
-  ["overview", "overview", "where it is and why, and every time it asked you something"],
-  ["story", "story", "each visit: why it came, what its agents did, what it decided, what it changed"],
-  ["details", "state machine & raw data", "the state machine, history, sessions, input, data and journal as they are"],
+type View = "overview" | "timeline" | "map" | "data";
+const VIEWS: [View, string, IconName, string][] = [
+  ["overview", "Overview", "inbox", "what needs you, and every time it asked you something"],
+  ["timeline", "Timeline", "clock", "where the time went, and each visit: why it came, what its agents did, what it decided, what it changed"],
+  ["map", "Map", "activity", "the state machine with the path it took, and every move"],
+  ["data", "Data", "file", "agent sessions, input, data and where each field came from, the journal"],
 ];
-/** The tab in the page's URL (`?view=story`), so a link opens the same tab. */
+/** The tab in the page's URL (`?view=timeline`), so a link opens the same tab; the old names still work. */
 function viewInUrl(): View {
   const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const v = q.get("view");
-  // A link to one visit opens the story there.
-  return v === "story" || v === "details" ? v : q.get("visit") ? "story" : "overview";
+  if (v === "story" || v === "timeline") return "timeline";
+  if (v === "details" || v === "map") return "map";
+  if (v === "data") return "data";
+  // A link to one visit opens the timeline there.
+  return q.get("visit") ? "timeline" : "overview";
 }
 function keepView(v: View) {
   const [base = "", rest = ""] = location.hash.split("?");
@@ -157,18 +162,32 @@ function keepView(v: View) {
 
 function RoutinePage({ id }: { id: string }) {
   const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return <RoutineView d={data} />;
+}
+
+/** A routine's page: what it is, where it is and how it went (on every tab), then the tab. */
+function RoutineView({ d: data }: { d: RoutineDetail }) {
   const [view, setView] = useState<View>(viewInUrl);
   const [goto, setGoto] = useState<number | null>(null);
   const show = (v: View) => {
     setView(v);
     keepView(v);
   };
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
+  const jump = (visit: number) => {
+    show("timeline");
+    setGoto(visit);
+  };
+  const story = useStory(data, jump);
   const r = data.routine;
   const titles = new Map(data.workflow?.states.map((x) => [x.name, x.title]));
   const stateTitle = (x: string | null) => (x === null ? "—" : (titles.get(x) ?? x));
   const open = data.attention.filter((a) => a.status === "open");
+  const toNeedsYou = () => {
+    show("overview");
+    requestAnimationFrame(() => document.getElementById("needs-you")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   const needsYou = open.length > 0 && (
     <section className="card" id="needs-you">
       <header>
@@ -196,48 +215,30 @@ function RoutinePage({ id }: { id: string }) {
   );
   return (
     <InspectProvider routineId={r.id} sessions={data.sessions} stateTitle={stateTitle}>
-      <div className="page-head">
-        <a href={to("/")} className="muted">
-          ← dashboard
-        </a>
-        <h1>{r.title}</h1>
-        <div className="row">
-          <SpaceTag space={r.space} always />
-          <Badge status={r.status} />
-          <span>
-            <a href={to(`/workflows/${encodeURIComponent(r.workflow)}`)}>{r.workflow}</a> · in <strong>{r.stateTitle}</strong> (visit {r.visit})
-          </span>
-          {progressText(r.progress) && <span className="progress-tag">{progressText(r.progress)}</span>}
-          <span className="muted mono small">{r.id}</span>
-          {r.key && <span className="muted mono small">key {r.key}</span>}
-          {data.parent && (
-            <span className="small">
-              started by <a href={to(`/routines/${data.parent.id}`)}>{data.parent.title}</a>
-            </span>
-          )}
-        </div>
-        {r.error && <pre className="error">{r.error}</pre>}
-        <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
-          <div className="view-switch" role="tablist" aria-label="view">
-            {VIEWS.map(([v, label, hint]) => (
-              <button key={v} role="tab" aria-selected={view === v} className={view === v ? "on" : ""} onClick={() => show(v)} title={hint}>
-                {label}
-              </button>
-            ))}
-          </div>
-          {r.workflow === "ask" ? (
-            <a className="button" href={to(`/ask/${r.id}`)}>
-              open the conversation
-            </a>
-          ) : (
-            <AskLink context={{ routineId: r.id, workflow: r.workflow, state: r.state, visit: r.visit }} label="ask why" />
-          )}
-        </div>
+      <RunHeader d={data} />
+      {story.error && <p className="error">{story.error}</p>}
+      {story.loaded && (
+        <>
+          <StatusBlock d={data} v={story.current} c={story.c} show={toNeedsYou} />
+          <Stats d={data} list={story.list} />
+          <Track stops={story.stops} title={stateTitle} jump={jump} tone={routineTone(r)} />
+        </>
+      )}
+      <div className="run-tabs" role="tablist" aria-label="view">
+        {VIEWS.map(([v, label, icon, hint]) => (
+          <button key={v} role="tab" type="button" aria-selected={view === v} className={view === v ? "on" : ""} onClick={() => show(v)} title={hint}>
+            <Icon name={icon} size={14} />
+            {label}
+          </button>
+        ))}
       </div>
 
-      {view === "overview" ? (
+      {!story.loaded ? (
+        <p className="muted">Loading…</p>
+      ) : view === "overview" ? (
         <RoutineOverview
           d={data}
+          story={story}
           needsYou={
             r.workflow === "change" ? (
               <>
@@ -248,25 +249,16 @@ function RoutinePage({ id }: { id: string }) {
               needsYou
             )
           }
-          jump={(visit: number) => {
-            show("story");
-            setGoto(visit);
-          }}
         />
-      ) : view === "story" ? (
-        <Story d={data} needsYou={needsYou} goto={goto} />
+      ) : view === "timeline" ? (
+        <>
+          <TimeSpent d={data} list={story.list} />
+          <Story story={story} needsYou={null} goto={goto} />
+        </>
+      ) : view === "map" ? (
+        <Journey wf={data.workflow} routine={r} history={data.history} />
       ) : (
         <>
-          <Journey wf={data.workflow} routine={r} history={data.history} />
-
-          {needsYou}
-
-          {data.children.length > 0 && (
-            <Card title="Started by this routine">
-              <RoutineTable routines={data.children} />
-            </Card>
-          )}
-
           {data.sessions.length > 0 && <SessionsCard sessions={data.sessions} />}
 
           <div className="grid2">
@@ -291,6 +283,8 @@ function RoutinePage({ id }: { id: string }) {
               )}
             </FoldCard>
           </div>
+
+          <Origins data={r.data} history={story.c.history} c={story.c} />
 
           {data.journal.length > 0 && (
             <Card title={`Journal (visit ${r.visit})`}>

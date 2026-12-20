@@ -1,44 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { progressText, type Attention, type Json, type RoutineDetail, type Visit } from "./api.ts";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { type Attention, type Json, type RoutineDetail, type Visit } from "./api.ts";
 import { OpenButton } from "./inspect.tsx";
 import { duration } from "./names.ts";
 import { to } from "./route.ts";
-import { contractOf, fieldHistory, pathStops, startedChildren, type FieldStep, type Stop } from "./story.ts";
+import { contractOf, fieldHistory, pathStops, type FieldStep } from "./story.ts";
 import { Card, useLive } from "./ui.tsx";
 import { Value } from "./value.tsx";
-import { Came, Child, VisitCard, type StoryCtx } from "./visitcard.tsx";
+import { VisitCard, type StoryCtx } from "./visitcard.tsx";
 import { waitLabel } from "./waits.ts";
 
 /**
- * The routine's run as a story, the default view of its page: where it went
- * (the path), where it is and what it waits on (now), each visit as a card, and
- * where each data field's value came from.
+ * The routine's run as a story: each visit as a card (the Timeline tab), what
+ * the current visit waits on in words, and where each data field's value came
+ * from (the Data tab).
  */
-
-export function PathStrip({ stops, title, jump, failed }: { stops: Stop[]; title: (s: string) => string; jump: (visit: number) => void; failed: boolean }) {
-  const strip = useRef<HTMLOListElement>(null);
-  useEffect(() => {
-    const el = strip.current;
-    if (el) el.scrollLeft = el.scrollWidth;
-  }, [stops.length]);
-  return (
-    <ol ref={strip} className="story-path" aria-label="the states it went through">
-      {stops.map((s, i) => (
-        <li key={s.visit}>
-          {i > 0 && <span className={`story-arrow ${s.again ? "text-warn" : ""}`}>{s.again ? "↺" : "→"}</span>}
-          <button
-            className={`story-stop ${s.current ? (failed ? "story-stop-failed" : "story-stop-current") : ""}`}
-            onClick={() => jump(s.visit)}
-            title={`visit #${String(s.visit)}${s.nth > 1 ? `, ${String(s.nth)} times here` : ""}`}
-          >
-            {title(s.state)}
-            {s.nth > 1 && <sup className="text-warn"> ×{s.nth}</sup>}
-          </button>
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 const str = (v: Json, k: string): string => {
   const x = v && typeof v === "object" && !Array.isArray(v) ? v[k] : undefined;
@@ -46,7 +21,7 @@ const str = (v: Json, k: string): string => {
 };
 
 /** One thing the current visit waits on, in a sentence, with where to act on it. */
-function Waiting({ w, d, attention }: { w: Visit["waits"][number]; d: RoutineDetail; attention: Attention | undefined }) {
+export function Waiting({ w, d, attention }: { w: Visit["waits"][number]; d: RoutineDetail; attention: Attention | undefined }) {
   const title = (s: string) => d.workflow?.states.find((x) => x.name === s)?.title ?? s;
   if (attention) {
     const href = attention.kind === "input" ? to(`/answer/${attention.id}`) : attention.kind === "review" ? to(`/review/${attention.id}`) : null;
@@ -109,50 +84,8 @@ function Waiting({ w, d, attention }: { w: Visit["waits"][number]; d: RoutineDet
   );
 }
 
-/** Where the routine is and why, in plain words. */
-export function Now({ d, v, c }: { d: RoutineDetail; v: Visit | undefined; c: StoryCtx }) {
-  const r = d.routine;
-  const pending = v?.waits.filter((w) => w.status === "pending" && !w.key.startsWith("__on/")) ?? [];
-  const lead =
-    r.status === "done" ? "Finished in" : r.status === "cancelled" ? "Cancelled in" : r.status === "failed" ? "Failed in" : pending.length ? "Stopped in" : "Working in";
-  const since = v ? (v.leftAt ?? v.endedAt ?? Date.now()) - v.enteredAt : null;
-  return (
-    <div className={`story-now ${r.status === "failed" ? "story-now-bad" : pending.some((w) => d.attention.some((a) => a.waitId === w.id && a.status === "open")) ? "story-now-warn" : ""}`}>
-      <div className="text-base">
-        {lead} <strong>{r.stateTitle}</strong>
-        {since !== null && r.status !== "done" && r.status !== "cancelled" && <span className="text-muted"> for {duration(since)}</span>}
-        {progressText(r.progress) && <span className="progress-tag ml-2">{progressText(r.progress)}</span>}
-      </div>
-      {v && (
-        <div className="text-sm">
-          <span className="text-muted">Why here: </span>
-          <Came v={v} c={c} />
-        </div>
-      )}
-      {r.status === "failed" && r.error && <pre className="error text-xs">{r.error}</pre>}
-      {v && startedChildren(v).length > 0 && (
-        <div className="text-sm">
-          <span className="text-muted">Started here:</span>
-          <ul className="story-list mt-1">
-            {startedChildren(v).map((id) => (
-              <Child key={id} id={id} c={c} v={v} />
-            ))}
-          </ul>
-        </div>
-      )}
-      {pending.length > 0 && (
-        <ul className="story-list text-sm">
-          {pending.map((w) => (
-            <Waiting key={w.id} w={w} d={d} attention={d.attention.find((a) => a.waitId === w.id && a.status === "open")} />
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 /** Every field of the data now, with the visit that last wrote it, and its whole trail on demand. */
-function Origins({ data, history, c }: { data: Json; history: Map<string, FieldStep[]>; c: StoryCtx }) {
+export function Origins({ data, history, c }: { data: Json; history: Map<string, FieldStep[]>; c: StoryCtx }) {
   const [open, setOpen] = useState<string | null>(null);
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const fields = Object.entries(data);
@@ -221,36 +154,36 @@ export function useStory(d: RoutineDetail, jump: (visit: number) => void) {
   return { list, loaded: visits.data !== undefined, error: visits.error, c, stops: pathStops(list), current: list.find((v) => v.current) };
 }
 
-/** `needsYou`: the open questions' cards, shown right below where it is now. `goto`: a visit to scroll to once loaded (from the overview). */
-export function Story({ d, needsYou, goto }: { d: RoutineDetail; needsYou: ReactNode; goto?: number | null }) {
-  const r = d.routine;
+export type StoryState = ReturnType<typeof useStory>;
+
+/**
+ * Each visit as a card, oldest first (the Timeline tab, under where the time
+ * went). `goto`: a visit to scroll to once loaded (from a station of the
+ * path, or a link to one visit).
+ */
+export function Story({ story, needsYou, goto }: { story: StoryState; needsYou: ReactNode; goto?: number | null }) {
   const [flash, setFlash] = useState<number | null>(null);
   const jump = (visit: number) => {
     document.getElementById(`visit-${String(visit)}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
     setFlash(visit);
     setTimeout(() => setFlash((f) => (f === visit ? null : f)), 1600);
   };
-  const { list, loaded, error, c, stops, current } = useStory(d, jump);
+  const { list, loaded, c, stops } = story;
   useEffect(() => {
-    // From the overview, or a link to one visit (`…/routines/<id>?view=story&visit=4`, an ask's source).
+    // From a station on the path, or a link to one visit (`…/routines/<id>?view=timeline&visit=4`, an ask's source).
     const linked = Number(new URLSearchParams(location.hash.split("?")[1] ?? "").get("visit"));
     const to = goto ?? (Number.isInteger(linked) && linked > 0 ? linked : null);
     if (loaded && to) requestAnimationFrame(() => jump(to));
     // Only when asked to go somewhere, or once the visits arrive.
   }, [loaded, goto]);
-  if (error) return <p className="error">{error}</p>;
-  if (!loaded) return <p className="muted">Loading the story…</p>;
   return (
     <>
-      <PathStrip stops={stops} title={(s) => c.title(s)} jump={jump} failed={r.status === "failed"} />
-      <Now d={d} v={current} c={c} />
       {needsYou}
       <div className="story-visits">
         {list.map((v, i) => (
-          <VisitCard key={v.visit} v={v} c={c} nth={stops[i]?.nth ?? 1} flash={flash === v.visit} />
+          <VisitCard key={v.visit} v={v} c={{ ...c, jump }} nth={stops[i]?.nth ?? 1} flash={flash === v.visit} />
         ))}
       </div>
-      <Origins data={r.data} history={c.history} c={c} />
     </>
   );
 }
