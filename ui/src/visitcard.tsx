@@ -215,10 +215,24 @@ function FieldTrail({ steps, c, here }: { steps: FieldStep[]; c: StoryCtx; here:
 function Changed({ v, c }: { v: Visit; c: StoryCtx }) {
   const changes = visitChanges(v, c.now);
   const [trail, setTrail] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   if (changes === null) return <span className="text-muted">The data was not kept for this visit.</span>;
   if (changes.length === 0) return <span className="text-muted">No data changed.</span>;
+  // Closed, the fields it wrote as one chip with their names; open, each with its value and history.
+  if (!open)
+    return (
+      <button type="button" className="fields-chip" aria-expanded={false} onClick={() => setOpen(true)} title={changes.map((ch) => `${ch.key} (${ch.kind === "added" ? "set" : ch.kind})`).join("\n")}>
+        {changes.length} {changes.length === 1 ? "field" : "fields"} changed
+        <span className="muted"> · {changes.slice(0, 4).map((ch) => ch.key).join(", ")}{changes.length > 4 ? ", …" : ""}</span>
+      </button>
+    );
   return (
     <ul className="story-changes">
+      <li>
+        <button type="button" className="linkish text-xs" aria-expanded onClick={() => setOpen(false)}>
+          hide the {changes.length} {changes.length === 1 ? "field" : "fields"}
+        </button>
+      </li>
       {changes.map((ch) => (
         <li key={ch.key}>
           <div className="flex flex-wrap items-baseline gap-x-2">

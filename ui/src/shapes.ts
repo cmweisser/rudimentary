@@ -23,6 +23,8 @@ export interface Session {
   attentionAt: number | null;
   attachHint: string | null;
   startedAt: number;
+  /** When it last changed: for an ended session, about when it ended. */
+  updatedAt: number;
   profile: string;
   /** What ran ("default": the harness's own); null until the runner says. */
   model: string | null;

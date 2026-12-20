@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Json, Session, Visit } from "../ui/src/shapes.ts";
-import { agentRuns, asked, fieldHistory, pathStops, reasonText, startedChildren, visitChanges } from "../ui/src/story.ts";
+import { agentRuns, asked, fieldHistory, foldPath, heldBy, pathStops, reasonText, startedChildren, visitChanges } from "../ui/src/story.ts";
 
 function visit(n: number, state: string, o: Partial<Visit> = {}): Visit {
   return {
@@ -11,7 +11,7 @@ function visit(n: number, state: string, o: Partial<Visit> = {}): Visit {
 }
 
 const session = (id: string, at: number, tags: Record<string, string> = {}): Session =>
-  ({ id, routineId: "r", runner: "ais", description: `desc ${id}`, mode: "batch", status: "ended", exitCode: 0, attention: null, attentionAt: null, attachHint: null, startedAt: at, profile: "p", model: null, modelRequested: null, forkOf: null, resumes: null, tags, usage: null });
+  ({ id, routineId: "r", runner: "ais", description: `desc ${id}`, mode: "batch", status: "ended", exitCode: 0, attention: null, attentionAt: null, attachHint: null, startedAt: at, updatedAt: at, profile: "p", model: null, modelRequested: null, forkOf: null, resumes: null, tags, usage: null });
 
 const signal = (id: string, key: string, data: Json) => ({
   id, key, kind: "event", topic: "routine.signal", spec: null, status: "resolved", progress: null, createdAt: 0, resolvedAt: 1,
@@ -78,5 +78,33 @@ describe("the story view's derivations", () => {
     });
     expect(asked(v)).toMatchObject([{ decision: "yes", comment: "fine", by: "api:me" }]);
     expect(startedChildren(v)).toEqual(["child1"]);
+  });
+});
+
+describe("the path, folded", () => {
+  const stops = (states: string[]) => states.map((state, i) => ({ visit: i + 1, state, nth: 1, current: i === states.length - 1, again: false }));
+  const shape = (states: string[]) => foldPath(stops(states)).map((p) => (p.kind === "stop" ? p.stop.state : `(${p.states.join(" ")})x${String(p.rounds)}`));
+
+  it("folds a run of states that repeats back to back into one loop", () => {
+    expect(shape(["fetch", "ci", "conflicts", "tests", "ci", "conflicts", "tests", "ci", "conflicts", "tests", "review", "verdict"])).toEqual(["fetch", "(ci conflicts tests)x3", "review", "verdict"]);
+  });
+
+  it("keeps a path without returns as it is", () => {
+    expect(shape(["plan", "review", "implement"])).toEqual(["plan", "review", "implement"]);
+  });
+
+  it("folds rounds that differ, and counts the rounds by the most-visited state", () => {
+    expect(shape(["fetch", "ci", "tests", "add tests", "push", "fetch", "ci", "tests", "review", "verdict"])).toEqual(["(fetch ci tests add tests push)x2", "review", "verdict"]);
+    expect(shape(["a", "b", "a", "b", "a", "done"])).toEqual(["(a b)x3", "done"]);
+    expect(shape(["pr", "pr", "pr", "merge"])).toEqual(["(pr)x3", "merge"]);
+    expect(shape(["plan", "pr", "merge", "pr", "handoff", "done"])).toEqual(["plan", "(pr merge)x2", "handoff", "done"]);
+  });
+});
+
+describe("who held it", () => {
+  it("splits the time between you, the agents and the rest, you first where they overlap", () => {
+    // 0..100: you 10..30 and 25..40; agents 20..50 and 90..95.
+    expect(heldBy([[10, 30], [25, 40]], [[20, 50], [90, 95]], 0, 100)).toEqual({ you: 30, agents: 15, other: 55 });
+    expect(heldBy([[-5, 5]], [], 0, 10)).toEqual({ you: 5, agents: 0, other: 5 });
   });
 });
