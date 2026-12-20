@@ -5,7 +5,7 @@ import { CONTROL, JsonForm } from "./forms.tsx";
 import { SchemaView } from "./schema.tsx";
 import { WorkflowMap } from "./workflowmap.tsx";
 import { CompareVersions } from "./contractdiff.tsx";
-import { AskLink } from "./ask.tsx";
+import { AskLink } from "./asklink.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
 import { currentSpace, spaceParam, to, toSpace } from "./route.ts";
 import { SpaceTag, useSpaces } from "./space.tsx";

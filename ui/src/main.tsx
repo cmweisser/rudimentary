@@ -1,44 +1,38 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { JsonCode, Md } from "./rich.tsx";
-import { waitLabel } from "./waits.ts";
-import { decisionCard } from "./decisions.ts";
-import { DecisionView } from "./decide.tsx";
 import {
   api,
   type About,
-  type Attention,
   type Build,
-  type JobsView,
   type Json,
-  type JsonSchema,
-  type Overview,
   type Pool,
-  type ReviewSpec,
   type Routine,
   type RoutineDetail,
   progressText,
   type Session,
   type SpacesView,
 } from "./api.ts";
-import { AskLink, AskPage, AskThread, useAskEnabled } from "./ask.tsx";
+import { AskPage, AskPalette, AskThread } from "./ask.tsx";
+import { AskLink, useAskEnabled } from "./asklink.tsx";
+import { AnswerRoute, AttentionRow, InputForm, ReviewRoute } from "./attention.tsx";
+import { Icon, type IconName } from "./glyph.tsx";
+import { inView, NowPage } from "./now.tsx";
+import { RoutineTable } from "./routinetable.tsx";
 import { ChangePanel } from "./change.tsx";
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
-import { answerKey, clearDraft, pruneAnswerDrafts } from "./drafts.ts";
-import { JsonForm } from "./forms.tsx";
 import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
 import { Overview as RoutineOverview } from "./overview.tsx";
 import { Story } from "./storyview.tsx";
 import { PoolsTable } from "./pools.tsx";
-import { ReviewPage } from "./review.tsx";
 import { SchemaView } from "./schema.tsx";
-import { ago, Badge, Card, Copy, copyText, Disclosure, FoldCard, Menu, StateBadge, useAction, useLive } from "./ui.tsx";
+import { ago, Badge, Card, copyText, Disclosure, FoldCard, Menu, useAction, useLive } from "./ui.tsx";
 import "@fontsource-variable/inter";
 import "./style.css";
 import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
-import { SpaceHead, SpaceSwitcher, SpaceTag, SpacesContext, SpacesTable, spaceColor, spaceStyle } from "./space.tsx";
+import { SpaceHead, SpaceSwitcher, SpaceTag, SpacesContext, spaceColor, spaceStyle } from "./space.tsx";
 
 /* ------------------------------------------------------------ plumbing */
 
@@ -53,456 +47,7 @@ function useRoute(): string[] {
   return route;
 }
 
-/* ---------------------------------------------------------- components */
-
-/** An attention item's title: a link to its routine when it has one. */
-function Title({ text, routineId }: { text: string; routineId: string | undefined }) {
-  return <strong>{routineId ? <a className="title-link" href={to(`/routines/${routineId}`)}>{text}</a> : text}</strong>;
-}
-
-function ApprovalItem({ item }: { item: Attention }) {
-  const card = decisionCard(item.spec);
-  return card ? (
-    <article className="attention">
-      <Head item={item} kind="approval" label="decide" />
-      <DecisionView card={card} itemId={item.id} routineId={item.routineId} />
-    </article>
-  ) : (
-    <PlainApproval item={item} />
-  );
-}
-
-/** An approval without a card (`wait.approval`): its body, and its options as buttons. */
-function PlainApproval({ item }: { item: Attention }) {
-  const [comment, setComment] = useState("");
-  const [run, error, busy] = useAction();
-  return (
-    <article className="attention">
-      <div className="attention-head">
-        <span className="kind kind-approval">review</span>
-        <SpaceTag space={item.routine?.space} />
-        <Title text={item.title} routineId={item.routine?.id} />
-        {item.routine && (
-          <a className="muted" href={to(`/routines/${item.routine.id}`)}>
-            {item.routine.workflow} · {ago(item.createdAt)}
-          </a>
-        )}
-      </div>
-      {item.body && (
-        <div className="markdown">
-          <Md>{item.body}</Md>
-        </div>
-      )}
-      <textarea placeholder="Comment (optional): passed back to the workflow" value={comment} onChange={(e) => setComment(e.target.value)} rows={2} />
-      <div className="row">
-        {item.options.map((o) => (
-          <button key={o} disabled={busy} className={o.startsWith("approve") ? "primary" : ""} onClick={() => run(() => api(`/api/attention/${item.id}/resolve`, { decision: o, comment }))}>
-            {o}
-          </button>
-        ))}
-        {error && <span className="error">{error}</span>}
-      </div>
-    </article>
-  );
-}
-
-function Head({ item, kind, label }: { item: Attention; kind: string; label: string }) {
-  return (
-    <div className="attention-head">
-      <span className={`kind kind-${kind}`}>{label}</span>
-      <SpaceTag space={item.routine?.space} />
-      <Title text={item.title} routineId={item.routine?.id} />
-      {item.routine && (
-        <a className="muted" href={to(`/routines/${item.routine.id}`)}>
-          {item.routine.title} · {ago(item.createdAt)}
-        </a>
-      )}
-    </div>
-  );
-}
-
-/** The questions themselves, with the context they came with: on the answer page and the routine's page. */
-function InputForm({ item, onDone, pad = true }: { item: Attention; onDone?: () => void; pad?: boolean }) {
-  const [run, error, busy] = useAction();
-  const spec = (item.spec ?? {}) as { schema?: JsonSchema; initial?: Json };
-  return (
-    <>
-      <JsonForm
-        schema={spec.schema ?? {}}
-        numbered
-        pad={pad}
-        {...(spec.initial === undefined || spec.initial === null ? {} : { initial: spec.initial })}
-        submit="send answers"
-        busy={busy}
-        storageKey={answerKey(item.id)}
-        onSubmit={(values) =>
-          run(async () => {
-            await api(`/api/attention/${item.id}/resolve`, { values });
-            // Only once the answers are in: a failed send keeps them for another try.
-            clearDraft(answerKey(item.id));
-            onDone?.();
-          })
-        }
-      />
-      {error && <p className="error">{error}</p>}
-    </>
-  );
-}
-
-function questionCount(item: Attention): number {
-  const spec = (item.spec ?? {}) as { schema?: JsonSchema };
-  return Object.keys(spec.schema?.properties ?? {}).length;
-}
-
-/** On the dashboard: one line saying what is asked, and a way to the page that asks it. */
-function InputItem({ item }: { item: Attention }) {
-  const n = questionCount(item);
-  // The first line of prose: not a heading, a bare link or a link line like "[url](url) · round 1".
-  const firstLine =
-    item.body
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l && !/^(#|https?:\/\/|\[|[-*] )/.test(l))
-      ?.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") ?? "";
-  return (
-    <article className="attention">
-      <Head item={item} kind="approval" label="questions" />
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <span className="min-w-0 flex-1 basis-60 text-sm text-muted [overflow-wrap:anywhere] line-clamp-2">{firstLine.replace(/[*_`]/g, "")}</span>
-        <a className="button primary shrink-0" href={to(`/answer/${item.id}`)}>
-          answer {n} question{n === 1 ? "" : "s"}
-        </a>
-      </div>
-    </article>
-  );
-}
-
-/** Where questions are answered: the context beside (or above) the form. */
-function AnswerRoute({ id }: { id: string }) {
-  const { data, error } = useLive<Overview["attention"]>("/api/attention");
-  const [item, setItem] = useState<Attention | null>(null);
-  const [sent, setSent] = useState(false);
-  // On a phone the context would push the questions off screen: start it closed there.
-  const [contextOpen] = useState(() => typeof matchMedia !== "function" || matchMedia("(min-width: 1024px)").matches);
-  const found = data?.items.find((i) => i.id === id);
-  // Hold the item while answering, so a refresh does not reset the form.
-  useEffect(() => {
-    if (found && !item) setItem(found);
-  }, [found, item]);
-  // Unscoped, this is every open item: saved answers for anything else are stale.
-  useEffect(() => {
-    if (data) pruneAnswerDrafts(data.items.map((i) => i.id));
-  }, [data]);
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  if (sent)
-    return (
-      <p className="pad">
-        Answers sent. <a href={to("/")}>Back to the dashboard</a>
-      </p>
-    );
-  if (!item)
-    return (
-      <p className="pad">
-        These questions have been answered or withdrawn. <a href={to("/")}>Back to the dashboard</a>
-      </p>
-    );
-  const n = questionCount(item);
-  return (
-    <>
-      <div className="page-head">
-        <a href={to("/")} className="muted">
-          ← dashboard
-        </a>
-        <h1>{item.title}</h1>
-        {item.routine && (
-          <div className="text-sm text-muted">
-            <a href={to(`/routines/${item.routine.id}`)}>{item.routine.title}</a> · {item.routine.workflow} · asked {ago(item.createdAt)}
-          </div>
-        )}
-      </div>
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-        {item.body && (
-          <section className="card lg:sticky lg:top-16">
-            <details open={contextOpen} className="group">
-              <summary className="flex cursor-pointer list-none items-center justify-between border-b border-line px-3.5 py-2.5 text-sm font-semibold">
-                Context
-                <span className="text-xs font-normal text-muted group-open:hidden">show</span>
-                <span className="hidden text-xs font-normal text-muted group-open:inline">hide</span>
-              </summary>
-              <div className="markdown m-3 max-h-[70vh] lg:max-h-[calc(100vh-9rem)]">
-                <Md>{item.body}</Md>
-              </div>
-            </details>
-          </section>
-        )}
-        <Card title={`${String(n)} question${n === 1 ? "" : "s"}`}>
-          <InputForm item={item} onDone={() => setSent(true)} />
-        </Card>
-      </div>
-    </>
-  );
-}
-
-function ReviewItem({ item }: { item: Attention }) {
-  const spec = item.spec as unknown as ReviewSpec;
-  const prev = spec.previous;
-  const answered = prev?.replies.length ?? 0;
-  const asked = prev?.review?.threads.length ?? 0;
-  return (
-    <article className="attention">
-      <Head item={item} kind="approval" label="review" />
-      <div className="row">
-        <span>
-          {spec.document} <strong>v{spec.version}</strong>, {item.body.split("\n").length} lines
-          {prev && (
-            <span className="muted">
-              {" "}
-              · round {spec.version} · {answered} of {asked} earlier comments answered
-            </span>
-          )}
-        </span>
-        <span className="spacer" />
-        <a className="button primary" href={to(`/review/${item.id}`)}>
-          open review
-        </a>
-      </div>
-    </article>
-  );
-}
-
-function AttentionView({ item }: { item: Attention }) {
-  switch (item.kind) {
-    case "approval":
-      return <ApprovalItem item={item} />;
-    case "input":
-      return <InputItem item={item} />;
-    case "review":
-      return <ReviewItem item={item} />;
-    case "failure":
-      return <FailureItem item={item} />;
-  }
-}
-
-function ReviewRoute({ id }: { id: string }) {
-  const { data, error } = useLive<Overview["attention"]>("/api/attention");
-  const [item, setItem] = useState<Attention | null>(null);
-  const found = data?.items.find((i) => i.id === id);
-  // Keep the page stable while the reviewer works: take the item once, not on every refresh.
-  useEffect(() => {
-    if (found && !item) setItem(found);
-  }, [found, item]);
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  if (!item) return <p className="pad">This review has been answered or withdrawn. <a href={to("/")}>Back to the dashboard</a></p>;
-  return <ReviewPage item={item} />;
-}
-
-function FailureItem({ item }: { item: Attention }) {
-  const [run, error, busy] = useAction();
-  const id = item.routineId ?? "";
-  return (
-    <article className="attention">
-      <div className="attention-head">
-        <span className="kind kind-failure">failed</span>
-        <SpaceTag space={item.routine?.space} />
-        <Title text={item.title} routineId={item.routineId ?? undefined} />
-        <a className="muted" href={to(`/routines/${id}`)}>
-          open · {ago(item.createdAt)}
-        </a>
-      </div>
-      <div className="markdown">
-        <Md>{item.body}</Md>
-      </div>
-      <div className="row">
-        <button disabled={busy} className="primary" onClick={() => run(() => api(`/api/routines/${id}/retry`, {}))}>
-          retry
-        </button>
-        <button
-          disabled={busy}
-          title="enter the state anew: a new visit, nothing reused, its agents start afresh (retry keeps the visit's steps, so a failed agent session is the same one again)"
-          onClick={() => run(() => api(`/api/routines/${id}/rerun`, {}))}
-        >
-          run again from scratch
-        </button>
-        <button disabled={busy} onClick={() => run(() => api(`/api/routines/${id}/cancel`, {}))}>
-          cancel routine
-        </button>
-        {error && <span className="error">{error}</span>}
-      </div>
-    </article>
-  );
-}
-
-function SessionItem({ s }: { s: Session & { routine: Routine | null } }) {
-  return (
-    <article className="attention">
-      <div className="attention-head">
-        <span className="kind kind-session">agent</span>
-        <SpaceTag space={s.routine?.space} />
-        <Title text={s.attention ?? ""} routineId={s.routine?.id} />
-        {s.routine && (
-          <a className="muted" href={to(`/routines/${s.routine.id}`)}>
-            {s.routine.title} · {ago(s.attentionAt)}
-          </a>
-        )}
-      </div>
-      <div className="row">
-        <span className="muted">{s.description} — switch to it:</span>
-        {s.attachHint && <Copy text={s.attachHint} />}
-      </div>
-    </article>
-  );
-}
-
-function RoutineTable({ routines }: { routines: Routine[] }) {
-  if (routines.length === 0) return <p className="muted pad">Nothing here.</p>;
-  return (
-    <table className="stack">
-      <thead>
-        <tr>
-          <th>Routine</th>
-          <th>Workflow</th>
-          <th>State</th>
-          <th>Waiting on</th>
-          <th>Updated</th>
-        </tr>
-      </thead>
-      <tbody>
-        {routines.map((r) => (
-          <tr key={r.id} onClick={() => (location.hash = to(`/routines/${r.id}`))} className="clickable">
-            <td>
-              <div className="title">
-                <SpaceTag space={r.space} /> {r.title}
-              </div>
-              <div className="muted mono small">
-                {r.id}
-                {r.key ? ` · ${r.key}` : ""}
-              </div>
-            </td>
-            <td data-label="workflow">{r.workflow}</td>
-            <td>
-              <Badge status={r.status} /> <StateBadge name={r.state} title={r.stateTitle} />
-              {progressText(r.progress) && <div><span className="progress-tag">{progressText(r.progress)}</span></div>}
-              {r.error && <div className="error small">{r.error}</div>}
-            </td>
-            <td className="small" data-label="waiting on">
-              {r.waiting.map((w) => waitLabel(w)).join(", ") || (r.status !== "active" ? "—" : r.error ? `retrying (attempt ${r.attempts + 1})` : "working")}
-              {r.sessions.length > 0 && <div className="muted">{r.sessions.length} agent session(s)</div>}
-            </td>
-            <td className="muted small" data-label="updated">
-              {ago(r.updatedAt)}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
 /* --------------------------------------------------------------- pages */
-
-/** A pool that matters right now: something waits for it, or it is used up. */
-function busy(p: Pool): boolean {
-  const full = (used: number, of: number | null) => of !== null && used >= of;
-  return p.queued.length > 0 || full(p.held.length, p.effective.limit) || full(p.lastHour, p.effective.perHour) || full(p.lastDay, p.effective.perDay);
-}
-
-/** Only what is going on now: what needs you, what runs, and what is stuck or broken. */
-/**
- * In a space, what is the space's and what is shared (global); across all
- * spaces, everything. Pools, jobs and triggers are filtered here, routines
- * and events by the API.
- */
-function inView(x: { space: string | null }): boolean {
-  const s = currentSpace();
-  return s === undefined || x.space === null || x.space === (s === "global" ? null : s);
-}
-
-function Dashboard({ spaces }: { spaces: SpacesView | undefined }) {
-  const { data, error } = useLive<Overview>(`/api/overview${spaceParam("?")}`);
-  const pools = useLive<Pool[]>("/api/pools");
-  const jobs = useLive<JobsView>("/api/jobs");
-  if (error) return <p className="error">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  // Across several spaces the overview shows each space's state, not a mixed list of everyone's routines.
-  const overview = spaces !== undefined && spaces.spaces.length > 0 && currentSpace() === undefined ? spaces : undefined;
-  const { items, sessions } = data.attention;
-  const count = items.length + sessions.length;
-  const order = ["review", "input", "approval"];
-  const tight = pools.data?.filter(inView).filter(busy) ?? [];
-  const broken = [
-    ...(jobs.data?.jobs.filter(inView).filter((j) => j.lastError).map((j) => ({ what: `job ${j.local}`, space: j.space, error: j.lastError ?? "", at: j.lastAt })) ?? []),
-    ...(jobs.data?.triggers.filter(inView).filter((t) => t.lastError).map((t) => ({ what: `trigger ${t.local}`, space: t.space, error: t.lastError ?? "", at: t.lastAt })) ?? []),
-  ];
-  const dayAgo = Date.now() - 86_400_000;
-  const finishedToday = data.recent.filter((r) => r.updatedAt >= dayAgo).length;
-  const nextPoll = jobs.data?.jobs.map((j) => j.nextAt).filter((n): n is number => n !== null).sort((a, b) => a - b)[0] ?? null;
-  return (
-    <>
-      <div className="strip small">
-        <span>
-          <strong>{data.active.filter((r) => r.status === "active").length}</strong> running
-        </span>
-        {data.active.some((r) => r.status === "failed") && (
-          <span className="error">
-            <strong>{data.active.filter((r) => r.status === "failed").length}</strong> failed
-          </span>
-        )}
-        {overview && (
-          <span>
-            in <strong>{overview.spaces.length}</strong> space{overview.spaces.length === 1 ? "" : "s"}
-          </span>
-        )}
-        <a href={to("/routines")}>
-          <strong>{finishedToday}</strong> finished in 24h
-        </a>
-        {nextPoll !== null && (
-          <a href={to("/jobs")}>next job run {ago(nextPoll)}</a>
-        )}
-      </div>
-      <Card title={<>Needs you {count > 0 && <span className="count">{count}</span>}</>}>
-        {count === 0 && <p className="muted pad">Nothing is waiting for you.</p>}
-        {items
-          .filter((i) => i.kind !== "failure")
-          .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.createdAt - b.createdAt)
-          .map((i) => (
-            <AttentionView key={i.id} item={i} />
-          ))}
-        {sessions.map((s) => <SessionItem key={s.id} s={s} />)}
-        {items.filter((i) => i.kind === "failure").map((i) => <FailureItem key={i.id} item={i} />)}
-      </Card>
-      {overview ? (
-        <Card title="Spaces" right={<span className="muted small">pick one to see its routines</span>}>
-          <SpacesTable view={overview} />
-        </Card>
-      ) : (
-        <Card title="Running now">
-          <RoutineTable routines={data.active} />
-        </Card>
-      )}
-      {broken.length > 0 && (
-        <Card title="Failing jobs and triggers" right={<a href={to("/jobs")} className="small">all jobs</a>}>
-          {broken.map((b) => (
-            <div key={b.what} className="item">
-              <div className="item-head">
-                <SpaceTag space={b.space} always={b.space !== null} />
-                <strong>{b.what}</strong>
-                <span className="muted small">{ago(b.at)}</span>
-              </div>
-              <div className="error small">{b.error}</div>
-            </div>
-          ))}
-        </Card>
-      )}
-      {tight.length > 0 && (
-        <Card title="Capacity: full or queued" right={<a href={to("/capacity")} className="small">all pools</a>}>
-          <PoolsTable pools={tight} reload={pools.reload} />
-        </Card>
-      )}
-    </>
-  );
-}
 
 function RoutinesPage() {
   const active = useLive<Routine[]>(`/api/routines?status=active,failed${spaceParam("&")}`);
@@ -624,26 +169,31 @@ function RoutinePage({ id }: { id: string }) {
   const titles = new Map(data.workflow?.states.map((x) => [x.name, x.title]));
   const stateTitle = (x: string | null) => (x === null ? "—" : (titles.get(x) ?? x));
   const open = data.attention.filter((a) => a.status === "open");
-  const needsYou = open.map((a, i) => (
-    <Card key={a.id} title="Needs you" {...(i === 0 ? { id: "needs-you" } : {})}>
-      {a.kind === "input" ? (
-        <article className="attention">
-          <Head item={{ ...a, routine: r }} kind="approval" label="questions" />
-          {a.body && (
-            <details className="text-sm">
-              <summary className="cursor-pointer text-muted">context</summary>
-              <div className="markdown mt-2">
-                <Md>{a.body}</Md>
-              </div>
-            </details>
-          )}
-          <InputForm item={{ ...a, routine: r }} pad={false} />
-        </article>
-      ) : (
-        <AttentionView item={{ ...a, routine: r }} />
+  const needsYou = open.length > 0 && (
+    <section className="card" id="needs-you">
+      <header>
+        <h2>Needs you</h2>
+      </header>
+      {open.map((a) =>
+        a.kind === "input" ? (
+          <div key={a.id} className="needs-input">
+            <AttentionRow item={{ ...a, routine: r }} bare />
+            {a.body && (
+              <details className="text-sm px-3.5">
+                <summary className="cursor-pointer text-muted">context</summary>
+                <div className="markdown mt-2">
+                  <Md>{a.body}</Md>
+                </div>
+              </details>
+            )}
+            <InputForm item={{ ...a, routine: r }} />
+          </div>
+        ) : (
+          <AttentionRow key={a.id} item={{ ...a, routine: r }} open={a.kind !== "review"} />
+        ),
       )}
-    </Card>
-  ));
+    </section>
+  );
   return (
     <InspectProvider routineId={r.id} sessions={data.sessions} stateTitle={stateTitle}>
       <div className="page-head">
@@ -795,39 +345,99 @@ function Running() {
   );
 }
 
+/** The pages under System: the machinery you look at when something seems wrong. */
+const SYSTEM: [string, string][] = [
+  ["jobs", "Jobs & triggers"],
+  ["capacity", "Capacity"],
+  ["topics", "Topics"],
+  ["events", "Events"],
+];
+const SYSTEM_PAGES = new Set(["system", ...SYSTEM.map(([p]) => p)]);
+
+/** What needs you where you are: in a space its own count, across spaces all of them. */
+function needsCount(spaces: SpacesView | undefined): number {
+  if (!spaces) return 0;
+  const current = currentSpace();
+  if (current === "global") return spaces.global.attention;
+  if (current !== undefined) return spaces.spaces.find((x) => x.name === current)?.attention ?? 0;
+  return spaces.spaces.reduce((n, x) => n + x.attention, spaces.global.attention);
+}
+
+/** The tabs under System, and (on a phone, where the top bar has no room) the commits the server runs. */
+function SystemTabs({ page }: { page: string }) {
+  const on = page === "system" ? "jobs" : page;
+  return (
+    <div className="subtabs">
+      <div className="subtabs-list" role="tablist" aria-label="system">
+        {SYSTEM.map(([p, label]) => (
+          <a key={p} role="tab" aria-selected={on === p} href={to(`/${p}`)} className={on === p ? "on" : ""}>
+            {label}
+          </a>
+        ))}
+      </div>
+      <span className="subtabs-running">
+        <Running />
+      </span>
+    </div>
+  );
+}
+
 function App() {
   const route = useRoute();
-  const [, page, arg] = route;
+  const [, page = "", arg] = route;
   const spaces = useLive<SpacesView>("/api/spaces").data;
   const current = currentSpace();
   const configured = spaces?.spaces.find((x) => x.name === current);
   const tint = current === undefined ? undefined : spaceColor(current, configured?.color);
   const askEnabled = useAskEnabled();
-  const nav = [
-    ["", "Now"],
-    ["routines", "Routines"],
-    ["workflows", "Workflows"],
-    ["jobs", "Jobs & triggers"],
-    ["topics", "Topics"],
-    ["events", "Events"],
-    ["capacity", "Capacity"],
-    ...(askEnabled ? ([["ask", "Ask"]] as const) : []),
-  ] as const;
+  const [asking, setAsking] = useState(false);
+  const needs = needsCount(spaces);
+  useEffect(() => {
+    if (!askEnabled) return;
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setAsking((a) => !a);
+      }
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [askEnabled]);
+  const section = page === "" ? "" : SYSTEM_PAGES.has(page) ? "system" : page === "review" || page === "answer" ? "" : page;
+  const nav: [string, string, IconName][] = [
+    ["", "Now", "inbox"],
+    ["routines", "Routines", "play"],
+    ["workflows", "Workflows", "layers"],
+    ["system", "System", "gauge"],
+  ];
+  const tab = (p: string, label: string, icon: IconName, cls: string) => (
+    <a key={p} href={to(p === "system" ? "/jobs" : `/${p}`)} className={`${cls} ${section === p ? "active" : ""}`} aria-current={section === p ? "page" : undefined}>
+      <Icon name={icon} size={cls === "tabbar-item" ? 20 : 15} />
+      <span>{label}</span>
+      {p === "" && needs > 0 && <span className="count">{needs}</span>}
+    </a>
+  );
   const name = arg ? decodeURIComponent(arg) : undefined;
   return (
     <SpacesContext.Provider value={spaces}>
-      <nav className={tint ? "in-space" : ""} style={tint ? spaceStyle(tint) : undefined}>
+      <nav className={`topbar ${tint ? "in-space" : ""}`} style={tint ? spaceStyle(tint) : undefined}>
         <span className="brand">rudimentary</span>
         {spaces && spaces.spaces.length > 0 && <SpaceSwitcher view={spaces} />}
-        {nav.map(([p, label]) => (
-          <a key={p} href={to(`/${p}`)} className={(page ?? "") === p ? "active" : ""}>
-            {label}
-          </a>
-        ))}
-        <Running />
+        <span className="topbar-tabs">{nav.map(([p, label, icon]) => tab(p, label, icon, "topbar-tab"))}</span>
+        {askEnabled && (
+          <button type="button" className={`ask-button ${page === "ask" ? "on" : ""}`} onClick={() => setAsking(true)} title="Ask an agent about what you are looking at (⌘K / Ctrl+K)">
+            <Icon name="sparkle" size={15} />
+            <span className="ask-label">Ask</span>
+            <kbd>⌘K</kbd>
+          </button>
+        )}
+        <span className="topbar-running">
+          <Running />
+        </span>
       </nav>
       <main>
         <SpaceHead />
+        {SYSTEM_PAGES.has(page) && !(page === "topics" && name) && <SystemTabs page={page} />}
         {page === "routines" && name ? (
           <RoutinePage key={name} id={name} />
         ) : page === "routines" ? (
@@ -846,7 +456,7 @@ function App() {
           <TopicsPage />
         ) : page === "events" ? (
           <EventsPage />
-        ) : page === "jobs" ? (
+        ) : page === "jobs" || page === "system" ? (
           <JobsPage />
         ) : page === "capacity" ? (
           <CapacityPage />
@@ -855,9 +465,19 @@ function App() {
         ) : page === "ask" ? (
           <AskPage />
         ) : (
-          <Dashboard spaces={spaces} />
+          <NowPage spaces={spaces} />
         )}
       </main>
+      <nav className="tabbar" aria-label="sections">
+        {nav.map(([p, label, icon]) => tab(p, label, icon, "tabbar-item"))}
+        {askEnabled && (
+          <button type="button" className={`tabbar-item ${page === "ask" ? "active" : ""}`} onClick={() => setAsking(true)}>
+            <Icon name="sparkle" size={20} />
+            <span>Ask</span>
+          </button>
+        )}
+      </nav>
+      {asking && <AskPalette onClose={() => setAsking(false)} />}
     </SpacesContext.Provider>
   );
 }

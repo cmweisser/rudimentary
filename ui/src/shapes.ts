@@ -164,6 +164,8 @@ export interface Topic {
 export interface Overview {
   active: Routine[];
   recent: Routine[];
+  /** What ended in the last 24 hours: when, and how. Missing from servers older than the dashboard. */
+  finished?: { at: number; status: "done" | "cancelled" }[];
   attention: { items: Attention[]; sessions: (Session & { routine: Routine | null })[] };
   modules: string[];
 }

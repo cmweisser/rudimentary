@@ -4,7 +4,7 @@ import { type Focus, StateCard, StateChip } from "./contract.tsx";
 import { DataFlow } from "./dataflow.tsx";
 import { contractOf, exitNames, fieldFlow, kindLabel, marksFor } from "./flow.ts";
 import { type Highlight, StateMap } from "./statemap.tsx";
-import { AskLink } from "./ask.tsx";
+import { AskLink } from "./asklink.tsx";
 
 /**
  * The workflow page's map, with what it lets you open under it: a state's
