@@ -85,6 +85,14 @@ from the remote's default branch), not by ais, under rudimentary's data
 directory (`~/.rudimentary/worktrees`; `local.worktreeBase` overrides), apart
 from ais's `~/wt`.
 
+**Logins the harness refreshes** (pi's ChatGPT OAuth) cannot be copied in:
+a refresh inside the sandbox would invalidate yours. A profile's `shared`
+links a file in the agent's home to one rudimentary keeps, e.g.
+`~/.config/rudimentary/pi/auth.json`, a login of its own made once with
+`PI_CODING_AGENT_DIR=~/.config/rudimentary/pi pi` and `/login`. Its
+directory is mounted read-write, so pi's lock next to the file works across
+sessions running at once.
+
 **Tokens are only what a profile names.** The sandbox starts with an empty
 environment and no view of `~/.config/gh` or `~/.ssh`; a profile without
 `GH_TOKEN` in its `env` has no GitHub access. The git config in the agent's

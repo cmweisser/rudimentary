@@ -1,6 +1,6 @@
-import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import type { AgentEnvValue, LocalAgentProfile, LocalRunnerConfig } from "../../core/define.ts";
 import type { Json } from "../../core/json.ts";
@@ -300,7 +300,7 @@ export class LocalRunner implements AgentRunner {
   private async mounts(place: Mounts, profile: LocalAgentProfile): Promise<Mounts> {
     const cmd = profile.command && isAbsolute(profile.command) && !/^\/(usr|opt)\//.test(profile.command) ? [profile.command] : [];
     return {
-      rw: await existing(dedupe([...place.rw, ...(profile.rw ?? []).map(expand)])),
+      rw: await existing(dedupe([...place.rw, ...(profile.rw ?? []).map(expand), ...Object.values(profile.shared ?? {}).map((f) => dirname(expand(f)))])),
       ro: await existing(dedupe([...(this.o.agentReads ?? []), ...(profile.ro ?? []).map(expand), ...cmd, ...place.ro])),
     };
   }
@@ -319,6 +319,16 @@ export class LocalRunner implements AgentRunner {
     await rm(skills, { recursive: true, force: true });
     await mkdir(skills, { recursive: true });
     for (const s of profile.skills ?? []) await cp(expand(s), join(skills, basename(expand(s))), { recursive: true, dereference: true });
+    for (const [rel, file] of Object.entries(profile.shared ?? {})) {
+      if (isAbsolute(rel) || rel.split("/").includes("..")) throw new Error(`shared: ${rel} must be a path inside the agent's home`);
+      const target = expand(file);
+      // The file may not exist yet (no login so far): the harness creates it through the link.
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      const at = join(home, rel);
+      await mkdir(dirname(at), { recursive: true });
+      await rm(at, { force: true });
+      await symlink(target, at);
+    }
     if (sandbox) {
       const get = async (k: string) => (await this.o.exec.run(this.o.bin?.git ?? "git", ["config", "--global", k], { timeoutMs: 10_000 })).stdout.trim();
       const [name, email] = await Promise.all([get("user.name"), get("user.email")]);

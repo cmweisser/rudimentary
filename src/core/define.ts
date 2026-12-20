@@ -411,6 +411,15 @@ export interface LocalAgentProfile {
   skills?: string[];
   /** The agent's environment beyond the basics: tokens (`GH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), `PATH`. */
   env?: Record<string, AgentEnvValue>;
+  /**
+   * Files in the agent's home that every session of this profile shares, kept
+   * outside the sessions: path in the home → file on the host, e.g.
+   * `{ ".pi/agent/auth.json": "~/.config/rudimentary/pi/auth.json" }` for a
+   * login of rudimentary's own that the harness refreshes. The home gets a
+   * symlink; the file's directory is made if missing and mounted read-write
+   * (where the harness locks it, and creates the file if it does not exist).
+   */
+  shared?: Record<string, string>;
   /** More paths the sandbox shows read-only, and read-write, at the same paths. */
   ro?: string[];
   rw?: string[];

@@ -118,6 +118,8 @@ describe.skipIf(!can)("local runner, for real", () => {
     mkdirSync(secret);
     writeFileSync(join(secret, "private.txt"), "nope");
     writeFileSync(join(root, "rules.md"), "Be brief.\n");
+    mkdirSync(join(root, "login"));
+    writeFileSync(join(root, "login", "auth.json"), "v1\n");
     // A stand-in for claude: it reports what it can see as claude's stream-json would.
     const fake = join(root, "bin", "fake-claude");
     mkdirSync(join(root, "bin"));
@@ -131,6 +133,7 @@ say "prompt=$prompt args=$*"
 say "home=$HOME rules=$(cat ~/.claude/CLAUDE.md) token=$TOKEN"
 echo agent > alpha/NEW.txt && git -C alpha add NEW.txt && git -C alpha -c user.name=a -c user.email=a@a commit -qm agent && say "committed"
 if echo x > ${repos[0]}/.git/hooks/pre-commit 2>/dev/null; then say "hooks writable"; else say "hooks read-only"; fi
+echo v2 >> ~/.state/auth.json && say "shared written"
 if cat ${secret}/private.txt 2>/dev/null; then say "secret visible"; else say "secret hidden"; fi
 printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0,"usage":{"input_tokens":1,"output_tokens":1}}\\n'
 `,
@@ -141,7 +144,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","tot
       clock: systemClock,
       dir: join(root, "data"),
       worktrees: join(root, "wt"),
-      config: { profiles: { fake: { harness: "claude", command: fake, instructions: [join(root, "rules.md")], env: { TOKEN: { command: ["echo", "t0k"] } } } } },
+      config: { profiles: { fake: { harness: "claude", command: fake, instructions: [join(root, "rules.md")], env: { TOKEN: { command: ["echo", "t0k"] } }, shared: { ".state/auth.json": join(root, "login", "auth.json") } } } },
     });
     const wait = async (ref: Json) => {
       for (let i = 0; i < 100; i++) {
@@ -161,6 +164,8 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","tot
     expect(text).toContain("committed");
     expect(text).toContain("hooks read-only");
     expect(text).toContain("secret hidden");
+    expect(text).toContain("shared written");
+    expect(readFileSync(join(root, "login", "auth.json"), "utf8")).toBe("v1\nv2\n");
     const key = (ref as { key: string }).key;
     expect(execFileSync("git", ["-C", repos[0] ?? "", "log", "--oneline", key]).toString()).toContain("agent");
     expect(existsSync(join(root, "wt", key, "beta", "README.md"))).toBe(true);

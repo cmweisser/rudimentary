@@ -1627,6 +1627,7 @@ local: {
         CLAUDE_CODE_OAUTH_TOKEN: { file: "~/.config/rudimentary/claude-oauth-token" },
         GH_TOKEN: { command: ["gh", "auth", "token"] },
       },
+      shared: { ".pi/agent/auth.json": "~/.config/rudimentary/pi/auth.json" }, // one file all sessions share (a login)
       ro: [], rw: [],                         // more paths the sandbox shows
       memoryMax: "8G", runtimeMax: "2h",      // systemd limits per turn
     },
