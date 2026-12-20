@@ -26,6 +26,10 @@ export interface AgentSpec {
   worktree?: boolean;
   /** Several repositories, one worktree each. */
   repos?: string[];
+  /** Repositories (or any directories) the agent may read but not change. Runners without a sandbox ignore it. */
+  read?: string[];
+  /** The routine's work directory (files its agents write for it); set by the engine, not by workflows. */
+  workDir?: string;
   /**
    * interactive: the session stays open for the human to take over.
    * batch: the prompt runs to its end and the session exits.

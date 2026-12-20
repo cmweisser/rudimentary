@@ -129,6 +129,8 @@ async function start(args: string[]): Promise<number> {
     signalCommand: agentCommand(host, port, tokenFile),
     inspectCommand: inspectCommand(host, port, readTokenFile),
     cliCommand: cliCommand(host, port, tokenFile),
+    // Sandboxed agents run the CLI (to signal, inspect, act): its checkout and the token files, read-only.
+    agentReads: [ROOT, readTokenFile, ...(tokenFile ? [tokenFile] : [])],
   });
   const about = describeRunning(configPath);
   const http = createHttpServer({
@@ -210,6 +212,8 @@ function cliCommand(host: string, port: number, tokenFile?: string): string {
 }
 
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
+/** This checkout (src, node_modules): what running the CLI takes. */
+const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "");
 const shq = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
 /** `RUDIMENTARY_URL=… ` when the server is not at the default address. */

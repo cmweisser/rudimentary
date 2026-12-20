@@ -29,6 +29,8 @@ export interface ChatHarness {
   label?: string;
   /** Model ids or aliases the harness accepts, e.g. "opus"; "default" is the harness's own choice. The first is preselected. */
   models: string[];
+  /** The runner for this one, e.g. "local" (then `profile` names a local agent profile); the chat's runner otherwise. */
+  runner?: string;
 }
 
 export const DEFAULT_HARNESSES: ChatHarness[] = [{ profile: "claude", models: ["default", "opus", "sonnet", "haiku"] }];
@@ -188,6 +190,7 @@ export function chatWorkflow(o: ChatOptions = {}) {
           const msg = ctx.data.pending ?? { text: ctx.input.message, at: null, model: ctx.input.model ?? null };
           const resume = ctx.data.session ?? undefined;
           const profile = ctx.input.profile ?? profiles[0] ?? "claude";
+          const runner = choices.harnesses.find((h) => h.profile === profile)?.runner ?? o.runner;
           const description = `chat: ${firstLine(ctx.input.message, 60)}`;
           let place: Record<string, unknown> = {};
           let prompt: ReturnType<typeof renderParts> | string = msg.text;
@@ -214,7 +217,7 @@ export function chatWorkflow(o: ChatOptions = {}) {
             ...place,
             ...(resume === undefined ? {} : { resume }),
             ...(msg.model === null || msg.model === "default" ? {} : { model: msg.model }),
-            ...(o.runner === undefined ? {} : { runner: o.runner }),
+            ...(runner === undefined ? {} : { runner }),
             ...(pools.length ? { uses: pools } : {}),
             tags: { role: "chat" },
           });

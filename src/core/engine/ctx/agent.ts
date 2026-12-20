@@ -80,7 +80,7 @@ export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionM
         }
         const { prompt: given, ...place } = rest;
         const text = given === undefined ? undefined : promptText(given);
-        const base: AgentSpec = { ...place, ...(text === undefined ? {} : { prompt: text }) };
+        const base: AgentSpec = { ...place, workDir: d.workDir(record.id), ...(text === undefined ? {} : { prompt: text }) };
         return {
           runner,
           spec: prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref },

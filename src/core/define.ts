@@ -382,6 +382,50 @@ export interface Config {
    * sessions (and take-overs), by ais profile, e.g. `{ claude: ["--remote-control"] }`.
    */
   ais?: { interactiveArgs?: Record<string, string[]> };
+  /**
+   * The local runner (`runner: "local"`): rudimentary starts the harness
+   * itself, one systemd unit per turn, in a bubblewrap sandbox unless a
+   * profile says otherwise, with nothing of the host's agent setup but what
+   * the profile names. See docs/design-executors.md.
+   */
+  local?: LocalRunnerConfig;
+}
+
+/** A secret or setting for an agent's environment: a value, a file's contents, or a command's output (read at each turn's start). */
+export type AgentEnvValue = string | { file: string } | { command: string[] };
+
+/**
+ * What an agent of the local runner is: its harness and everything it is
+ * given. Nothing comes from the host's own agent setup (~/.claude, ~/.pi,
+ * ~/.agents): the agent's home holds only these instructions and skills.
+ */
+export interface LocalAgentProfile {
+  harness: "claude" | "pi";
+  /** The harness's executable; default `claude` or `pi`. */
+  command?: string;
+  /** false: run on the host, with the whole machine (the profile's config still replaces yours). Default true: in a bubblewrap sandbox. */
+  sandbox?: boolean;
+  /** Files whose text becomes the agent's global instructions (CLAUDE.md, pi's AGENTS.md), in order. */
+  instructions?: string[];
+  /** Skill directories (each with a SKILL.md), copied into the agent's home; nothing else is a skill. */
+  skills?: string[];
+  /** The agent's environment beyond the basics: tokens (`GH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), `PATH`. */
+  env?: Record<string, AgentEnvValue>;
+  /** More paths the sandbox shows read-only, and read-write, at the same paths. */
+  ro?: string[];
+  rw?: string[];
+  /** Extra harness arguments, after rudimentary's own. */
+  args?: string[];
+  /** systemd limits on each turn, e.g. "8G" and "2h". */
+  memoryMax?: string;
+  runtimeMax?: string;
+}
+
+export interface LocalRunnerConfig {
+  /** By name: what a workflow puts in `profile` when it runs on `runner: "local"`. */
+  profiles: Record<string, LocalAgentProfile>;
+  /** Where worktrees go: `<base>/<session name>/<repo>`. Default `~/wt`. */
+  worktreeBase?: string;
 }
 
 export function defineConfig(config: Config): Config {

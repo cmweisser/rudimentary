@@ -44,7 +44,7 @@ it.each(["resume", "fork"] as const)("passes only runner options and the source 
   sourceId = prev.id;
   const id = start();
   const session = await until(() => rt.store.sessions.list({ routineId: id })[0], "new session");
-  expect(runner.started[1]).toEqual({ ...base, [kind]: prev.ref });
+  expect(runner.started[1]).toEqual({ ...base, workDir: expect.stringContaining(id) as unknown, [kind]: prev.ref });
   expect(session.tags).toEqual({ role: "reviewer" });
 });
 

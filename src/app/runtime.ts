@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AisRunner, aisNotifier } from "../adapters/ais/runner.ts";
+import { LocalRunner } from "../adapters/local/runner.ts";
 import { SqliteStore } from "../adapters/sqlite/store.ts";
 import {
   consoleLogger,
@@ -40,6 +41,8 @@ export interface RuntimeOptions {
   cliCommand?: string;
   /** Where routines' work directories go. Default: `<dataDir>/work`, or a per-process temp directory in memory. */
   workRoot?: string;
+  /** Paths sandboxed agents see read-only so they can reach this instance (the CLI's checkout, the token files). */
+  agentReads?: string[];
   /** What a contract violation does: "enforce" (default: the state fails) or "warn" (recorded, the state goes on). `rudimentary start` uses "warn". */
   contracts?: "enforce" | "warn";
 }
@@ -57,7 +60,12 @@ export function createRuntime(o: RuntimeOptions) {
   const logger = a.logger ?? consoleLogger;
   const notifier = a.notifier ?? (process.env["RUDIMENTARY_NOTIFY"] === "0" ? silentNotifier : aisNotifier(exec));
   const store = a.store ?? new SqliteStore(memory ? ":memory:" : join(o.dataDir, "rudimentary.db"));
-  const runners = a.runners ?? [new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts"), ...o.config.ais })];
+  const runners = a.runners ?? [
+    new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts"), ...o.config.ais }),
+    ...(o.config.local
+      ? [new LocalRunner({ exec, clock, config: o.config.local, dir: join(memory ? tmpdir() : o.dataDir, "agents"), ...(o.agentReads ? { agentReads: o.agentReads } : {}) })]
+      : []),
+  ];
   const registry = new Registry(o.config, {
     runners,
     providers: [fileWaitProvider(fs), processWaitProvider(processProbe)],

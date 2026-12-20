@@ -237,7 +237,7 @@ export interface Waits {
  * its directory, with `prompt` as the next message. A resumed session runs
  * on the same runner as the one it continues.
  */
-export type AgentStart = Omit<AgentSpec, "resume" | "fork" | "prompt"> & {
+export type AgentStart = Omit<AgentSpec, "resume" | "fork" | "prompt" | "workDir"> & {
   /**
    * The first message: text, or a `Prompt` with parts (`renderParts`,
    * `joinPrompts`), which the dashboard shows with the template's text and
