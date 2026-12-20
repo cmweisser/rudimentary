@@ -1,3 +1,4 @@
+import { EventHistogram } from "./system.tsx";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { EventRow, Json, Topic } from "./api.ts";
 import { duration } from "./names.ts";
@@ -467,6 +468,9 @@ export function EventsPage() {
         </div>
       }
     >
+      <div className="border-b border-line px-3.5 py-2.5">
+        <EventHistogram events={all} now={Date.now()} limit={limit} />
+      </div>
       <div className="flex flex-col gap-2 border-b border-line px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="w-14 text-[11px] font-medium uppercase tracking-wide text-muted">topic</span>
