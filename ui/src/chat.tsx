@@ -531,7 +531,8 @@ export function ChatThread({ id }: { id: string }) {
   const profile = str(input["profile"]) ?? sessions[0]?.profile ?? choices?.harnesses[0]?.profile ?? "claude";
   const models = choices?.harnesses.find((h) => h.profile === profile)?.models ?? ["default"];
   const latest = sessions.at(-1);
-  const current = model ?? messages.at(-1)?.model ?? str(input["model"]) ?? "default";
+  // What the conversation runs on now: a resume keeps its model unless a message asks for another.
+  const current = model ?? messages.at(-1)?.model ?? (latest?.model && models.includes(latest.model) ? latest.model : null) ?? str(input["model"]) ?? "default";
   const turns = convo.turns ?? [];
   const shownYou = turns.filter((t) => t.who === "you").map(yourText);
   const pendingShown = pending !== null && shownYou.at(-1) !== pending.trim();
