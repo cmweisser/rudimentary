@@ -25,6 +25,8 @@ export interface EngineDeps {
    * that `inspect` subcommands follow. Default `rudimentary inspect`.
    */
   inspectCommand?: string;
+  /** How an agent uses this instance with full rights: the shell command CLI subcommands follow. Default `rudimentary`. */
+  cliCommand?: string;
   /** A directory for a routine's files, e.g. what its agents write for it. Made when first written to. */
   workDir: (routineId: string) => string;
   /**

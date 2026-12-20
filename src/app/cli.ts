@@ -21,7 +21,7 @@ usage:
       run the engine, scheduler, API and dashboard in one process
   rudimentary status [--space S]
       routines that are active or failed, and what needs you, by space
-  rudimentary run WORKFLOW [--input JSON] [--key KEY] [--space S]
+  rudimentary run WORKFLOW [--input JSON | --input-file FILE|-] [--key KEY] [--title T] [--space S]
       start a routine (in a space; default global)
   rudimentary show ROUTINE [--json]
       a routine's state, what it waits for (with the data a signal must carry),
@@ -128,6 +128,7 @@ async function start(args: string[]): Promise<number> {
     contracts,
     signalCommand: agentCommand(host, port, tokenFile),
     inspectCommand: inspectCommand(host, port, readTokenFile),
+    cliCommand: cliCommand(host, port, tokenFile),
   });
   const about = describeRunning(configPath);
   const http = createHttpServer({
@@ -198,6 +199,16 @@ function inspectCommand(host: string, port: number, readTokenFile: string): stri
   return `${clientEnv(host, port)}RUDIMENTARY_READ_TOKEN_FILE=${shq(readTokenFile)} ${shq(process.execPath)} ${shq(CLI)} inspect`;
 }
 
+/**
+ * The CLI with full rights, for agents that act for the person (the chat):
+ * the full token's file when the server has one, and never the read-only
+ * token, even if the agent's environment names one.
+ */
+function cliCommand(host: string, port: number, tokenFile?: string): string {
+  const env = `${clientEnv(host, port)}RUDIMENTARY_READ_TOKEN_FILE= ${tokenFile ? `RUDIMENTARY_TOKEN_FILE=${shq(tokenFile)} ` : ""}`;
+  return `${env}${shq(process.execPath)} ${shq(CLI)}`;
+}
+
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const shq = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
@@ -259,15 +270,18 @@ async function run(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { input: { type: "string" }, key: { type: "string" }, ...spaceOption },
+    options: { input: { type: "string" }, "input-file": { type: "string" }, key: { type: "string" }, title: { type: "string" }, ...spaceOption },
   });
   const [workflow] = positionals;
-  if (!workflow) throw new Error("usage: rudimentary run WORKFLOW [--input JSON] [--key KEY] [--space S]");
+  if (!workflow) throw new Error("usage: rudimentary run WORKFLOW [--input JSON | --input-file FILE|-] [--key KEY] [--title T] [--space S]");
   const space = spaceArg(values.space);
+  const file = values["input-file"];
+  const text = file === undefined ? values.input : file === "-" ? readFileSync(0, "utf8") : readFileSync(file, "utf8");
   const res = await api<{ routine: { id: string }; created: boolean }>("POST", "/api/routines", {
     workflow,
-    input: json(values.input, "--input") ?? {},
+    input: json(text, file === undefined ? "--input" : `--input-file ${file}`) ?? {},
     ...(values.key ? { key: values.key } : {}),
+    ...(values.title ? { title: values.title } : {}),
     ...(space === undefined || space === "global" ? {} : { space }),
   });
   console.log(res.created ? res.routine.id : `${res.routine.id} (already running with that key)`);

@@ -549,7 +549,15 @@ async function workflow(name: string, v: Values): Promise<void> {
     const exits = c ? c.exits.map((x) => `${x.name}→${x.to}`).join(", ") : s.next.join(", ");
     say(`${s.name} [${kindOf(s)}]${s.title !== s.name ? ` "${s.title}"` : ""}${exits ? `  exits: ${exits}` : ""}${c?.writes.length ? `  writes: ${c.writes.join(", ")}` : ""}`);
   }
+  // What a routine of it is started with (`rudimentary run NAME --input …`), whole: types, defaults, descriptions, examples.
+  say("", "## Input (JSON Schema)", JSON.stringify(inputSchema(w.input)));
   say("", `Next: inspect workflow ${w.name} --state S · --field F`);
+}
+
+/** A workflow's input schema without what only a validator needs. */
+function inputSchema(schema: Json): Json {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return schema;
+  return Object.fromEntries(Object.entries(schema).filter(([k]) => k !== "$schema"));
 }
 
 interface DiffSide {
