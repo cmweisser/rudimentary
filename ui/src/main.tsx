@@ -17,6 +17,7 @@ import { AnswerRoute, AttentionRow, InputForm, ReviewRoute } from "./attention.t
 import { Icon, type IconName } from "./glyph.tsx";
 import { inView, NowPage } from "./now.tsx";
 import { RoutinesPage } from "./routines.tsx";
+import { SystemOverview } from "./system.tsx";
 import { ChangePanel } from "./change.tsx";
 import { JobsPage, TopicPage, TopicsPage, WorkflowPage, WorkflowsPage } from "./catalog.tsx";
 import { EventsPage } from "./events.tsx";
@@ -329,12 +330,13 @@ function Running() {
 
 /** The pages under System: the machinery you look at when something seems wrong. */
 const SYSTEM: [string, string][] = [
+  ["system", "Overview"],
   ["jobs", "Jobs & triggers"],
   ["capacity", "Capacity"],
   ["topics", "Topics"],
   ["events", "Events"],
 ];
-const SYSTEM_PAGES = new Set(["system", ...SYSTEM.map(([p]) => p)]);
+const SYSTEM_PAGES = new Set(SYSTEM.map(([p]) => p));
 
 /** What needs you where you are: in a space its own count, across spaces all of them. */
 function needsCount(spaces: SpacesView | undefined): number {
@@ -347,7 +349,7 @@ function needsCount(spaces: SpacesView | undefined): number {
 
 /** The tabs under System, and (on a phone, where the top bar has no room) the commits the server runs. */
 function SystemTabs({ page }: { page: string }) {
-  const on = page === "system" ? "jobs" : page;
+  const on = page;
   return (
     <div className="subtabs">
       <div className="subtabs-list" role="tablist" aria-label="system">
@@ -393,7 +395,7 @@ function App() {
     ["system", "System", "gauge"],
   ];
   const tab = (p: string, label: string, icon: IconName, cls: string) => (
-    <a key={p} href={to(p === "system" ? "/jobs" : `/${p}`)} className={`${cls} ${section === p ? "active" : ""}`} aria-current={section === p ? "page" : undefined}>
+    <a key={p} href={to(`/${p}`)} className={`${cls} ${section === p ? "active" : ""}`} aria-current={section === p ? "page" : undefined}>
       <Icon name={icon} size={cls === "tabbar-item" ? 20 : 15} />
       <span>{label}</span>
       {p === "" && needs > 0 && <span className="count">{needs}</span>}
@@ -438,7 +440,9 @@ function App() {
           <TopicsPage />
         ) : page === "events" ? (
           <EventsPage />
-        ) : page === "jobs" || page === "system" ? (
+        ) : page === "system" ? (
+          <SystemOverview />
+        ) : page === "jobs" ? (
           <JobsPage />
         ) : page === "capacity" ? (
           <CapacityPage />

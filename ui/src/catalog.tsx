@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { api, type About, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Routine, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
 import { Icon } from "./glyph.tsx";
+import { groupJobs } from "./sysdata.ts";
+import { TopicFlow } from "./system.tsx";
 import { routineTone } from "./vocab.ts";
 import { RecentEvents } from "./events.tsx";
 import { CONTROL, JsonForm } from "./forms.tsx";
@@ -415,6 +417,7 @@ function JobRow({ j, topics }: { j: JobInfo; topics: Topic[] | undefined }) {
   return (
     <div className="item">
       <div className="item-head">
+        <span className={`health ${j.lastError ? "health-bad" : ""}`} title={j.lastError ?? "last run went fine"} />
         <SpaceTag space={j.space} always />
         <strong>{j.local}</strong>
         <span className="muted small mono">{j.job}</span>
@@ -441,6 +444,36 @@ function JobRow({ j, topics }: { j: JobInfo; topics: Topic[] | undefined }) {
         <JsonCode value={j.config} />
         <h3>Config schema</h3>
         <SchemaView schema={j.configSchema} />
+      </Disclosure>
+    </div>
+  );
+}
+
+/** The same job on several targets (ten repos polled alike): one row with their health and next run, the jobs inside. */
+function JobGroup({ jobs, topics }: { jobs: JobInfo[]; topics: Topic[] | undefined }) {
+  const first = jobs[0];
+  if (!first) return null;
+  const failing = jobs.filter((j) => j.lastError);
+  const next = jobs.map((j) => j.nextAt).filter((n): n is number => n !== null).sort((a, b) => a - b)[0] ?? null;
+  return (
+    <div className="item">
+      <div className="item-head">
+        <span className={`health ${failing.length ? "health-bad" : ""}`} title={failing.length ? `${String(failing.length)} failing` : "all fine"} />
+        <SpaceTag space={first.space} always />
+        <strong>{first.job}</strong>
+        <span className="muted">× {jobs.length}</span>
+        <span className="badge">{scheduleLabel(first.schedule)}</span>
+        <span className="spacer" />
+        <span className="small muted">
+          {failing.length ? <span className="error">{failing.length} failing · </span> : null}
+          next {ago(next)} · {jobs.reduce((n, j) => n + j.runs, 0).toLocaleString()} runs
+        </span>
+      </div>
+      {first.description && <div className="small">{first.description}</div>}
+      <Disclosure summary={<span className="small">the {jobs.length} jobs: {jobs.map((j) => j.local).join(", ")}</span>}>
+        {jobs.map((j) => (
+          <JobRow key={j.name} j={j} topics={topics} />
+        ))}
       </Disclosure>
     </div>
   );
@@ -509,9 +542,9 @@ export function JobsPage() {
     <>
       <Card title="Jobs">
         {jobs.length === 0 && <p className="muted pad">No jobs configured.</p>}
-        {jobs.map((j) => (
-          <JobRow key={j.name} j={j} topics={topics.data} />
-        ))}
+        {groupJobs(jobs).map((g) =>
+          g.length === 1 && g[0] ? <JobRow key={g[0].name} j={g[0]} topics={topics.data} /> : <JobGroup key={g[0]?.name} jobs={g} topics={topics.data} />,
+        )}
       </Card>
       <Card title="Triggers">
         {triggers.length === 0 && <p className="muted pad">No triggers configured.</p>}
@@ -527,9 +560,14 @@ export function JobsPage() {
 
 export function TopicsPage() {
   const { data, error } = useLive<Topic[]>("/api/topics");
+  const jobs = useLive<JobsView>("/api/jobs");
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   return (
+    <>
+    <Card title="Who publishes, who listens">
+      <div className="sys-pad">{jobs.data && <TopicFlow topics={data} jobs={jobs.data.jobs} />}</div>
+    </Card>
     <Card title="Topics">
       <table>
         <thead>
@@ -554,6 +592,7 @@ export function TopicsPage() {
         </tbody>
       </table>
     </Card>
+    </>
   );
 }
 
