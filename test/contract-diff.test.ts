@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpServer, type DiffResponse } from "../src/adapters/http/server.ts";
 import { workflowVersions } from "../src/app/contracts.ts";
 import { inspect } from "../src/app/inspect.ts";
+import { changeText, pathText } from "../ui/src/changes.ts";
 import { describeRunning } from "../src/app/version.ts";
 import { describeWorkflow } from "../src/core/queries.ts";
 import type { AnyWorkflow } from "../src/core/define.ts";
@@ -194,6 +195,24 @@ describe("previewRouting", () => {
     expect(previewRouting("research", after, visits, { states: ["scope"] })).toEqual([]);
     expect(previewRouting("research", after, visits, { before: after })).toEqual([]);
     expect(previewRouting("research", after, visits, { before })).toHaveLength(1);
+  });
+});
+
+/* ------------------------------------------------ the dashboard's wording */
+
+describe("the diff view's change text", () => {
+  it("says what came and went in a list and a schema, and names exits by target and label", () => {
+    expect(changeText({ path: "reads", before: ["data.a", "data.b"], after: ["data.b", "data.c"] })).toEqual({ kind: "list", added: ["data.c"], removed: ["data.a"] });
+    expect(
+      changeText({
+        path: "requires",
+        before: { type: "object", properties: { a: { type: "string" }, b: { type: "number" } }, required: ["a"] },
+        after: { type: "object", properties: { a: { type: "string", minLength: 1 }, c: { type: "number" } }, required: ["a", "c"] },
+      }),
+    ).toEqual({ kind: "fields", added: ["c"], removed: ["b"], changed: ["a"], required: ["c"], optional: [] });
+    expect(changeText({ path: "exits.drop", before: { name: "drop", to: "dropped", label: "stop here", ensures: null }, after: null })).toEqual({ kind: "value", before: "→ dropped: stop here", after: null });
+    expect(pathText("exits.approved.to")).toBe("exit approved: target");
+    expect(pathText("decides.options.redo.consequence")).toBe("decision options redo consequence");
   });
 });
 
