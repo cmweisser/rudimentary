@@ -1,10 +1,13 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { copyDatabase, replayCheck } from "../src/app/replaycheck.ts";
 import { exploreState, formatReport } from "../src/app/explore.ts";
 import { FakeExec } from "../src/app/testing.ts";
 import type { AnyWorkflow } from "../src/core/define.ts";
 import { change, changeWorkflow, type CheckResult } from "../src/modules/change/index.ts";
 import { defineConfig } from "../src/sdk/index.ts";
-import { FakeRunner, runtime, until } from "./helpers.ts";
+import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
 type Rt = ReturnType<typeof runtime>;
 const open: Rt[] = [];
@@ -14,7 +17,7 @@ afterEach(async () => {
 
 const opts = { checkout: "/repo/flows", repo: "owner/flows", checks: [{ name: "npm run check", command: "npm", args: ["run", "check"] }] };
 
-function start(o: { failCheck?: boolean; noCommits?: boolean } = {}) {
+function start(o: { failCheck?: boolean; noCommits?: boolean; prOpen?: boolean } = {}) {
   const runner = new FakeRunner();
   let head = 1;
   const exec = new FakeExec((command, args) => {
@@ -23,6 +26,7 @@ function start(o: { failCheck?: boolean; noCommits?: boolean } = {}) {
     if (command === "git" && a.includes("--abbrev-ref")) return { stdout: "change-allow-15\n" };
     if (command === "git" && a.includes("merge-base")) return { stdout: o.noCommits ? `head${String(head)}\n` : "base0\n" };
     if (command === "npm") return o.failCheck ? { code: 1, stdout: "error TS2322: nope" } : { stdout: "ok" };
+    if (command === "gh" && args[1] === "list") return { stdout: o.prOpen ? "https://github.com/owner/flows/pull/11\n" : "" };
     if (command === "gh") return { stdout: "https://github.com/owner/flows/pull/12\n" };
     return undefined;
   });
@@ -65,7 +69,7 @@ describe("the change workflow", () => {
     expect(data().pr).toBe("https://github.com/owner/flows/pull/12");
     const push = exec.calls.find((c) => c.command === "git" && c.args.includes("push"));
     expect(push?.args).toContain("HEAD:refs/heads/change-allow-15");
-    const gh = exec.calls.find((c) => c.command === "gh");
+    const gh = exec.calls.find((c) => c.command === "gh" && c.args[1] === "create");
     expect(gh?.args).toEqual(expect.arrayContaining(["-R", "owner/flows", "--base", "main", "--head", "change-allow-15", "--title", draft.summary]));
     expect(gh?.input).toContain("## Checks");
     expect(gh?.input).toContain("`ask1`");
@@ -92,6 +96,17 @@ describe("the change workflow", () => {
     expect(second.title).toBe("Change flows: Allow up to 14");
     // The base stays where the branch started; the head moves.
     expect(data()).toMatchObject({ rounds: 2, base: "base0", head: "head2", feedback: "Make it 14, not 15." });
+  });
+
+  it("takes the branch's open PR instead of opening a second one", async () => {
+    const { rt, runner, exec, id, get, data, review } = start({ prOpen: true });
+    await until(() => runner.started.length === 1, "the agent started");
+    rt.engine.signal(id, "turn", draft, "test");
+    runner.end("s1", 0);
+    rt.engine.answer((await until(review, "review")).id, { decision: "approve", comment: "" }, "test");
+    await until(() => get()?.status === "done", "done");
+    expect(data().pr).toBe("https://github.com/owner/flows/pull/11");
+    expect(exec.calls.some((c) => c.command === "gh" && c.args[1] === "create")).toBe(false);
   });
 
   it("discards without pushing anything", async () => {
@@ -125,6 +140,29 @@ describe("the change workflow", () => {
     rt.engine.answer(item.id, { decision: "revise", comment: "Commit it this time." }, "test");
     await until(() => runner.started.length === 2, "another round");
     expect(runner.started[1]?.prompt).toContain("Commit it this time.");
+  });
+});
+
+describe("change: a restart while it waits for review", () => {
+  it("replays without running a command again", async () => {
+    const dir = tempDir();
+    const runner = new FakeRunner();
+    const exec = new FakeExec((command, args) => (command === "git" ? { stdout: args.includes("merge-base") ? "base0\n" : "head1\n" } : undefined));
+    const config = defineConfig({ modules: [change(opts)], defaultRunner: "fake" });
+    const rt = runtime(config, { dataDir: dir, adapters: { runners: [runner], exec } });
+    rt.start();
+    const { routine } = rt.engine.start("change", { input: { request: "x" } }, "test");
+    await until(() => runner.started.length === 1, "the agent started");
+    rt.engine.signal(routine.id, "turn", draft, "test");
+    runner.end("s1", 0);
+    await until(() => rt.store.routines.get(routine.id)?.state === "review", "review");
+    await rt.stop();
+    const copy = copyDatabase(join(dir, "rudimentary.db"));
+    const r = await replayCheck(config, copy, { settleMs: 300 });
+    rmSync(copy, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    expect(r.routines.map((x) => [x.state, x.same])).toEqual([["review", true]]);
+    expect(r.commands).toEqual([]);
   });
 });
 

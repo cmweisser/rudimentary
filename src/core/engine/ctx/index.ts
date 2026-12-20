@@ -192,7 +192,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     });
   }
 
-  exec(command: string, args: string[], options?: { cwd?: string; input?: string }) {
+  exec(command: string, args: string[], options?: { cwd?: string; input?: string; timeoutMs?: number }) {
     return this.d.exec.run(command, args, options);
   }
 

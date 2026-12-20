@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { blocks, defineModule, defineWorkflow, renderParts, z, type Duration, type Evidence, type ModelChoice } from "../../sdk/index.ts";
+import { blocks, defineModule, defineWorkflow, parseDuration, renderParts, z, type Duration, type Evidence, type ModelChoice } from "../../sdk/index.ts";
 
 /**
  * Change: a change to this installation's flows, asked for from the
@@ -81,6 +81,8 @@ export const ChangeData = z.object({
   /** The person's comment on the last review: what a revision has to address. */
   feedback: z.string().default(""),
   pr: z.string().nullable().default(null),
+  /** The checkout's name for the server's source reader, for the dashboard's code diff. */
+  source: z.string().nullable().default(null),
 });
 type D = z.infer<typeof ChangeData>;
 
@@ -104,6 +106,8 @@ export interface ChangeCheck {
   name: string;
   command: string;
   args: string[];
+  /** How long it may run. Default 15m. */
+  timeout?: Duration;
 }
 
 export interface ChangeOptions {
@@ -211,7 +215,7 @@ export function changeWorkflow(o: ChangeOptions) {
         timeout: o.timeout ?? "1h",
         contract: {
           reads: ["input.request", "input.context", "input.ask", "data.session", "data.feedback", "data.checks", "data.rounds", "data.base", "data.worktree", "data.branch"],
-          writes: ["draft", "session", "worktree", "branch", "base", "head", "rounds"],
+          writes: ["draft", "session", "worktree", "branch", "base", "head", "rounds", "source"],
           exits: {
             drafted: { to: "check", label: "the agent sent its change", ensures: z.object({ draft: ChangeDraft, worktree: z.string(), head: z.string() }) },
             failed: { to: "check", label: "the agent ended without sending one: whatever it committed is checked and reviewed" },
@@ -258,10 +262,16 @@ export function changeWorkflow(o: ChangeOptions) {
           const s = await ctx.sessions.get(turn.session);
           const dir = ctx.data.worktree ?? s?.cwd ?? null;
           const git = async (...args: string[]) => (dir ? (await ctx.exec("git", ["-C", dir, ...args])).stdout.trim() : "");
-          const head = (await git("rev-parse", "HEAD")) || null;
-          const branch = ctx.data.branch ?? ((await git("rev-parse", "--abbrev-ref", "HEAD")) || null);
-          const from = ctx.data.base ?? ((await git("merge-base", "HEAD", base)) || null);
-          const patch = { session: turn.session, worktree: dir, branch, base: from, head, rounds: ctx.data.rounds + 1, ...(out ? { draft: out } : {}) };
+          // Once per visit: a replay must see the commits as they were, not as they are now.
+          const at = await ctx.step("commits", async () => ({
+            head: (await git("rev-parse", "HEAD")) || null,
+            branch: (await git("rev-parse", "--abbrev-ref", "HEAD")) || null,
+            base: (await git("merge-base", "HEAD", base)) || null,
+          }));
+          const head = at.head;
+          const branch = ctx.data.branch ?? at.branch;
+          const from = ctx.data.base ?? at.base;
+          const patch = { session: turn.session, worktree: dir, branch, base: from, head, rounds: ctx.data.rounds + 1, source: o.source ?? "flows", ...(out ? { draft: out } : {}) };
           return out && dir && head ? { exit: "drafted", patch } : { exit: "failed", patch, reason: turn.timedOut ? "the agent ran out of time" : "the agent sent no result" };
         },
       }),
@@ -280,12 +290,18 @@ export function changeWorkflow(o: ChangeOptions) {
           const dir = ctx.data.worktree;
           if (!Reviewable.safeParse(ctx.data).success || !dir) return ctx.exit("empty");
           // The checks need the checkout's dependencies; a link, as the agent was told.
-          await ctx.exec("sh", ["-c", `[ -e node_modules ] || ln -s "$1/node_modules" node_modules`, "link", o.checkout], { cwd: dir });
+          await ctx.step("link dependencies", async () => {
+            await ctx.exec("sh", ["-c", `[ -e node_modules ] || ln -s "$1/node_modules" node_modules`, "link", o.checkout], { cwd: dir });
+          });
           const results: CheckResult[] = [];
           for (const c of checks) {
             await ctx.progress({ label: c.name, phase: "checking" });
-            const r = await ctx.exec(c.command, c.args, { cwd: dir });
-            results.push({ name: c.name, ok: r.code === 0, output: tail(`${r.stdout}\n${r.stderr}`.trim()) });
+            // Each check once per visit: a restart mid-check does not run the finished ones again.
+            const r = await ctx.step(`check: ${c.name}`, async () => {
+              const x = await ctx.exec(c.command, c.args, { cwd: dir, timeoutMs: parseDuration(c.timeout ?? "15m") });
+              return { code: x.code, output: tail(`${x.stdout}\n${x.stderr}`.trim()) };
+            });
+            results.push({ name: c.name, ok: r.code === 0, output: r.output });
           }
           await ctx.patch({ checks: results });
           return ctx.exit("checked");
@@ -344,8 +360,10 @@ export function changeWorkflow(o: ChangeOptions) {
         async run(ctx) {
           const dir = ctx.data.worktree ?? "";
           const branch = ctx.data.branch ?? "";
-          const push = await ctx.exec("git", ["-C", dir, "push", "-u", "origin", `HEAD:refs/heads/${branch}`]);
-          if (push.code !== 0) throw new Error(`git push failed: ${push.stderr.trim()}`);
+          await ctx.step("push", async () => {
+            const push = await ctx.exec("git", ["-C", dir, "push", "-u", "origin", `HEAD:refs/heads/${branch}`]);
+            if (push.code !== 0) throw new Error(`git push failed: ${push.stderr.trim()}`);
+          });
           const d = ctx.data.draft;
           const checksMd = ctx.data.checks.map((c) => `- ${c.ok ? "✅" : "❌"} ${c.name}`).join("\n");
           const body = [
@@ -356,9 +374,14 @@ export function changeWorkflow(o: ChangeOptions) {
             `Made by the \`change\` routine \`${ctx.routine.id}\`${ctx.input.ask ? `, from the ask \`${ctx.input.ask}\`` : ""}.`,
           ].join("\n\n");
           const title = d?.summary ?? ctx.input.request.slice(0, 70);
-          const r = await ctx.exec("gh", ["pr", "create", "-R", o.repo, "--base", base, "--head", branch, "--title", title, "--body-file", "-"], { cwd: dir, input: body });
-          if (r.code !== 0) throw new Error(`gh pr create failed: ${r.stderr.trim()}`);
-          const url = r.stdout.trim().split("\n").pop() ?? "";
+          const url = await ctx.step("open the PR", async () => {
+            // A PR this branch already has (a restart after it was opened, before this step was recorded) is the PR.
+            const open = await ctx.exec("gh", ["pr", "list", "-R", o.repo, "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url"], { cwd: dir });
+            if (open.code === 0 && open.stdout.trim().startsWith("https://")) return open.stdout.trim();
+            const r = await ctx.exec("gh", ["pr", "create", "-R", o.repo, "--base", base, "--head", branch, "--title", title, "--body-file", "-"], { cwd: dir, input: body });
+            if (r.code !== 0) throw new Error(`gh pr create failed: ${r.stderr.trim()}`);
+            return r.stdout.trim().split("\n").pop() ?? "";
+          });
           await ctx.patch({ pr: url });
           return ctx.exit("opened");
         },
