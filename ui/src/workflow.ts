@@ -17,6 +17,8 @@ export interface StateInfo {
   hooks?: { enter: boolean; run: boolean; exit: boolean; guard: boolean };
   /** What a building block declares; null for a state without one (manual, final, or written before the blocks). */
   contract?: StateManifest | null;
+  /** Journaled operations its code no longer makes (`StateDef.retired`). */
+  retired?: string[];
 }
 
 /** A state's contract as data (`StateManifest` in src/core/define.ts), with JSON Schemas instead of zod. */
@@ -31,6 +33,8 @@ export interface StateManifest {
   exits: { name: string; to: string; label: string; ensures: Json }[];
   agent?: { role: string; output: Json };
   decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
+  /** The decisions it can put up (`wait.decision`). */
+  decides?: { title: string; options: { name: string; label: string; consequence: string }[] }[];
   fanOut?: { workflow: string; result: Json };
   loop?: { name: string; maxRounds: number };
 }

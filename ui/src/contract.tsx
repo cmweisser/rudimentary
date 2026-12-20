@@ -176,7 +176,7 @@ function Fields({ wf, keys, tone, focus, none }: { wf: Workflow; keys: string[];
   );
 }
 
-function Contracted({ wf, s, c, focus }: { wf: Workflow; s: StateInfo; c: StateManifest; focus: Focus }) {
+function Contracted({ wf, s, c, focus, sessions }: { wf: Workflow; s: StateInfo; c: StateManifest; focus: Focus; sessions: boolean }) {
   return (
     <div className="contract-grid">
       <div className="stack gap-3!">
@@ -193,7 +193,7 @@ function Contracted({ wf, s, c, focus }: { wf: Workflow; s: StateInfo; c: StateM
         <Section title="Requires on entry">
           {hasSchema(c.requires) ? <SchemaView schema={c.requires} /> : <p className="text-sm text-muted">Nothing: it may be entered with any data.</p>}
         </Section>
-        {c.kind !== "decision" && <Sessions wf={wf} s={s} />}
+        {sessions && c.kind !== "decision" && <Sessions wf={wf} s={s} />}
       </div>
     </div>
   );
@@ -210,7 +210,7 @@ function Sessions({ wf, s }: { wf: Workflow; s: StateInfo }) {
   );
 }
 
-function Uncontracted({ wf, s, focus }: { wf: Workflow; s: StateInfo; focus: Focus }) {
+function Uncontracted({ wf, s, focus, sessions }: { wf: Workflow; s: StateInfo; focus: Focus; sessions: boolean }) {
   const hooks = Object.entries(s.hooks ?? {})
     .filter(([, on]) => on)
     .map(([h]) => h);
@@ -236,7 +236,7 @@ function Uncontracted({ wf, s, focus }: { wf: Workflow; s: StateInfo; focus: Foc
         </Section>
       )}
       {hooks.length > 0 && <p className="text-xs text-muted">Its code: {hooks.join(", ")}.</p>}
-      {!s.terminal && !s.manual && <Sessions wf={wf} s={s} />}
+      {sessions && !s.terminal && !s.manual && <Sessions wf={wf} s={s} />}
     </div>
   );
 }
@@ -244,7 +244,6 @@ function Uncontracted({ wf, s, focus }: { wf: Workflow; s: StateInfo; focus: Foc
 export function StateCard({ wf, name, focus, onClose }: { wf: Workflow; name: string; focus: Focus; onClose: () => void }) {
   const s = wf.states.find((x) => x.name === name);
   if (!s) return <p className="px-4 py-3 text-sm text-muted">No state {name} in this workflow.</p>;
-  const c = contractOf(s);
   return (
     <div className="px-4 py-3">
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -259,7 +258,20 @@ export function StateCard({ wf, name, focus, onClose }: { wf: Workflow; name: st
         </button>
       </div>
       {s.description && <p className="mb-2 text-sm text-muted">{s.description}</p>}
-      {c ? <Contracted wf={wf} s={s} c={c} focus={focus} /> : <Uncontracted wf={wf} s={s} focus={focus} />}
+      <StateBody wf={wf} s={s} focus={focus} sessions />
     </div>
   );
 }
+
+/**
+ * A state card's body, without its header: the contract (or what is known
+ * without one). `sessions` adds the latest run's prompts, which only make
+ * sense for the version that runs; the contract diff leaves them out.
+ */
+export function StateBody({ wf, s, focus, sessions = false }: { wf: Workflow; s: StateInfo; focus: Focus; sessions?: boolean }) {
+  const c = contractOf(s);
+  return c ? <Contracted wf={wf} s={s} c={c} focus={focus} sessions={sessions} /> : <Uncontracted wf={wf} s={s} focus={focus} sessions={sessions} />;
+}
+
+/** A Focus that does nothing: for a card shown where there is no map to point at (the contract diff). */
+export const NO_FOCUS: Focus = { selectState: () => undefined, hoverState: () => undefined, hoverField: () => undefined, pickField: () => undefined, field: null };

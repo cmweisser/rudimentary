@@ -32,6 +32,10 @@ export const INSPECT_HELP = `rudimentary inspect — read-only views of the runn
   workflow NAME [--state S | --field F]
                               its states and contracts; one state in full; or which
                               states write and read a data field
+  diff --from REV --to REV [--workflow W] [--repo R] [--limit N]
+                              what changed in the contracts between two commits of
+                              the installation (REV: a sha, or "running"), state by
+                              state, and which recent visits would route differently
   attention [--space S]       what needs the human now
   events [--topic T] [--limit N]
                               recent events
@@ -40,7 +44,7 @@ export const INSPECT_HELP = `rudimentary inspect — read-only views of the runn
                               lines matching TEXT, or the last commit before a time
 
   --json                      the API's JSON instead of the summary (routine, visits,
-                              visit, transcript, workflow, attention, about, builds)`;
+                              visit, transcript, workflow, attention, about, builds, diff)`;
 
 /* ----------------------------------------------------------------- shapes */
 
@@ -548,6 +552,117 @@ async function workflow(name: string, v: Values): Promise<void> {
   say("", `Next: inspect workflow ${w.name} --state S · --field F`);
 }
 
+interface DiffSide {
+  rev: string;
+  repo: string;
+  sha: string | null;
+  running: boolean;
+  dirty: boolean;
+}
+interface ContractDiffResponse {
+  from: DiffSide;
+  to: DiffSide;
+  diff: {
+    workflows: { name: string; status: string; changes: { path: string; before: Json; after: Json }[]; states: { state: string; status: string; changes: { path: string; before: Json; after: Json }[] }[] }[];
+  };
+  before: Workflow[];
+  after: Workflow[];
+  preview: { workflow: string; routines: number; items: { routineId: string; visit: number; state: string; current: boolean; kind: string; reason: string; exit: string | null; title: string; status: string }[] }[];
+}
+
+const sideText = (s: DiffSide) => (s.running ? `running (${short(s.sha)}${s.dirty ? "+dirty" : ""})` : short(s.sha));
+
+/** A changed value, short: an exit as its target and label, a decision as its title and options, anything else as clipped JSON. */
+function valueText(v: Json, n = 160): string {
+  const o = obj(v);
+  if (typeof o["to"] === "string" && typeof o["label"] === "string") return `→ ${o["to"]} "${clip(o["label"], 80)}"${o["ensures"] ? " (with ensures)" : ""}`;
+  if (typeof o["title"] === "string" && Array.isArray(o["options"])) return `"${clip(o["title"], 80)}" (${o["options"].map((x) => text(obj(x)["name"])).join(", ")})`;
+  if (typeof o["consequence"] === "string") return `"${clip(o["consequence"], 100)}"`;
+  return clip(v, n);
+}
+
+/** One change as text: a list as what came and went, a schema as the fields that came, went or changed, a value as before → after. */
+export function changeText(c: { path: string; before: Json; after: Json }): string {
+  const bp = obj(obj(c.before)["properties"]);
+  const ap = obj(obj(c.after)["properties"]);
+  if (Object.keys(bp).length && Object.keys(ap).length) {
+    const fields = [
+      ...Object.keys(ap).filter((k) => !(k in bp)).map((k) => `+${k}`),
+      ...Object.keys(bp).filter((k) => !(k in ap)).map((k) => `-${k}`),
+      ...Object.keys(ap).filter((k) => k in bp && JSON.stringify(ap[k]) !== JSON.stringify(bp[k])).map((k) => `~${k}`),
+    ];
+    const req = (s: Json) => (Array.isArray(obj(s)["required"]) ? (obj(s)["required"] as Json[]).map((x) => text(x)) : []);
+    const rb = req(c.before);
+    const ra = req(c.after);
+    const required = [...ra.filter((k) => !rb.includes(k)).map((k) => `+${k}`), ...rb.filter((k) => !ra.includes(k)).map((k) => `-${k}`)];
+    return `${c.path}: fields ${fields.join(" ") || "the same"}${required.length ? `; required ${required.join(" ")}` : ""}`;
+  }
+  if (Array.isArray(c.before) && Array.isArray(c.after)) {
+    const b = c.before.map((x) => clip(text(x), 100));
+    const a = c.after.map((x) => clip(text(x), 100));
+    const added = a.filter((x) => !b.includes(x)).map((x) => `+${x}`);
+    const removed = b.filter((x) => !a.includes(x)).map((x) => `-${x}`);
+    return `${c.path}: ${[...added, ...removed].join(" ") || `${clip(b.join(", "), 80)} → ${clip(a.join(", "), 80)}`}`;
+  }
+  if (c.before === null) return `${c.path}: added ${valueText(c.after, 200)}`;
+  if (c.after === null) return `${c.path}: removed (was ${valueText(c.before, 200)})`;
+  return `${c.path}: ${valueText(c.before, 120)} → ${valueText(c.after, 120)}`;
+}
+
+async function diff(v: Values): Promise<void> {
+  const from = str(v["from"]);
+  const to = str(v["to"]);
+  if (!from || !to) throw new Error("usage: rudimentary inspect diff --from REV --to REV [--workflow W] [--repo R] (REV: a commit sha, or running)");
+  const q = new URLSearchParams({ from, to });
+  for (const k of ["workflow", "repo", "limit"]) {
+    const x = str(v[k]);
+    if (x) q.set(k, x);
+  }
+  const d = await api<ContractDiffResponse>("GET", `/api/contracts/diff?${q.toString()}`);
+  if (v["json"]) return void say(JSON.stringify(d, null, 2));
+  const ws = d.diff.workflows;
+  const count = (s: string) => ws.filter((w) => w.status === s).length;
+  say(
+    `# Contract diff: ${d.from.repo} ${sideText(d.from)} → ${sideText(d.to)}`,
+    `${String(count("changed"))} workflow(s) changed, ${String(count("added"))} added, ${String(count("removed"))} removed, ${String(count("same"))} the same`,
+  );
+  const kind = (side: Workflow[], wf: string, state: string) => {
+    const s = side.find((w) => w.name === wf)?.states.find((x) => x.name === state);
+    return s ? kindOf(s) : "?";
+  };
+  for (const w of ws.filter((x) => x.status !== "same")) {
+    say("", `## ${w.name} (${w.status})`);
+    for (const c of w.changes) say(`- ${changeText(c)}`);
+    if (w.status !== "changed") {
+      const side = w.status === "added" ? d.after : d.before;
+      say(`states: ${w.states.map((s) => `${s.state} [${kind(side, w.name, s.state)}]`).join(", ")}`);
+      continue;
+    }
+    const same = w.states.filter((s) => s.status === "same").map((s) => s.state);
+    for (const s of w.states.filter((x) => x.status !== "same")) {
+      if (s.status === "added") {
+        const st = d.after.find((x) => x.name === w.name)?.states.find((x) => x.name === s.state);
+        const exits = st?.contract ? st.contract.exits.map((x) => `${x.name}→${x.to}`).join(", ") : (st?.next.join(", ") ?? "");
+        say(`### ${s.state} (added) [${kind(d.after, w.name, s.state)}]${exits ? `  exits: ${exits}` : ""}`);
+      } else if (s.status === "removed") say(`### ${s.state} (removed) [${kind(d.before, w.name, s.state)}]`);
+      else {
+        say(`### ${s.state} (changed)`);
+        for (const c of s.changes) say(`- ${changeText(c)}`);
+      }
+    }
+    if (same.length) say(`unchanged: ${same.join(", ")}`);
+  }
+  if (!ws.some((w) => w.status !== "same")) say("", "No contract changed.");
+  for (const p of d.preview) {
+    say("", `## Routing preview: ${p.workflow} (${String(p.routines)} recent routines, changed states only)`);
+    if (!p.items.length) say("No recorded visit would be routed differently.");
+    for (const i of p.items) {
+      say(`- ${i.routineId} visit ${String(i.visit)} ${i.state}${i.exit ? ` (exit ${i.exit})` : ""}: ${i.reason}${i.current ? "  [in progress]" : ""}  — ${clip(i.title, 60)} [${i.status}]`);
+    }
+  }
+  say("", `Next: inspect workflow W --state S (the running version) · inspect visit ID N · --json for the full diff`);
+}
+
 async function attention(v: Values): Promise<void> {
   const space = str(v["space"]);
   const a = await api<{ items: Attention[]; sessions: (Session & { attention: string; routine: Routine | null })[] }>("GET", `/api/attention${space ? `?space=${enc(space)}` : ""}`);
@@ -624,6 +739,8 @@ export async function inspect(args: string[]): Promise<number> {
       lines: { type: "string" },
       grep: { type: "string" },
       before: { type: "string" },
+      from: { type: "string" },
+      to: { type: "string" },
     },
   });
   const [what, a, b] = positionals;
@@ -668,6 +785,9 @@ export async function inspect(args: string[]): Promise<number> {
       break;
     case "workflow":
       await workflow(need(a, "workflow NAME"), values);
+      break;
+    case "diff":
+      await diff(values);
       break;
     case "attention":
       await attention(values);

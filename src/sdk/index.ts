@@ -25,6 +25,8 @@ export { agentTurn, agentTurns, DEFAULT_CRASH_RETRY } from "../core/turns.ts";
 export { isPrompt, joinPrompts, promptParts, promptText, renderParts, renderPrompt } from "../core/prompt.ts";
 export { blocks, ContractViolation } from "../core/contract.ts";
 export type { AgentStepTurn, Contract, ContractContext, ExitChoice, ExitDef, ReadKey, StateView } from "../core/contract.ts";
+export { changedStates, diffState, diffWorkflows, previewRouting, schemaProblem } from "../core/contractdiff.ts";
+export type { Change, ContractDiff, DiffStatus, RecordedVisit, RoutingItem, RoutingKind, StateDescription, StateDiff, WorkflowDescription, WorkflowDiff } from "../core/contractdiff.ts";
 export { evidenceRefSchema, refText } from "../core/decision.ts";
 export type { DecidesDef, DecisionOption, DecisionRequest, DecisionResponse, DecisionSpec, Evidence, EvidenceRef } from "../core/decision.ts";
 export { critiqueLoop, critiqueSource, loopRecord, LOOP_OUTCOMES } from "../core/loop.ts";
