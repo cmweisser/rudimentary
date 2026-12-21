@@ -554,6 +554,17 @@ are kept with the session (`GET /api/sessions/:id/prompt`), and the
 dashboard shows the template's text apart from the values filled into it,
 each with its variable and, when the code says, where it came from.
 
+`GET /api/workflows/:name/agents?limit=30` gathers what the workflow's
+latest routines (default 30, newest first) started, per state and role: the
+profiles and models the sessions ran on, the templates their prompts were
+made of, how often each started a new conversation, continued or forked
+one, and the latest session (whose prompt shows what the role is told). A
+role is a loop's side (its `loop` and `role` tags), or else the session's
+description after the last " · ", without a trailing round or counter.
+Take-overs are left out. The workflow page shows it on each state card,
+since a block's agents are functions of the routine and the definition
+cannot say which.
+
 - `renderParts(name, template, vars)` is `renderPrompt` that keeps the
   parts: the template's text is tagged `name`, each value `name` and its
   variable. A value may be a `PartValue`: plain, or `{ value, source }`

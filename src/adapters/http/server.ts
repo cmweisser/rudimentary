@@ -236,6 +236,12 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   app.get("/api/spaces", () => d.queries.spaces());
   app.get("/api/overview", (req) => d.queries.overview(spaceOf(req)));
   app.get("/api/workflows", () => d.queries.workflows());
+  app.get<{ Params: { name: string }; Querystring: { limit?: string } }>("/api/workflows/:name/agents", (req) => {
+    const limit = z.coerce.number().int().positive().max(200).optional().parse(req.query.limit);
+    const seen = d.queries.agentsSeen(req.params.name, limit);
+    if (!seen) throw new NotFound(`unknown workflow: ${req.params.name}`);
+    return seen;
+  });
   app.get("/api/topics", () => d.queries.topics());
   app.get("/api/jobs", () => d.queries.jobs());
   app.get("/api/attention", (req) => d.queries.attention(spaceOf(req)));

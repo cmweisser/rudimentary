@@ -92,3 +92,39 @@ export interface JsonSchema {
   minItems?: number;
   maxItems?: number;
 }
+
+/** One harness profile and model an agent role ran on (`GET /api/workflows/:name/agents`). */
+export interface SeenSetup {
+  profile: string;
+  model: string;
+  runner: string;
+  count: number;
+}
+
+/** An agent a state started in the workflow's latest routines (`SeenAgent` in src/core/agentsseen.ts). */
+export interface SeenAgent {
+  state: string;
+  role: string;
+  loop: { name: string; side: string } | null;
+  sessions: number;
+  routines: number;
+  setups: SeenSetup[];
+  templates: { name: string; count: number }[];
+  starts: { new: number; resume: number; fork: number };
+  latest: SeenSession;
+  /** The newest that started a new conversation (its prompt is the whole brief), if any. */
+  latestNew: SeenSession | null;
+}
+
+export interface SeenSession {
+  sessionId: string;
+  routineId: string;
+  routineTitle: string;
+  visit: number;
+  at: number;
+}
+
+export interface AgentsSeen {
+  routines: number;
+  agents: SeenAgent[];
+}

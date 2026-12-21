@@ -2,6 +2,7 @@ import { z } from "zod";
 import { emitNames, type AnyWorkflow } from "./define.ts";
 import type { HistoryEntry, RoutineRecord } from "./model.ts";
 import type { RecordedVisit } from "./contractdiff.ts";
+import { agentsSeen, type AgentsSeen } from "./agentsseen.ts";
 import type { Registry } from "./registry.ts";
 import type { Store } from "../ports/store.ts";
 
@@ -154,6 +155,26 @@ export class Queries {
       };
     });
     return state === undefined ? out : out.filter((v) => v.state === state);
+  }
+
+  /**
+   * The agents each state of a workflow started in its latest routines
+   * (`limit`, newest first): roles, profiles, models and prompt templates.
+   * Undefined for an unknown workflow.
+   */
+  agentsSeen(workflow: string, limit = 30): AgentsSeen | undefined {
+    if (!this.registry.workflows.has(workflow)) return undefined;
+    const routines = this.store.routines.list({ workflow, limit }).map((r) => ({
+      id: r.id,
+      title: r.title,
+      visitStates: this.store.history
+        .list(r.id, 1_000_000)
+        .reverse()
+        .filter((h) => h.kind === "start" || h.kind === "transition")
+        .map((h) => h.to ?? ""),
+      sessions: this.store.sessions.list({ routineId: r.id }),
+    }));
+    return agentsSeen(routines, (id) => this.store.sessions.prompt(id));
   }
 
   /**

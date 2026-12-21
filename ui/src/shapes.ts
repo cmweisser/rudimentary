@@ -7,7 +7,7 @@
 import type { Json, JsonSchema, StateManifest, Workflow } from "./workflow.ts";
 
 // What /api/workflows serves lives in workflow.ts; re-exported so `shapes.ts` stays the one place to import from.
-export type { Handler, Json, JsonSchema, StateInfo, StateManifest, Workflow } from "./workflow.ts";
+export type { AgentsSeen, Handler, Json, JsonSchema, SeenAgent, SeenSession, SeenSetup, StateInfo, StateManifest, Workflow } from "./workflow.ts";
 /** A state's declared contract: the name the story view uses for `StateManifest`. */
 export type StateContract = StateManifest;
 

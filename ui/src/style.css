@@ -200,11 +200,32 @@ textarea { width: 100%; resize: vertical; }
 .flow-write, .chip.flow-write { color: var(--accent); }
 .flow-read, .chip.flow-read { color: var(--ok); }
 
-/* state cards */
-.contract-grid { display: grid; gap: 12px 20px; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 900px) { .contract-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
-.contract-grid > section { min-width: 0; }
-.exit-row { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+/* state cards: one labelled row per fact, labels in a column of their own */
+.facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 20px; margin: 0; font-size: 14px; }
+.facts > dt { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); padding-top: 10px; }
+.facts > dd { margin: 0; min-width: 0; padding-bottom: 8px; }
+.facts > dd p { margin: 0; }
+@media (min-width: 760px) {
+  .facts { grid-template-columns: 8.5rem minmax(0, 1fr); gap: 0 20px; }
+  .facts > dt, .facts > dd { border-top: 1px solid var(--line); padding: 9px 0; }
+  .facts > dt:first-of-type, .facts > dt:first-of-type + dd { border-top: none; }
+  .facts > dt { padding-top: 12px; }
+}
+.facts table th, .facts table td { padding: 4px 12px 4px 0; border-bottom: none; }
+.facts table thead th { font-size: 11px; padding-bottom: 2px; }
+table.agents td { border-top: 1px solid var(--line); }
+table.agents tr.agent-prompt td { border-top: none; padding-bottom: 10px; }
+table.exits td:first-child { width: 1%; white-space: nowrap; }
+table.exits td:nth-child(2) { width: 1%; }
+.agent-side { margin-left: 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--run); }
+.kind-tag { display: inline-block; border-radius: 4px; background: var(--chip); padding: 1px 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); white-space: nowrap; }
+table.state-index td { padding: 3px 10px 3px 0; border-bottom: none; vertical-align: baseline; }
+table.state-index td:nth-child(-n+2) { width: 1%; white-space: nowrap; }
+table.state-index tr + tr td { border-top: 1px solid var(--line); }
+table.state-index td { padding-top: 5px; padding-bottom: 5px; }
+.agents-line { color: var(--run); }
+.agents-line .mono { color: var(--text); }
+.state-graph .node-agents { font-size: 12px; fill: var(--run); font-weight: 600; }
 .field-chip { cursor: pointer; border: 1px solid transparent; }
 .field-chip:hover, .field-chip.on { border-color: var(--hl); }
 .state-chip { cursor: pointer; border: 1px solid transparent; }
@@ -564,7 +585,7 @@ li + li > .chat-list-row { border-top: 1px solid var(--line); }
 .diff-state { border-top: 1px solid var(--line); padding-top: 10px; }
 .diff-pair { display: grid; gap: 12px 20px; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1100px) { .diff-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
-.diff-pair .contract-grid { grid-template-columns: minmax(0, 1fr); }
+.diff-pair .facts { grid-template-columns: minmax(0, 1fr); }
 .diff-side { min-width: 0; border-left: 2px solid var(--line); padding-left: 10px; }
 
 /* ------------------------------------------------------------------------

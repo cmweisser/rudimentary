@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import type { Workflow } from "./api.ts";
-import { type Focus, StateCard, StateChip } from "./contract.tsx";
+import { api, type AgentsSeen, type Workflow } from "./api.ts";
+import { agentsLine, type Focus, KindTag, type Seen, StateCard, StateChip } from "./contract.tsx";
 import { DataFlow } from "./dataflow.tsx";
-import { contractOf, exitNames, fieldFlow, kindLabel, marksFor } from "./flow.ts";
+import { contractOf, exitNames, fieldFlow, marksFor } from "./flow.ts";
 import { type Highlight, StateMap } from "./statemap.tsx";
 import { AskLink } from "./asklink.tsx";
 
@@ -27,22 +27,50 @@ function keepInUrl(state: string | null, field: string | null) {
   if (next !== location.hash) history.replaceState(null, "", next || "#");
 }
 
-/** Before a state is picked: every state, what it is and what it does, each opening its card. */
-function StateIndex({ wf, focus }: { wf: Workflow; focus: Focus }) {
+/** Before a state is picked: every state, what it is, the agents it ran and what it does, each opening its card. */
+function StateIndex({ wf, focus, seen }: { wf: Workflow; focus: Focus; seen: Seen }) {
   return (
     <div className="px-4 py-3">
-      <p className="mb-2 text-sm text-muted">Click a state, here or on the map, to see its card: what it reads and writes, which agent it runs or what it asks you, and each way out with what it guarantees.</p>
-      <ul className="plain">
-        {wf.states.map((s) => (
-          <li key={s.name} className="exit-row text-sm">
-            <StateChip wf={wf} name={s.name} focus={focus} />
-            <span className="rounded bg-chip px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-muted">{kindLabel(s)}</span>
-            {s.description && <span className="text-muted">{s.description}</span>}
-          </li>
-        ))}
-      </ul>
+      <p className="mb-2 text-sm text-muted">
+        Click a state, here or on the map, for its card: what it does, the agents it runs with their models and prompts, each way out, and the data it reads and writes.
+      </p>
+      <table className="state-index">
+        <tbody>
+          {wf.states.map((s) => (
+            <tr key={s.name}>
+              <td>
+                <StateChip wf={wf} name={s.name} focus={focus} />
+              </td>
+              <td>
+                <KindTag s={s} />
+              </td>
+              <td>
+                {s.description && <div className="text-sm text-muted">{s.description}</div>}
+                <div className="text-xs">{agentsLine(seen.data, s.name)}</div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
+}
+
+/** The agents the workflow's latest routines started, fetched once per workflow (it reads every session's prompt). */
+function useAgentsSeen(workflow: string): Seen {
+  const [seen, setSeen] = useState<Seen>({ data: null, error: null });
+  useEffect(() => {
+    let live = true;
+    setSeen({ data: null, error: null });
+    api<AgentsSeen>(`/api/workflows/${encodeURIComponent(workflow)}/agents`).then(
+      (data) => live && setSeen({ data, error: null }),
+      (e: unknown) => live && setSeen({ data: null, error: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [workflow]);
+  return seen;
 }
 
 export function WorkflowMap({ wf }: { wf: Workflow }) {
@@ -51,6 +79,7 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
   const [tab, setTab] = useState<Tab>(() => (query().get("field") && !query().get("state") ? "flow" : "state"));
   const [hoverState, setHoverState] = useState<string | null>(null);
   const [hoverField, setHoverField] = useState<string | null>(null);
+  const seen = useAgentsSeen(wf.name);
   useEffect(() => keepInUrl(selected, tab === "flow" ? pinned : null), [selected, pinned, tab]);
   // A link to this page with another state or field (pasted, or the back button) opens that one.
   useEffect(() => {
@@ -85,6 +114,8 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
   const marks = field ? marksFor(wf, field) : undefined;
   const contracted = wf.states.filter((s) => contractOf(s)).length;
   const fields = fieldFlow(wf).length;
+  const agentCounts = new Map<string, number>();
+  for (const a of seen.data?.agents ?? []) agentCounts.set(a.state, (agentCounts.get(a.state) ?? 0) + 1);
 
   return (
     <>
@@ -98,6 +129,7 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
         onSelectState={select}
         onHoverState={setHoverState}
         exitLabel={(from, to) => exitNames(wf, from, to).join(" · ") || undefined}
+        agents={agentCounts}
         {...(marks ? { marks } : {})}
       />
       {/* Always there, so pointing at a field does not push the badges away from the pointer. */}
@@ -126,9 +158,9 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
       {tab === "flow" ? (
         <DataFlow wf={wf} focus={focus} selected={selected} onPin={setPinned} />
       ) : selected ? (
-        <StateCard wf={wf} name={selected} focus={focus} onClose={() => setSelected(null)} />
+        <StateCard wf={wf} name={selected} focus={focus} onClose={() => setSelected(null)} seen={seen} />
       ) : (
-        <StateIndex wf={wf} focus={focus} />
+        <StateIndex wf={wf} focus={focus} seen={seen} />
       )}
     </>
   );

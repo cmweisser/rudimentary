@@ -165,6 +165,7 @@ export function StateMap({
   proposed = null,
   marks,
   exitLabel,
+  agents,
 }: {
   wf: Workflow;
   current: string;
@@ -194,6 +195,8 @@ export function StateMap({
   marks?: Map<string, "write" | "read">;
   /** The exits a move is, by name: shown on the highlighted moves. */
   exitLabel?: (from: string, to: string) => string | undefined;
+  /** States that started agents, with how many roles: a marker in their corner. */
+  agents?: Map<string, number>;
 }) {
   const { nodes, width, height } = layout(wf);
   const box = useRef<HTMLDivElement>(null);
@@ -382,6 +385,12 @@ export function StateMap({
                 <circle cx={0} cy={H / 2} r={5} className="node-breakpoint">
                   <title>breakpoint: the routine stops before it moves here</title>
                 </circle>
+              )}
+              {agents?.has(n.s.name) && (
+                <text x={n.w - 8} y={37} textAnchor="end" className="node-agents">
+                  ◆{(agents.get(n.s.name) ?? 0) > 1 ? String(agents.get(n.s.name)) : ""}
+                  <title>{`runs ${String(agents.get(n.s.name))} agent role${agents.get(n.s.name) === 1 ? "" : "s"} (in the latest routines)`}</title>
+                </text>
               )}
               {isHub(n) && (
                 <text x={n.w - 8} y={20} textAnchor="end" className="node-hub">
