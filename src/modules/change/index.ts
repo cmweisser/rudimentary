@@ -212,6 +212,7 @@ export function changeWorkflow(o: ChangeOptions) {
         title: "Draft",
         description: "An agent changes the flows in its own worktree and commits",
         role: "flow-changer",
+        agents: [{ role: "flow-changer", profile: o.profile ?? "claude", ...(o.model === undefined ? {} : { model: o.model }), templates: ["change", "change: revision"], does: "changes the flows in its own worktree" }],
         output: ChangeDraft,
         timeout: o.timeout ?? "1h",
         contract: {

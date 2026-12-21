@@ -189,6 +189,7 @@ export function askWorkflow(o: AskOptions = {}) {
         title: "Answer",
         description: "An agent reads the instance with the inspect tools and answers, with sources",
         role: "inspector",
+        agents: [{ role: "inspector", profile: o.profile ?? "claude", ...(o.model === undefined ? {} : { model: o.model }), templates: ["ask", "ask: follow-up"], does: "answers from the instance's own data, read-only" }],
         output: AskAnswer,
         ...(o.timeout === undefined ? {} : { timeout: o.timeout }),
         contract: {

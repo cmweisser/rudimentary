@@ -177,7 +177,11 @@ function RunsOn({ r }: { r: AgentRowData }) {
         </li>
       )}
       {differs.map((x) => (
-        <li key={`${x.runner}/${x.profile}/${x.model}`} className={`mono text-xs whitespace-nowrap ${d ? "agent-ran-other" : ""}`} title={`runner ${x.runner}${d ? "; not the declared default" : ""}`}>
+        <li
+          key={`${x.runner}/${x.profile}/${x.model}`}
+          className={`mono text-xs whitespace-nowrap ${d ? (x.model !== modelText(d) ? "agent-ran-other" : "text-muted") : ""}`}
+          title={`runner ${x.runner}${d ? (x.model !== modelText(d) ? "; another model than the declared default" : "; the declared model, on another profile") : ""}`}
+        >
           {d && <span>ran </span>}
           {x.profile.startsWith("(") ? <span className="text-muted">not recorded</span> : <>{x.profile} <span className="text-muted">·</span> <strong>{x.model}</strong></>}
           {(ran.length > 1 || d) && <span className="text-muted"> ×{x.count}</span>}
