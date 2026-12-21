@@ -23,6 +23,8 @@ export interface SeenAgent {
   role: string;
   /** For a critique loop's sessions: the loop and the side. */
   loop: { name: string; side: string } | null;
+  /** The declared agent it is (`StateDef.agents`), by role: its `slot` tag, or a loop's side. Null for sessions that do not say. */
+  slot: string | null;
   sessions: number;
   routines: number;
   setups: SeenSetup[];
@@ -89,11 +91,12 @@ export function agentsSeen(routines: readonly SeenRoutine[], promptOf: (sessionI
       const loop = s.tags["loop"] !== undefined && s.tags["role"] !== undefined ? { name: s.tags["loop"], side: s.tags["role"] } : null;
       // Sessions from before profiles were kept named themselves after the routine alone: one row for them all.
       const role = s.profile ? roleOf(s.description) : EARLIER;
-      const key = `${state}\u0000${loop ? `${loop.name}/${loop.side}` : role}`;
+      const slot = s.tags["slot"] ?? loop?.side ?? null;
+      const key = `${state}\u0000${slot === null ? `role:${role}` : `slot:${slot}`}`;
       let g = groups.get(key);
       const latest = { sessionId: s.id, routineId: r.id, routineTitle: r.title, visit: s.visit, at: s.startedAt };
       if (!g) {
-        g = { agent: { state, role, loop, sessions: 0, starts: { new: 0, resume: 0, fork: 0 }, latest, latestNew: null }, setups: new Map(), templates: new Map(), routines: new Set() };
+        g = { agent: { state, role, loop, slot, sessions: 0, starts: { new: 0, resume: 0, fork: 0 }, latest, latestNew: null }, setups: new Map(), templates: new Map(), routines: new Set() };
         groups.set(key, g);
       }
       const a = g.agent;

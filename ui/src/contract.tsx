@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react";
 import type { AgentsSeen, Json, JsonSchema, SeenAgent, StateInfo, StateManifest, Workflow } from "./api.ts";
+import { agentRows, isEarlier, modelText, type AgentRowData } from "./agents.ts";
 import { contractOf, kindLabel } from "./flow.ts";
 import { PromptView } from "./inspect.tsx";
 import { to } from "./route.ts";
@@ -157,69 +158,115 @@ function Decides({ c }: { c: StateManifest }) {
 
 const isRudimentary = (t: string) => t.startsWith("rudimentary");
 
-/** "plan: planner" → "planner" for a loop's session: the loop is said once, in the row. */
-function roleName(a: SeenAgent): string {
-  return a.loop && a.role.startsWith(`${a.loop.name}: `) ? a.role.slice(a.loop.name.length + 2) : a.role;
-}
-
 function startsText(s: SeenAgent["starts"]): string {
   const parts = [s.new ? `${String(s.new)} new` : "", s.resume ? `${String(s.resume)} continued` : "", s.fork ? `${String(s.fork)} forked` : ""].filter(Boolean);
   return parts.join(" · ");
 }
 
-function AgentRow({ a }: { a: SeenAgent }) {
+/** What it runs on: the declared default, and what ran when that differs; or only what ran. */
+function RunsOn({ r }: { r: AgentRowData }) {
+  const d = r.declared;
+  const ran = r.seen?.setups ?? [];
+  const differs = d ? ran.filter((x) => x.profile !== d.profile || x.model !== modelText(d)) : ran;
+  return (
+    <ul className="plain gap-0!">
+      {d && (
+        <li className="mono text-xs whitespace-nowrap" title={d.continues ? `the harness of ${d.continues}'s conversation` : "the declared default"}>
+          {d.profile} <span className="text-muted">·</span> <strong>{modelText(d)}</strong>
+          {d.fallback.length > 0 && <span className="text-muted"> (else {d.fallback.join(", ")})</span>}
+        </li>
+      )}
+      {differs.map((x) => (
+        <li key={`${x.runner}/${x.profile}/${x.model}`} className={`mono text-xs whitespace-nowrap ${d ? "agent-ran-other" : ""}`} title={`runner ${x.runner}${d ? "; not the declared default" : ""}`}>
+          {d && <span>ran </span>}
+          {x.profile.startsWith("(") ? <span className="text-muted">not recorded</span> : <>{x.profile} <span className="text-muted">·</span> <strong>{x.model}</strong></>}
+          {(ran.length > 1 || d) && <span className="text-muted"> ×{x.count}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Its prompt templates: the declared ones, then those seen in its prompts that it does not declare. */
+function Templates({ r }: { r: AgentRowData }) {
+  const declared = r.declared?.templates ?? [];
+  const seen = r.seen?.templates ?? [];
+  const extra = seen.filter((t) => !isRudimentary(t.name) && !declared.includes(t.name));
+  const engine = seen.filter((t) => isRudimentary(t.name));
+  const count = (name: string) => seen.find((t) => t.name === name)?.count ?? 0;
+  const of = r.seen?.sessions ?? 0;
+  return (
+    <>
+      {declared.length + extra.length === 0 ? (
+        <span className="text-xs text-muted">{r.seen ? "plain text, no template" : "none declared"}</span>
+      ) : (
+        <div className="chips">
+          {declared.map((t) => (
+            <span key={t} className="chip mono !px-2 !py-px" title={r.seen ? `in ${String(count(t))} of ${String(of)} prompts` : "declared"}>
+              {t}
+            </span>
+          ))}
+          {extra.map((t) => (
+            <span key={t.name} className={`chip mono !px-2 !py-px ${r.declared ? "chip-undeclared" : ""}`} title={`in ${String(t.count)} of ${String(of)} prompts${r.declared ? "; not declared" : ""}`}>
+              {t.name}
+            </span>
+          ))}
+        </div>
+      )}
+      {engine.length > 0 && (
+        <div className="text-xs text-muted" title="rudimentary's own parts of the prompt (the loop's protocol)">
+          + {engine.map((t) => t.name.replace(/^rudimentary:\s*/, "")).join(", ")} <span className="opacity-75">(rudimentary)</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AgentRow({ r, routines, declaring }: { r: AgentRowData; routines: number; declaring: boolean }) {
   const [open, setOpen] = useState(false);
-  const own = a.templates.filter((t) => !isRudimentary(t.name));
-  const engine = a.templates.filter((t) => isRudimentary(t.name));
-  const shown = a.latestNew ?? a.latest;
+  const a = r.seen;
+  const shown = a ? (a.latestNew ?? a.latest) : null;
   return (
     <>
       <tr>
         <td>
-          <strong>{roleName(a)}</strong>
-          {a.loop && <span className="agent-side">{a.loop.side}</span>}
-        </td>
-        <td>
-          <ul className="plain gap-0!">
-            {a.setups.map((s) => (
-              <li key={`${s.runner}/${s.profile}/${s.model}`} className="mono text-xs whitespace-nowrap" title={`runner ${s.runner}`}>
-                {s.profile.startsWith("(") ? <span className="text-muted">not recorded</span> : <>{s.profile} <span className="text-muted">·</span> <strong>{s.model}</strong></>}
-                {a.setups.length > 1 && <span className="text-muted"> ×{s.count}</span>}
-              </li>
-            ))}
-          </ul>
-        </td>
-        <td>
-          {own.length === 0 ? (
-            <span className="text-xs text-muted">plain text, no template</span>
-          ) : (
-            <div className="chips">
-              {own.map((t) => (
-                <span key={t.name} className="chip mono !px-2 !py-px" title={`in ${String(t.count)} of ${String(a.sessions)} prompts`}>
-                  {t.name}
-                </span>
-              ))}
+          <strong>{r.name}</strong>
+          {r.side && <span className="agent-side">{r.side}</span>}
+          {r.declared?.does && <div className="text-xs text-muted">{r.declared.does}</div>}
+          {r.declared?.continues && <div className="text-xs text-muted">continues {r.declared.continues}'s conversation</div>}
+          {!r.declared && declaring && !isEarlier(a as SeenAgent) && (
+            <div className="text-xs text-muted" title="the state declares its agents, and not this one">
+              not declared
             </div>
           )}
-          {engine.length > 0 && (
-            <div className="text-xs text-muted" title="rudimentary's own parts of the prompt (the loop's protocol)">
-              + {engine.map((t) => t.name.replace(/^rudimentary:\s*/, "")).join(", ")} <span className="opacity-75">(rudimentary)</span>
-            </div>
-          )}
+        </td>
+        <td>
+          <RunsOn r={r} />
+        </td>
+        <td>
+          <Templates r={r} />
         </td>
         <td className="text-xs text-muted">
-          <div className="whitespace-nowrap">
-            {a.sessions} session{a.sessions === 1 ? "" : "s"} · {a.routines} routine{a.routines === 1 ? "" : "s"}
-          </div>
-          <div>{startsText(a.starts)}</div>
+          {a ? (
+            <>
+              <div className="whitespace-nowrap">
+                {a.sessions} session{a.sessions === 1 ? "" : "s"} · {a.routines} routine{a.routines === 1 ? "" : "s"}
+              </div>
+              <div>{startsText(a.starts)}</div>
+            </>
+          ) : (
+            <span className="whitespace-nowrap">not in the latest {routines}</span>
+          )}
         </td>
         <td className="text-right">
-          <button className="ghost whitespace-nowrap !px-2 !py-0 text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? "▾" : "▸"} prompt
-          </button>
+          {shown && (
+            <button className="ghost whitespace-nowrap !px-2 !py-0 text-xs" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? "▾" : "▸"} prompt
+            </button>
+          )}
         </td>
       </tr>
-      {open && (
+      {open && a && shown && (
         <tr className="agent-prompt">
           <td colSpan={5}>
             <p className="text-xs text-muted">
@@ -243,18 +290,19 @@ function mayRunAgents(s: StateInfo): boolean {
 }
 
 function Agents({ s, seen }: { s: StateInfo; seen: Seen }) {
-  const mine = seen.data?.agents.filter((a) => a.state === s.name) ?? [];
-  const expected = contractOf(s)?.kind === "agent" || contractOf(s)?.kind === "loop";
-  if (seen.error) return <Fact label="Agents">{<p className="error text-sm">{seen.error}</p>}</Fact>;
-  if (!seen.data) return <Fact label="Agents">{<p className="text-sm text-muted">Looking through the latest routines…</p>}</Fact>;
-  if (mine.length === 0 && !expected && !mayRunAgents(s)) return null;
-  const n = seen.data.routines;
+  const declared = s.agents ?? [];
+  const rows = agentRows(s, seen.data?.agents ?? []);
+  const expected = declared.length > 0 || contractOf(s)?.kind === "agent" || contractOf(s)?.kind === "loop";
+  if (rows.length === 0 && !expected && !mayRunAgents(s) && !seen.error) return null;
+  const n = seen.data?.routines ?? 0;
   return (
     <Fact label="Agents">
-      {mine.length === 0 ? (
+      {seen.error && <p className="error text-sm">Could not read what ran: {seen.error}</p>}
+      {rows.length === 0 ? (
         <p className="text-sm text-muted">
-          {expected ? "None ran yet" : "None"} in the latest {n} routine{n === 1 ? "" : "s"}
-          {expected ? "." : ": as far as the runs show, this state runs no agent."}
+          {!seen.data
+            ? "Looking through the latest routines…"
+            : `None declared, and none ran in the latest ${String(n)} routine${n === 1 ? "" : "s"}${expected ? "." : ": as far as the runs show, this state runs no agent."}`}
         </p>
       ) : (
         <>
@@ -264,18 +312,19 @@ function Agents({ s, seen }: { s: StateInfo; seen: Seen }) {
                 <th>Role</th>
                 <th>Profile · model</th>
                 <th>Prompt templates</th>
-                <th>Seen</th>
+                <th>Ran</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {mine.map((a) => (
-                <AgentRow key={a.loop ? `${a.loop.name}/${a.loop.side}` : a.role} a={a} />
+              {rows.map((r) => (
+                <AgentRow key={r.key} r={r} routines={n} declaring={declared.length > 0} />
               ))}
             </tbody>
           </table>
           <p className="mt-1 text-xs text-muted">
-            What the latest {n} routine{n === 1 ? "" : "s"} ran, from their sessions; the code chooses again on every run.
+            {declared.length > 0 ? "Profile, model and templates as the workflow declares them; " : "Nothing declared: "}
+            {seen.data ? `what ran, from the latest ${String(n)} routine${n === 1 ? "" : "s"}.` : "looking through the latest routines…"}
           </p>
         </>
       )}
@@ -439,21 +488,31 @@ export function StateBody({ wf, s, focus, seen }: { wf: Workflow; s: StateInfo; 
   return c ? <Contracted wf={wf} s={s} c={c} focus={focus} seen={seen} /> : <Uncontracted wf={wf} s={s} focus={focus} seen={seen} />;
 }
 
-/** The agents of one state in a line: "planner sonnet · reviewer opus". */
-export function agentsLine(seen: AgentsSeen | null, state: string): ReactNode {
-  const mine = seen?.agents.filter((a) => a.state === state && a.setups.some((x) => !x.profile.startsWith("("))) ?? [];
-  if (!mine.length) return null;
+/** The agents of one state in a line: "planner sonnet · reviewer opus" (declared, else what ran). */
+export function agentsLine(s: StateInfo, seen: AgentsSeen | null): ReactNode {
+  const rows = agentRows(s, seen?.agents ?? []).filter((r) => r.declared || (r.seen && !isEarlier(r.seen)));
+  if (!rows.length) return null;
   return (
     <span className="agents-line">
       <span className="text-muted">agents: </span>
-      {mine.map((a, i) => (
-        <Fragment key={i}>
+      {rows.map((r, i) => (
+        <Fragment key={r.key}>
           {i > 0 && <span className="text-muted"> · </span>}
-          {roleName(a)} <span className="mono">{a.setups[0]?.model ?? ""}</span>
+          {r.name} <span className="mono">{r.declared ? modelText(r.declared) : (r.seen?.setups[0]?.model ?? "")}</span>
         </Fragment>
       ))}
     </span>
   );
+}
+
+/** How many agents each state runs, declared or seen: for the map. */
+export function agentCounts(wf: Workflow, seen: AgentsSeen | null): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of wf.states) {
+    const n = agentRows(s, seen?.agents ?? []).filter((r) => r.declared || (r.seen && !isEarlier(r.seen))).length;
+    if (n) out.set(s.name, n);
+  }
+  return out;
 }
 
 /** A Focus that does nothing: for a card shown where there is no map to point at (the contract diff). */

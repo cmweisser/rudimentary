@@ -55,6 +55,7 @@ describe("agentsSeen", () => {
           session({ id: "c1", visit: 1, description: "Ticket A · plan: reviewer r1", tags: { loop: "plan", role: "checker", round: "1" }, modelRequested: "opus", startedAt: 2 }),
           session({ id: "p2", visit: 1, description: "Ticket A · plan: planner r2", tags: { loop: "plan", role: "maker", round: "2" }, modelRequested: "sonnet", resumes: "p1", startedAt: 3 }),
           session({ id: "t", visit: 3, description: "Ticket A · coder", profile: "pi-sandbox", model: "gpt-6.2-sol", startedAt: 4 }),
+          session({ id: "t2", visit: 3, description: "Ticket A · the coder again", profile: "pi-sandbox", tags: { slot: "coder" }, startedAt: 4.5 }),
           session({ id: "x", visit: 3, description: "take-over", takeover: true, startedAt: 5 }),
           session({ id: "o1", visit: 3, description: "turn Ticket A", profile: "", startedAt: 6 }),
           session({ id: "o2", visit: 3, description: "Ticket A", profile: "", startedAt: 7 }),
@@ -76,6 +77,7 @@ describe("agentsSeen", () => {
       ["plan", "plan: planner", 3, 2],
       ["plan", "plan: reviewer", 1, 1],
       ["turn", "coder", 1, 1],
+      ["turn", "the coder again", 1, 1],
       ["turn", EARLIER, 2, 1],
     ]);
   });
@@ -94,6 +96,8 @@ describe("agentsSeen", () => {
     expect(planner?.starts).toEqual({ new: 2, resume: 1, fork: 0 });
     expect(planner?.latest).toMatchObject({ sessionId: "p3", routineId: "b", visit: 1 });
     expect(seen.agents[1]?.latestNew).toMatchObject({ sessionId: "c1" });
+    // A session with a slot is that declared agent, whatever its description; a loop's side is its slot.
+    expect(seen.agents.map((a) => a.slot)).toEqual(["maker", "checker", null, "coder", null]);
     // No model asked for: the one it ran on.
     expect(seen.agents[2]?.setups[0]).toMatchObject({ profile: "pi-sandbox", model: "gpt-6.2-sol" });
   });

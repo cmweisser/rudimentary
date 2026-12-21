@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentStart, ArtifactRef, StateContext, StateDef, Uses, RetryPolicy } from "./define.ts";
+import type { AgentDecl, AgentStart, ArtifactRef, StateContext, StateDef, Uses, RetryPolicy } from "./define.ts";
 import type { Json } from "./json.ts";
 import { joinPrompts, renderParts, type PromptInput } from "./prompt.ts";
 import { agentTurn, type CrashRetry, type ExecutionBudget, type TurnSpec } from "./turns.ts";
@@ -150,6 +150,13 @@ export interface CritiqueLoopDef<S extends string, I, D> {
   phases?: { maker?: string; checker?: string };
   /** A turn whose session crashes (exits non-zero without its signal) is run again, with backoff. Default: agentTurn's. */
   crashRetry?: CrashRetry | false;
+  /**
+   * The maker and checker as the dashboard shows them (roles "maker" and
+   * "checker"): their default profile and model, prompt templates, what
+   * they do. A side given as a fixed role needs none (its profile and model
+   * are known); one given as a function of the routine should declare them.
+   */
+  agents?: readonly AgentDecl[];
 }
 
 /**
@@ -169,6 +176,7 @@ export interface LoopStateDef<I, D> {
   retry?: RetryPolicy;
   uses?: Uses<I, D>;
   sessionUses?: Uses<I, D>;
+  agents?: readonly AgentDecl[];
 }
 
 const makerSignal = z.object({ summary: z.string() });
@@ -243,6 +251,8 @@ export function critiqueLoop<I = unknown, D = unknown>(def: CritiqueLoopDef<stri
   };
   if (def.title !== undefined) state.title = def.title;
   state.description = def.description ?? `critique loop ${def.name}: at most ${String(def.maxRounds)} rounds`;
+  const agents = loopAgents(def);
+  if (agents.length) state.agents = agents;
   if (def.guard) state.guard = def.guard;
   if (def.retry) state.retry = def.retry;
   // Agent capacity belongs to sessions, not the loop's retry backoff or bookkeeping.
@@ -251,6 +261,26 @@ export function critiqueLoop<I = unknown, D = unknown>(def: CritiqueLoopDef<stri
     state.sessionUses = (view) => (typeof def.uses === "function" ? def.uses(view) : def.uses ?? []).filter((p) => p === "agents");
   }
   return state as unknown as LoopStateDef<I, D>;
+}
+
+/**
+ * A loop's agents: each side's fixed role (profile, model) merged with what
+ * `agents` declares for it, named after `roles`.
+ */
+function loopAgents<S extends string, I, D>(def: CritiqueLoopDef<S, I, D>): AgentDecl[] {
+  for (const a of def.agents ?? []) {
+    if (a.role !== "maker" && a.role !== "checker") throw new Error(`critiqueLoop ${def.name}: agents are "maker" and "checker", not ${a.role}`);
+  }
+  const out: AgentDecl[] = [];
+  for (const side of ["maker", "checker"] as const) {
+    const r = def[side];
+    const fixed = typeof r === "function" ? null : { profile: r.profile, ...(r.model === undefined ? {} : { model: r.model }) };
+    const declared = def.agents?.find((a) => a.role === side);
+    const label = def.roles?.[side];
+    if (declared) out.push({ ...(label === undefined ? {} : { label }), ...fixed, ...declared });
+    else if (fixed) out.push({ role: side, ...(label === undefined ? {} : { label }), ...fixed });
+  }
+  return out;
 }
 
 /** The record a loop left on this routine (its latest run), or null. */
@@ -327,6 +357,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       description: `${label}${makerName} r${String(round)}`,
       prompt: joinPrompts(mText, mProtocol),
       tags: { loop: name, role: "maker", round: String(round) },
+      slot: "maker",
       ...(round === 1 ? fromOf(maker) : { resume: required(makerSession) }),
       ...(round === 1 && !maker.from ? place(maker) : {}),
     };
@@ -369,6 +400,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       description: `${label}${checkerName} r${String(round)}`,
       prompt: joinPrompts(cText, cProtocol),
       tags: { loop: name, role: "checker", round: String(round) },
+      slot: "checker",
       ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { ...mounts(checker), cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),
     };
     const schema: z.ZodType<{ verdict: Verdict; summary: string }> = final ? finalSignal : checkerSignal;

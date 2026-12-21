@@ -33,7 +33,10 @@ export { critiqueLoop, critiqueSource, loopRecord, LOOP_OUTCOMES } from "../core
 export type { CritiqueLoopDef, LoopExecution, LoopOutcome, LoopOutput, LoopStateDef, LoopRecord, LoopRole, LoopRound, LoopTurn, Verdict } from "../core/loop.ts";
 export type { PartValue, Prompt, PromptInput, PromptPart, PromptValue } from "../core/prompt.ts";
 export type { CrashRetry, ExecutionBudget, TurnResult, TurnSpec } from "../core/turns.ts";
+export { agentManifest } from "../core/define.ts";
 export type {
+  AgentDecl,
+  AgentManifest,
   AgentStart,
   ApprovalRequest,
   ApprovalResponse,

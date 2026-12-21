@@ -98,6 +98,35 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `uses` | `Uses<I, D>?` | pool slots held while in this state; the routine queues for them before `onEnter` |
 | `contract` | `StateManifest?` | the state's declared contract as data; set by the [building blocks](#state-contracts), served on the workflow, read by the explorer |
 | `retired` | `string[]?` | journaled operations the code no longer makes, as `"<op>:<name>"`; a visit recorded on older code passes over them on replay. See [Changing a workflow with routines in flight](#changing-a-workflow-with-routines-in-flight) |
+| `agents` | `AgentDecl[]?` | the agents the state runs, for the dashboard: see [Declaring a state's agents](#declaring-a-states-agents) |
+
+#### Declaring a state's agents
+
+The code that starts a state's agents is a function of the routine, so the
+dashboard cannot tell from the definition which agents a state runs. A state
+says so in `agents`, a list of `AgentDecl`:
+
+| field | type | |
+|---|---|---|
+| `role` | `string` | its slot in the state, unique there: `"maker"`, `"coder"` |
+| `label` | `string?` | what to call it, where the role is terse: `"planner"` |
+| `profile` | `string` | the harness profile it runs with by default |
+| `model` | `ModelChoice?` | its default model; none: the harness's own |
+| `templates` | `string[]?` | the prompt templates its prompts are made of, by the names their parts carry (`renderParts`) |
+| `does` | `string?` | what it does, in a few words |
+| `continues` | `string?` | whose conversation it continues or branches from, in words ("the coder"): it runs on that one's harness, whatever `profile` says |
+
+`GET /api/workflows` serves them on each state as `agents`
+(`AgentManifest`: the model as its id, its `fallback` apart, absent fields
+null), and `agentManifest(decl)` makes one. A session started for one says
+which with `AgentStart.slot` (its role), kept as the session's `slot` tag; a
+state that declares a single agent needs not, its sessions are that one.
+`critiqueLoop` and `blocks().loop` declare `"maker"` and `"checker"` from
+roles given as plain objects (profile, model, and `roles` as the label) and
+merge what their own `agents` says, which a side given as a function of the
+routine needs; their sessions carry the slot. `agentStep` gives its sessions
+the slot `role`, and may declare only that role. A state that declares a
+role twice fails `defineWorkflow`.
 
 A **visit** is one stay in a state. Entering a state increments
 `ctx.routine.visit`; coming back to a state later is a new visit, so its steps
@@ -485,7 +514,9 @@ const res = await ctx.agent.run({ profile: "claude", mode: "batch", description:
 ```
 
 `ctx.agent.start` takes an `AgentStart`: the runner's `AgentSpec` plus
-`runner`, `resume`, `fork`, `tags`, `uses` and `queueWarningAfter`.
+`runner`, `resume`, `fork`, `tags`, `slot`, `uses` and `queueWarningAfter`.
+`slot` says which of the state's declared agents the session is (see
+[Declaring a state's agents](#declaring-a-states-agents)).
 `uses: ["agents"]` on an agent start acquires global and space slots for that
 session only. Admission waits do not start its execution timeout. Slots remain
 reserved until the runner confirms exit, even if stop fails or the routine is

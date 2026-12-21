@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentStart, RetryPolicy, RoutineResult, StateContext, StateDef, StateManifest, StateView, Transition, Uses, WorkflowRef } from "./define.ts";
+import type { AgentDecl, AgentStart, RetryPolicy, RoutineResult, StateContext, StateDef, StateManifest, StateView, Transition, Uses, WorkflowRef } from "./define.ts";
 
 export type { StateView } from "./define.ts";
 import { toJson, type Json } from "./json.ts";
@@ -97,6 +97,8 @@ interface Common<I, D> {
   uses?: Uses<I, D>;
   /** See `StateDef.retired`. */
   retired?: readonly string[];
+  /** See `StateDef.agents`. */
+  agents?: readonly AgentDecl[];
 }
 
 function schemaJson(s: z.ZodType | undefined): Json {
@@ -236,6 +238,7 @@ function finish<S extends string, I, D, E extends string>(
   if (common.retry) def.retry = common.retry;
   if (common.uses) def.uses = common.uses;
   if (common.retired) def.retired = common.retired;
+  if (common.agents?.length) def.agents = common.agents;
   return def;
 }
 
@@ -266,6 +269,8 @@ export function blocks<S extends string, I, D>() {
       timeout?: Duration;
     },
   ): StateDef<S, I, D> {
+    const other = def.agents?.find((a) => a.role !== def.role);
+    if (other) throw new Error(`agentStep ${def.role}: it runs one agent, ${def.role}; it declares ${other.role}`);
     return finish(
       "agent",
       def.contract,
@@ -276,6 +281,7 @@ export function blocks<S extends string, I, D>() {
         const res = await agentTurn(raw, {
           ...spec,
           description: spec.description ?? def.role,
+          slot: def.role,
           prompt: joinPrompts(spec.prompt, protocol),
           schema: def.output,
           ...(def.crashRetry === undefined ? {} : { crashRetry: def.crashRetry }),
@@ -415,6 +421,7 @@ export function blocks<S extends string, I, D>() {
     if (def.uses) common.uses = def.uses;
     const st = finish("loop", contract, common, async (ctx) => (await run(ctx as unknown as StateContext<S, I, D>)) as Transition<S>, { loop: { name: def.name, maxRounds: def.maxRounds } }, goAs);
     if (inner.sessionUses) st.sessionUses = inner.sessionUses;
+    if (inner.agents) st.agents = inner.agents;
     if (def.guard) {
       const own = def.guard;
       const req = st.guard;

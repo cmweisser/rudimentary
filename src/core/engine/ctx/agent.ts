@@ -69,7 +69,10 @@ export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionM
       prepare: () => {
         // Admission metadata is engine-only, never sent to a runner.
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { runner: runnerName, resume, fork, tags, uses: _uses, queueWarningAfter: _warning, ...rest } = spec;
+        const { runner: runnerName, resume, fork, tags, slot: givenSlot, uses: _uses, queueWarningAfter: _warning, ...rest } = spec;
+        // A state that declares one agent: every session it starts is that one.
+        const declared = state?.agents ?? [];
+        const slot = givenSlot ?? (declared.length === 1 ? declared[0]?.role : undefined);
         let runner = d.registry.runner(runnerName);
         let prev: SessionRecord | undefined;
         if (source !== undefined) {
@@ -108,7 +111,7 @@ export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionM
               model: asked === null ? (prev?.model ?? null) : null,
               modelRequested: asked ?? prev?.modelRequested ?? null,
               cwd: prev?.cwd ?? null,
-              tags: tags ?? {},
+              tags: { ...(tags ?? {}), ...(slot === undefined ? {} : { slot }) },
               usage: null,
             };
           },

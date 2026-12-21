@@ -224,6 +224,8 @@ table.state-index td:nth-child(-n+2) { width: 1%; white-space: nowrap; }
 table.state-index tr + tr td { border-top: 1px solid var(--line); }
 table.state-index td { padding-top: 5px; padding-bottom: 5px; }
 .agents-line { color: var(--run); }
+.agent-ran-other { color: var(--warn); }
+.chip.chip-undeclared { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .agents-line .mono { color: var(--text); }
 .state-graph .node-agents { font-size: 12px; fill: var(--run); font-weight: 600; }
 .field-chip { cursor: pointer; border: 1px solid transparent; }

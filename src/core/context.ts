@@ -254,6 +254,12 @@ export type AgentStart = Omit<AgentSpec, "resume" | "fork" | "prompt" | "workDir
   fork?: string;
   /** Labels to find the session by later (`ctx.sessions.list({ tags })`), e.g. `{ loop: "cheap", role: "maker" }`. */
   tags?: Record<string, string>;
+  /**
+   * Which of the state's declared agents (`StateDef.agents`) this session
+   * is, by role. Kept as the session's `slot` tag. Loops and agent steps set
+   * it; a state that declares one agent needs not.
+   */
+  slot?: string;
   /** Pools acquired for this session only, after any conversation wait; released only on confirmed exit. Do not also declare these in state `uses`. */
   uses?: string[];
   /** Warn once when pool admission takes this long; queueing has no execution deadline. */

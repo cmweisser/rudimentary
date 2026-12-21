@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { emitNames, type AnyWorkflow } from "./define.ts";
+import { agentManifest, emitNames, type AnyWorkflow } from "./define.ts";
 import type { HistoryEntry, RoutineRecord } from "./model.ts";
 import type { RecordedVisit } from "./contractdiff.ts";
 import { agentsSeen, type AgentsSeen } from "./agentsseen.ts";
@@ -412,6 +412,8 @@ export function describeWorkflow(w: AnyWorkflow) {
       contract: s.contract ?? null,
       /** Journaled operations its code no longer makes (`StateDef.retired`). */
       retired: s.retired ? [...s.retired] : [],
+      /** The agents it declares it runs (`StateDef.agents`). */
+      agents: (s.agents ?? []).map(agentManifest),
     })),
   };
 }

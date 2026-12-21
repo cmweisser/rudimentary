@@ -5,7 +5,7 @@ import type { Json } from "./json.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord } from "./model.ts";
 import type { StateContext, StartRequest, Transition } from "./context.ts";
-import type { AgentRunner } from "../ports/runner.ts";
+import type { AgentRunner, ModelChoice } from "../ports/runner.ts";
 import type { ExecResult } from "../ports/system.ts";
 
 export type * from "./context.ts";
@@ -66,6 +66,56 @@ export interface StateDef<S extends string, I, D> {
    * a wait it left pending stays pending, unanswered, until the visit ends.
    */
   retired?: readonly string[];
+  /**
+   * The agents the state runs, each by its role (its slot in the state),
+   * with what it runs on by default and the prompt templates it gets. For
+   * the dashboard, which cannot see into the code that starts them; the
+   * session a start makes for one says which (`AgentStart.slot`). Loops and
+   * agent steps fill in what they know.
+   */
+  agents?: readonly AgentDecl[];
+}
+
+/** An agent a state runs, as declared on the state (`StateDef.agents`). */
+export interface AgentDecl {
+  /** Its slot in the state, unique there: "maker", "checker", "coder". Sessions started for it carry it (`AgentStart.slot`). */
+  role: string;
+  /** What to call it where the role is too terse: "planner". */
+  label?: string;
+  /** The harness profile it runs with by default. */
+  profile: string;
+  /** The model it runs by default; none: the harness's own. */
+  model?: ModelChoice;
+  /** The prompt templates its prompts are made of, by the names their parts carry (`renderParts`). */
+  templates?: readonly string[];
+  /** What it does, in a few words. */
+  does?: string;
+  /**
+   * Whose conversation it continues or branches from, in words ("the
+   * coder"): it then runs on that one's harness (and model, unless it asks
+   * for another), whatever `profile` says.
+   */
+  continues?: string;
+}
+
+/** An agent declaration as data, for the dashboard. */
+export interface AgentManifest {
+  role: string;
+  label: string | null;
+  profile: string;
+  /** null: the harness's default. */
+  model: string | null;
+  /** Models tried in order when `model` is not available. */
+  fallback: string[];
+  templates: string[];
+  does: string | null;
+  continues: string | null;
+}
+
+export function agentManifest(a: AgentDecl): AgentManifest {
+  const model = a.model === undefined ? null : typeof a.model === "string" ? a.model : a.model.id;
+  const fallback = a.model !== undefined && typeof a.model !== "string" ? [...(a.model.fallback ?? [])] : [];
+  return { role: a.role, label: a.label ?? null, profile: a.profile, model, fallback, templates: [...(a.templates ?? [])], does: a.does ?? null, continues: a.continues ?? null };
 }
 
 /** A state's contract as plain data: what the dashboard draws and the contract explorer reads. */
@@ -156,6 +206,9 @@ export function defineWorkflow<const S extends string, I, D = Record<string, nev
     if (st.terminal && (st.run || st.next?.length)) {
       throw new Error(`workflow ${def.name}: terminal state ${name} cannot have run or next`);
     }
+    const roles = (st.agents ?? []).map((a) => a.role);
+    const twice = roles.find((r, i) => roles.indexOf(r) !== i);
+    if (twice !== undefined) throw new Error(`workflow ${def.name}: state ${name} declares agent ${twice} twice`);
   }
   if (!(def.initial in def.states)) throw new Error(`workflow ${def.name}: unknown initial state ${def.initial}`);
   for (const h of def.on ?? []) {

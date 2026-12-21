@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type AgentsSeen, type Workflow } from "./api.ts";
-import { agentsLine, type Focus, KindTag, type Seen, StateCard, StateChip } from "./contract.tsx";
+import { agentCounts, agentsLine, type Focus, KindTag, type Seen, StateCard, StateChip } from "./contract.tsx";
 import { DataFlow } from "./dataflow.tsx";
 import { contractOf, exitNames, fieldFlow, marksFor } from "./flow.ts";
 import { type Highlight, StateMap } from "./statemap.tsx";
@@ -46,7 +46,7 @@ function StateIndex({ wf, focus, seen }: { wf: Workflow; focus: Focus; seen: See
               </td>
               <td>
                 {s.description && <div className="text-sm text-muted">{s.description}</div>}
-                <div className="text-xs">{agentsLine(seen.data, s.name)}</div>
+                <div className="text-xs">{agentsLine(s, seen.data)}</div>
               </td>
             </tr>
           ))}
@@ -114,8 +114,7 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
   const marks = field ? marksFor(wf, field) : undefined;
   const contracted = wf.states.filter((s) => contractOf(s)).length;
   const fields = fieldFlow(wf).length;
-  const agentCounts = new Map<string, number>();
-  for (const a of seen.data?.agents ?? []) agentCounts.set(a.state, (agentCounts.get(a.state) ?? 0) + 1);
+  const agents = agentCounts(wf, seen.data);
 
   return (
     <>
@@ -129,7 +128,7 @@ export function WorkflowMap({ wf }: { wf: Workflow }) {
         onSelectState={select}
         onHoverState={setHoverState}
         exitLabel={(from, to) => exitNames(wf, from, to).join(" · ") || undefined}
-        agents={agentCounts}
+        agents={agents}
         {...(marks ? { marks } : {})}
       />
       {/* Always there, so pointing at a field does not push the badges away from the pointer. */}

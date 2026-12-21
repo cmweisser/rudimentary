@@ -19,6 +19,22 @@ export interface StateInfo {
   contract?: StateManifest | null;
   /** Journaled operations its code no longer makes (`StateDef.retired`). */
   retired?: string[];
+  /** The agents it declares it runs (`StateDef.agents`); absent from servers before they were served. */
+  agents?: AgentManifest[];
+}
+
+/** A declared agent (`AgentManifest` in src/core/define.ts). */
+export interface AgentManifest {
+  role: string;
+  label: string | null;
+  profile: string;
+  /** null: the harness's default. */
+  model: string | null;
+  fallback: string[];
+  templates: string[];
+  does: string | null;
+  /** Whose conversation it continues: it runs on that one's harness. */
+  continues: string | null;
 }
 
 /** A state's contract as data (`StateManifest` in src/core/define.ts), with JSON Schemas instead of zod. */
@@ -106,6 +122,8 @@ export interface SeenAgent {
   state: string;
   role: string;
   loop: { name: string; side: string } | null;
+  /** The declared agent it is, by role (its `slot` tag, or a loop's side); null when the sessions do not say. */
+  slot: string | null;
   sessions: number;
   routines: number;
   setups: SeenSetup[];

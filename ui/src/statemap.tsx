@@ -389,7 +389,7 @@ export function StateMap({
               {agents?.has(n.s.name) && (
                 <text x={n.w - 8} y={37} textAnchor="end" className="node-agents">
                   ◆{(agents.get(n.s.name) ?? 0) > 1 ? String(agents.get(n.s.name)) : ""}
-                  <title>{`runs ${String(agents.get(n.s.name))} agent role${agents.get(n.s.name) === 1 ? "" : "s"} (in the latest routines)`}</title>
+                  <title>{`runs ${String(agents.get(n.s.name))} agent${agents.get(n.s.name) === 1 ? "" : "s"}`}</title>
                 </text>
               )}
               {isHub(n) && (
