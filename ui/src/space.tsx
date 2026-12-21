@@ -65,7 +65,7 @@ export function SpaceHead() {
 }
 
 /** Pages that exist in every space; switching keeps you on them. Others (a routine, a review) go to the space's start. */
-const SPACE_PAGES = new Set(["routines", "workflows", "system", "jobs", "topics", "events", "capacity"]);
+const SPACE_PAGES = new Set(["routines", "workflows", "system", "jobs", "topics", "events", "capacity", "chat"]);
 
 function samePage(): string {
   const [page, arg] = routeParts();

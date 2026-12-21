@@ -376,7 +376,9 @@ function App() {
   const tint = current === undefined ? undefined : spaceColor(current, configured?.color);
   const askTarget = useAskTarget();
   const askEnabled = askTarget !== null;
-  const askLabel = askTarget === "chat" ? "Chat" : "Ask";
+  const chatEnabled = askTarget === "chat";
+  const chatThread = page === "chat" && !!arg;
+  const askLabel = chatEnabled ? "New chat" : "Ask";
   const asked = page === "ask" || page === "chat";
   const [asking, setAsking] = useState(false);
   const needs = needsCount(spaces);
@@ -391,15 +393,31 @@ function App() {
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   }, [askEnabled]);
-  const section = page === "" ? "" : SYSTEM_PAGES.has(page) ? "system" : page === "review" || page === "answer" ? "" : page;
+  // Mobile Safari resizes the visual viewport, not the layout viewport, for the keyboard.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!chatThread || !viewport) return;
+    const style = document.documentElement.style;
+    const size = () => {
+      if (viewport.scale === 1) style.setProperty("--chat-height", `${String(viewport.height)}px`);
+    };
+    size();
+    viewport.addEventListener("resize", size);
+    return () => {
+      viewport.removeEventListener("resize", size);
+      style.removeProperty("--chat-height");
+    };
+  }, [chatThread]);
+  const section = chatEnabled && page === "ask" ? "chat" : SYSTEM_PAGES.has(page) ? "system" : page === "review" || page === "answer" ? "" : page;
   const nav: [string, string, IconName][] = [
     ["", "Now", "inbox"],
     ["routines", "Routines", "play"],
     ["workflows", "Workflows", "layers"],
     ["system", "System", "gauge"],
   ];
+  if (chatEnabled) nav.push(["chat", "Chats", "msg"]);
   const tab = (p: string, label: string, icon: IconName, cls: string) => (
-    <a key={p} href={to(`/${p}`)} className={`${cls} ${section === p ? "active" : ""}`} aria-current={section === p ? "page" : undefined}>
+    <a key={p} href={to(`/${p}`)} className={`${cls}${p === "chat" ? " chat-tab" : ""}${section === p ? " active" : ""}`} aria-current={section === p ? "page" : undefined}>
       <Icon name={icon} size={cls === "tabbar-item" ? 20 : 15} />
       <span>{label}</span>
       {p === "" && needs > 0 && <span className="count">{needs}</span>}
@@ -413,7 +431,7 @@ function App() {
         {spaces && spaces.spaces.length > 0 && <SpaceSwitcher view={spaces} />}
         <span className="topbar-tabs">{nav.map(([p, label, icon]) => tab(p, label, icon, "topbar-tab"))}</span>
         {askEnabled && (
-          <button type="button" className={`ask-button ${asked ? "on" : ""}`} onClick={() => setAsking(true)} title={`${askTarget === "chat" ? "Chat with" : "Ask"} an agent about what you are looking at (⌘K / Ctrl+K)`}>
+          <button type="button" className={`ask-button ${asked ? "on" : ""}`} onClick={() => setAsking(true)} aria-label={askLabel} title={`${askTarget === "chat" ? "Chat with" : "Ask"} an agent about what you are looking at (⌘K / Ctrl+K)`}>
             <Icon name="sparkle" size={15} />
             <span className="ask-label">{askLabel}</span>
             <kbd>⌘K</kbd>
@@ -423,8 +441,8 @@ function App() {
           <Running />
         </span>
       </nav>
-      <main>
-        <SpaceHead />
+      <main className={chatThread ? "chat-main" : undefined}>
+        {!chatThread && <SpaceHead />}
         {SYSTEM_PAGES.has(page) && !(page === "topics" && name) && <SystemTabs page={page} />}
         {page === "routines" && name ? (
           <RoutinePage key={name} id={name} />
@@ -464,7 +482,7 @@ function App() {
       </main>
       <nav className="tabbar" aria-label="sections">
         {nav.map(([p, label, icon]) => tab(p, label, icon, "tabbar-item"))}
-        {askEnabled && (
+        {askEnabled && !chatEnabled && (
           <button type="button" className={`tabbar-item ${asked ? "active" : ""}`} onClick={() => setAsking(true)}>
             <Icon name="sparkle" size={20} />
             <span>{askLabel}</span>

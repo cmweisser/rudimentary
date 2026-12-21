@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useStickToBottom } from "use-stick-to-bottom";
 import { api, type Json, type Routine, type RoutineDetail, type Session, type Workflow } from "./api.ts";
 import { ASK, CHAT, type AskContext } from "./asklink.tsx";
-import { ProposeChange } from "./change.tsx";
-import { TranscriptView } from "./inspect.tsx";
+import { ProposeChange, useChangeEnabled } from "./change.tsx";
+import { Icon } from "./glyph.tsx";
+import { Modal, TranscriptContent } from "./inspect.tsx";
 import { duration } from "./names.ts";
 import { Md } from "./rich.tsx";
 import { currentSpace, routeParts, spaceParam, to } from "./route.ts";
-import { ago, Badge, Card, useAction, useLive } from "./ui.tsx";
+import { SessionStep, toolStep, type Item, type Transcript, type Turn } from "./session-step.tsx";
+import { ago, Badge, Card, useAction, useLive, usePolling } from "./ui.tsx";
 
 /**
  * Chat: a conversation with an agent harness in a space's repos (the `chat`
@@ -227,7 +230,7 @@ function NewChat({ choices, initial, compact = false, onStarted }: { choices: Ch
     });
   };
   return (
-    <div className="flex flex-col gap-2 px-3.5 py-3">
+    <div className="chat-new-form flex flex-col gap-2 px-3.5 py-3">
       <ContextChips c={context} onDrop={(k) => setContext(({ [k]: _gone, ...rest }) => rest)} />
       <textarea
         value={text}
@@ -297,6 +300,9 @@ function NewChat({ choices, initial, compact = false, onStarted }: { choices: Ch
 /** The Chat page: a new chat (with the context it was opened with), the chats, and the asks from before chat. */
 export function ChatPage() {
   const choices = useChatChoices();
+  const newChat = useRef<HTMLDivElement>(null);
+  const [creating, setCreating] = useState(false);
+  const [filter, setFilter] = useState("");
   const [initial, setInitial] = useState<AskContext>(contextFromUrl);
   const list = useLive<Routine[]>(`/api/routines?workflow=${CHAT}&limit=50${spaceParam("&")}`);
   const asks = useLive<Routine[]>(`/api/routines?workflow=${ASK}&limit=50${spaceParam("&")}`);
@@ -305,46 +311,61 @@ export function ChatPage() {
     addEventListener("hashchange", follow);
     return () => removeEventListener("hashchange", follow);
   }, []);
+  const query = filter.trim().toLowerCase();
+  const recent = [...(list.data ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
+  const shown = recent.filter((r) => `${r.title} ${r.space ?? ""}`.toLowerCase().includes(query));
+  const contextual = Object.keys(initial).length > 0;
+  const form = choices && contextual && (
+    <div ref={newChat}>
+      <Card title="New chat">
+        <NewChat key={JSON.stringify(initial)} choices={choices} initial={initial} />
+      </Card>
+    </div>
+  );
   return (
     <>
       <div className="page-head">
-        <h1>Chat</h1>
-        <p className="m-0 text-sm text-muted">A conversation with an agent in this space&apos;s repos: plan, break work into tickets, ask what is going on, change the flows, start routines.</p>
+        <div className="row justify-between">
+          <h1>Chats</h1>
+          {choices && <button className="primary" onClick={() => contextual ? newChat.current?.querySelector("textarea")?.focus() : setCreating(true)}>New chat</button>}
+        </div>
+        <p className="m-0 text-sm text-muted">Pick up a conversation or start a new one with an agent.</p>
       </div>
-      {choices === null ? (
+      {choices === null && (
         <Card title="Not enabled">
           <p className="pad text-sm">
             This installation does not load the chat workflow. Add <span className="mono">chat()</span> from <span className="mono">rudimentary/modules/chat</span> to the config&apos;s modules.
           </p>
         </Card>
-      ) : choices ? (
-        <Card title="New chat">
-          <NewChat key={JSON.stringify(initial)} choices={choices} initial={initial} />
-        </Card>
-      ) : null}
-      <Card title="Chats">
+      )}
+      {form}
+      <Card title="Recent chats" right={recent.length > 0 && <input className="chat-filter" type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by title or space" aria-label="Filter recent chats" />}>
         {list.error && <p className="error pad">{list.error}</p>}
-        {list.data?.length === 0 && <p className="muted pad">None yet.</p>}
-        {list.data && list.data.length > 0 && (
-          <ul className="plain py-1">
-            {list.data.map((r) => {
-              const n = messagesOf(r.data).length;
-              return (
-                <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3.5 py-1.5">
-                  <a href={to(`/chat/${r.id}`)} className="min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
-                    {r.title}
-                  </a>
-                  <span className="text-xs text-muted">
-                    <Badge status={chatStatus(r)} /> {n > 1 ? `${String(n)} messages · ` : ""}
-                    {r.space ? `${r.space} · ` : ""}
-                    {ago(r.updatedAt)}
+        {!list.data && !list.error && <p className="muted pad">Loading chats…</p>}
+        {list.data && shown.length === 0 && <p className="muted pad">{recent.length ? "No recent chats match." : "No chats yet."}</p>}
+        <ul className="plain">
+          {shown.map((r) => {
+            const n = messagesOf(r.data).length;
+            return (
+              <li key={r.id}>
+                <a href={to(`/chat/${r.id}`)} className="chat-list-row">
+                  <Icon name="msg" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium [overflow-wrap:anywhere]">{r.title}</span>
+                    <span className="block text-xs text-muted">{r.space ? `${r.space} · ` : ""}{n > 1 ? `${String(n)} messages · ` : ""}{ago(r.updatedAt)}</span>
                   </span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                  <Badge status={chatStatus(r)} />
+                </a>
+              </li>
+            );
+          })}
+        </ul>
       </Card>
+      {creating && choices && (
+        <Modal title="New chat" wide={false} onClose={() => setCreating(false)}>
+          <NewChat choices={choices} initial={initial} compact onStarted={() => setCreating(false)} />
+        </Modal>
+      )}
       {asks.data && asks.data.length > 0 && (
         <Card title="Asks, from before chat">
           <ul className="plain py-1">
@@ -390,47 +411,17 @@ export function ChatPalette({ onClose }: { onClose: () => void }) {
 
 /* ------------------------------------------------------------ the conversation */
 
-type Item = { kind: "text"; text: string } | { kind: "call"; name: string; input: Json } | { kind: "result"; text: string; error: boolean };
-type Turn = { who: "you" | "agent"; at: string | null; items: Item[] };
-
-/** The conversation of the newest session that has one (a turn just starting has none yet: the one before still shows). */
-function useConversation(sessions: Session[], live: boolean): { turns: Turn[] | null; text: string | null; session: string | null; loaded: boolean } {
+/** The newest session with a conversation; a just-started session may not have one yet. */
+function useConversation(chatId: string, sessions: Session[], live: boolean) {
   const ids = sessions.map((s) => s.id).reverse().join(",");
-  const [state, setState] = useState<{ turns: Turn[] | null; text: string | null; session: string | null; loaded: boolean }>({ turns: null, text: null, session: null, loaded: false });
-  useEffect(() => {
-    let stop = false;
-    const load = async () => {
-      for (const id of ids.split(",").filter(Boolean)) {
-        try {
-          const r = await api<{ text: string | null; turns?: Turn[] | null }>(`/api/sessions/${id}/transcript`);
-          if (r.turns?.length || r.text) {
-            if (!stop) setState({ turns: r.turns ?? null, text: r.text, session: id, loaded: true });
-            return;
-          }
-        } catch {
-          /* try the one before */
-        }
-      }
-      if (!stop) setState((s) => ({ ...s, loaded: true }));
-    };
-    void load();
-    const timer = live ? setInterval(() => void load(), 3000) : undefined;
-    return () => {
-      stop = true;
-      if (timer) clearInterval(timer);
-    };
-  }, [ids, live]);
-  return state;
-}
-
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-function callHead(name: string, input: Json): string {
-  const o = obj(input);
-  for (const k of ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"]) {
-    const v = o[k];
-    if (typeof v === "string") return `${name} ${oneLine(v)}`;
-  }
-  return `${name} ${oneLine(JSON.stringify(input))}`;
+  const read = useCallback(async (signal: AbortSignal) => {
+    for (const id of ids.split(",").filter(Boolean)) {
+      const transcript = await api<Transcript>(`/api/sessions/${id}/transcript`, undefined, signal);
+      if (transcript.turns?.length || transcript.text) return transcript;
+    }
+    return null;
+  }, [ids]);
+  return usePolling(chatId, read, live, 3000);
 }
 
 /** What the person wrote: the first message without the instructions in front of it. */
@@ -452,24 +443,11 @@ function Steps({ items }: { items: Item[] }) {
     <details className="chat-steps">
       <summary>
         {calls.length} {calls.length === 1 ? "step" : "steps"}
-        {failed ? " (one failed)" : ""}
-        {last ? <span className="mono"> · {callHead(last.name, last.input).slice(0, 100)}</span> : null}
+        {failed && <span className="text-bad"> · error</span>}
+        {last && <span className="mono"> · {toolStep(last).head}</span>}
       </summary>
-      <div className="flex flex-col gap-1 pt-1">
-        {items.map((it, i) =>
-          it.kind === "call" ? (
-            <div key={i} className="mono text-xs">
-              → {callHead(it.name, it.input)}
-            </div>
-          ) : it.kind === "result" ? (
-            <details key={i} className={`tx-result ${it.error ? "tx-error" : ""}`}>
-              <summary className="mono text-xs">
-                {it.error ? "✗" : "←"} {oneLine(it.text).slice(0, 160) || "(no output)"}
-              </summary>
-              <pre className="chat-result">{it.text}</pre>
-            </details>
-          ) : null,
-        )}
+      <div className="flex min-w-0 flex-col gap-1 pt-1">
+        {items.map((it, i) => it.kind === "text" ? null : <SessionStep key={i} step={toolStep(it)} />)}
       </div>
     </details>
   );
@@ -511,20 +489,40 @@ function useElapsed(from: number | null): number {
 
 /** One chat: the conversation, the turn at work, and the box for the next message. */
 export function ChatThread({ id }: { id: string }) {
-  const { data, error } = useLive<RoutineDetail>(`/api/routines/${id}`);
+  const { data, error, reload } = useLive<RoutineDetail>(`/api/routines/${id}`);
   const choices = useChatChoices();
+  const changeEnabled = useChangeEnabled();
+  const [proposing, setProposing] = useState(false);
   const [run, sendError, busy] = useAction();
   const [text, setText] = useState("");
   const [model, setModel] = useState<string | null>(null);
+  const reply = useRef<HTMLTextAreaElement>(null);
+  const { scrollRef, contentRef, isAtBottom, scrollToBottom, state: scrollState } = useStickToBottom({ initial: "instant", resize: "instant" });
+  const ready = data?.routine.workflow === CHAT;
+  useEffect(() => {
+    const pane = scrollRef.current;
+    if (!ready || !pane) return;
+    // The hook observes the content. The composer and keyboard resize the viewport instead.
+    const observer = new ResizeObserver(() => {
+      if (scrollState.isAtBottom) void scrollToBottom({ animation: "instant", preserveScrollPosition: true });
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [ready, scrollRef, scrollState, scrollToBottom]);
+  useLayoutEffect(() => {
+    const el = reply.current;
+    if (!el || CSS.supports("field-sizing", "content")) return;
+    el.style.height = "auto";
+    el.style.height = `${String(el.scrollHeight + 2)}px`;
+  }, [text, data?.routine.status]);
   const r = data?.routine;
   const sessions = [...(data?.sessions ?? [])].sort((a, b) => a.startedAt - b.startedAt);
   const working = sessions.filter((s) => s.status !== "ended").at(-1);
   const pending = r ? pendingOf(r) : null;
   const running = pending !== null && r?.status === "active";
-  const convo = useConversation(sessions, running);
+  const { data: convo, error: convoError } = useConversation(id, sessions, running);
   const elapsed = useElapsed(running ? (working?.startedAt ?? r.updatedAt) : null);
-  if (error) return <p className="error">{error}</p>;
-  if (!data || !r) return <p className="muted">Loading…</p>;
+  if (!data || !r) return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>;
   if (r.workflow !== CHAT) return <p className="pad">This is not a chat. <a href={to(`/routines/${id}`)}>Open the routine</a></p>;
   const messages = messagesOf(r.data);
   const input = obj(r.input);
@@ -533,100 +531,106 @@ export function ChatThread({ id }: { id: string }) {
   const latest = sessions.at(-1);
   // What the conversation runs on now: a resume keeps its model unless a message asks for another.
   const current = model ?? messages.at(-1)?.model ?? (latest?.model && models.includes(latest.model) ? latest.model : null) ?? str(input["model"]) ?? "default";
-  const turns = convo.turns ?? [];
+  const turns = convo?.turns ?? [];
   const shownYou = turns.filter((t) => t.who === "you").map(yourText);
   const pendingShown = pending !== null && shownYou.at(-1) !== pending.trim();
   const last = messages.at(-1);
   const open = r.state === "idle" && r.status === "active";
   const send = () => {
     const t = text.trim();
-    if (!t) return;
+    if (!t || !open || busy) return;
     run(async () => {
       await api(`/api/routines/${id}/signal`, { name: "message", data: { text: t, ...(current === "default" ? {} : { model: current }) } });
-      setText("");
+      setText((draft) => draft === text ? "" : draft);
+      reload();
+      void scrollToBottom("instant");
     });
   };
-  const signal = (name: string) => run(() => api(`/api/routines/${id}/signal`, { name, data: {} }));
+  const signal = (name: string) => run(async () => {
+    await api(`/api/routines/${id}/signal`, { name, data: {} });
+    reload();
+  });
   return (
     <>
       <div className="page-head">
-        <a href={to("/chat")} className="muted">
-          ← all chats
-        </a>
-        <h1 className="[overflow-wrap:anywhere]">{r.title}</h1>
         <div className="row text-sm">
+          <a href={to("/chat")} className="muted">← All chats</a>
           <Badge status={chatStatus(r)} />
-          <span className="chip mono">
-            {profile}
-            {latest?.model ? ` · ${latest.model}` : ""}
-          </span>
-          {r.space && <span className="chip mono">space {r.space}</span>}
-          <ContextChips c={contextOf(input["context"])} />
-          {latest?.cwd && (
-            <span className="mono text-xs text-muted" title="where it works">
-              {latest.cwd}
-            </span>
-          )}
-          <span className="muted">started {ago(r.createdAt)}</span>
-          <a className="small" href={to(`/routines/${id}`)}>
-            the chat&apos;s run
-          </a>
+          <a className="small" href={to(`/routines/${id}`)}>View run</a>
+          {changeEnabled && messages.some((m) => m.status === "replied") && <button className="ghost" onClick={() => setProposing(true)}>Change the flows</button>}
         </div>
+        <h1 className="chat-title" title={r.title}>{r.title}</h1>
       </div>
-      <Card title="Conversation">
-        <div className="chat-thread">
-          {convo.turns === null && convo.text !== null && convo.session ? (
-            <TranscriptView sessionId={convo.session} live={running} />
-          ) : (
-            turns.map((t, i) =>
-              t.who === "you" ? (
-                <div key={i} className="ask-question">
-                  {yourText(t)}
-                </div>
-              ) : (
-                <AgentTurn key={i} t={t} />
-              ),
-            )
-          )}
-          {!convo.loaded && <p className="muted">Loading the conversation…</p>}
-          {pendingShown && <div className="ask-question">{pending}</div>}
-          {running && (
-            <div className="ask-working" role="status">
-              <span className="ask-dot" aria-hidden />
-              <span>
-                {working ? "Working" : r.waiting.some((w) => w.kind === "slot") ? "Waiting for a free agent slot" : "Starting the agent"}
-                {elapsed > 1000 ? ` · ${duration(elapsed)}` : ""}
-              </span>
-              {working && (
-                <button type="button" className="ghost" disabled={busy} onClick={() => signal("stop")}>
-                  stop
-                </button>
-              )}
+      <section className="card chat-pane" aria-label="Conversation">
+        <div ref={scrollRef} className="chat-scroll" role="region" aria-label="Conversation history" tabIndex={0}>
+          <div ref={contentRef} className="chat-thread">
+            <div className="row text-xs text-muted">
+              <span className="chip mono">{profile}{latest?.model ? ` · ${latest.model}` : ""}</span>
+              {r.space && <span className="chip mono">space {r.space}</span>}
+              <ContextChips c={contextOf(input["context"])} />
+              {latest?.cwd && <span className="mono [overflow-wrap:anywhere]" title="where it works">{latest.cwd}</span>}
+              <span>started {ago(r.createdAt)}</span>
             </div>
-          )}
-          {!running && last && last.status !== "replied" && (
-            <p className={last.status === "failed" ? "error" : "muted"}>
-              {last.status === "stopped" ? "You stopped this turn." : `The turn failed: ${last.note ?? "no reason given"}.`} Send a message to carry on.
-            </p>
-          )}
-          {r.status === "failed" && (
-            <p className="error">
-              {r.error} <a href={to(`/routines/${id}`)}>open the run to retry</a>
-            </p>
-          )}
+            {!turns.length && convo?.text ? (
+              <TranscriptContent transcript={convo} />
+            ) : (
+              turns.map((t, i) =>
+                t.who === "you" ? (
+                  <div key={i} className="ask-question">
+                    {yourText(t)}
+                  </div>
+                ) : (
+                  <AgentTurn key={i} t={t} />
+                ),
+              )
+            )}
+            {convo === undefined && !convoError && <p className="muted">Loading the conversation…</p>}
+            {convoError && <p className="error">Couldn’t refresh the conversation: {convoError}</p>}
+            {pendingShown && <div className="ask-question">{pending}</div>}
+            {running && (
+              <div className="ask-working" role="status">
+                <span className="ask-dot" aria-hidden />
+                <span>
+                  {working ? "Working" : r.waiting.some((w) => w.kind === "slot") ? "Waiting for a free agent slot" : "Starting the agent"}
+                  {elapsed > 1000 ? ` · ${duration(elapsed)}` : ""}
+                </span>
+                {working && (
+                  <button type="button" className="ghost" disabled={busy} onClick={() => signal("stop")}>
+                    stop
+                  </button>
+                )}
+              </div>
+            )}
+            {!running && last && last.status !== "replied" && (
+              <p className={last.status === "failed" ? "error" : "muted"}>
+                {last.status === "stopped" ? "You stopped this turn." : `The turn failed: ${last.note ?? "no reason given"}.`} Send a message to carry on.
+              </p>
+            )}
+            {r.status === "failed" && (
+              <p className="error">
+                {r.error} <a href={to(`/routines/${id}`)}>open the run to retry</a>
+              </p>
+            )}
+          </div>
         </div>
-      </Card>
+        {!isAtBottom && <button className="chat-latest" onClick={() => void scrollToBottom("instant")}><Icon name="down" /> Jump to latest</button>}
+      </section>
+      {error && <p className="error m-0">Couldn’t refresh the chat: {error}</p>}
       {r.status === "active" ? (
-        <Card title={open ? "Your turn" : "Next message"}>
-          <div className="flex flex-col gap-2 px-3.5 py-3">
+        <section className="card chat-composer" aria-label="Reply">
+          <div className="flex flex-col gap-2 px-3.5 py-2">
             <textarea
+              ref={reply}
               value={text}
-              rows={3}
+              rows={1}
               placeholder={open ? "Reply… (⌘Enter to send)" : "The agent is working; you can write your next message meanwhile"}
               aria-label="your message"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && open) send();
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && open) {
+                  e.preventDefault();
+                  send();
+                }
               }}
             />
             <div className="chat-options">
@@ -641,13 +645,17 @@ export function ChatThread({ id }: { id: string }) {
               {sendError && <span className="error">{sendError}</span>}
             </div>
           </div>
-        </Card>
+        </section>
       ) : r.status === "done" || r.status === "cancelled" ? (
         <p className="pad text-sm text-muted">
           This chat is closed. <a href={to("/chat")}>Start a new one</a>
         </p>
       ) : null}
-      {messages.some((m) => m.status === "replied") && <ProposeChange askId={id} context={{ ...contextOf(input["context"]) }} />}
+      {proposing && (
+        <Modal title="Propose a change from this chat" wide={false} onClose={() => setProposing(false)}>
+          <ProposeChange askId={id} context={{ ...contextOf(input["context"]) }} />
+        </Modal>
+      )}
     </>
   );
 }

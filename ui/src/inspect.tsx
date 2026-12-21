@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type DocumentVersion, type Json, type Session } from "./api.ts";
 import { dataDiff, parseTranscript, promptLegend, type PromptPart } from "./names.ts";
 import { JsonCode, Rich } from "./rich.tsx";
-import { Badge } from "./ui.tsx";
+import { SessionStep, toolStep, type ToolStep, type Transcript, type Turn } from "./session-step.tsx";
+import { Badge, usePolling } from "./ui.tsx";
 
 /* ------------------------------------------------------------ the modal */
 
@@ -289,44 +290,18 @@ function PartText({ part, prev }: { part: PromptPart; prev: PromptPart | undefin
   );
 }
 
-type Turn = { who: "you" | "agent"; at: string | null; items: ({ kind: "text"; text: string } | { kind: "call"; name: string; input: Json } | { kind: "result"; text: string; error: boolean })[] };
-
-/** One item of a turn, the same whether it came from the conversation file or from ais's text. */
-interface TxItem {
-  kind: "text" | "call" | "result";
-  /** The one line the closed item shows. */
-  head: string;
-  /** All of it, shown when opened; a string is sniffed for JSON and markdown. */
-  body: unknown;
-  error?: boolean;
-  /** ais's text form cut it to one line: there is no more to show. */
-  cut?: boolean;
-}
+/** One item of a turn, from either structured turns or the runner's plain text. */
+type TxItem = { kind: "text"; body: string } | ToolStep;
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-
-/** A tool call's line: its name and the argument that says most (a command, a path, a pattern), else its JSON. */
-function callHead(name: string, input: Json): string {
-  if (input && typeof input === "object" && !Array.isArray(input)) {
-    for (const k of ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"]) {
-      const v = input[k];
-      if (typeof v === "string") return `${name} ${oneLine(v)}`;
-    }
-  }
-  return `${name} ${oneLine(JSON.stringify(input))}`;
-}
 
 function fromTurns(turns: Turn[]): { who: string; at: string; items: TxItem[] }[] {
   return turns.map((t) => ({
     who: t.who,
     at: t.at ? new Date(t.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "",
     items: t.items.map((it): TxItem => {
-      if (it.kind === "text") return { kind: "text", head: "", body: it.text };
-      if (it.kind === "call") {
-        const cmd = it.input && typeof it.input === "object" && !Array.isArray(it.input) && Object.keys(it.input).length === 1 && typeof it.input["command"] === "string" ? it.input["command"] : null;
-        return { kind: "call", head: callHead(it.name, it.input), body: cmd ?? it.input };
-      }
-      return { kind: "result", head: oneLine(it.text) || "(no output)", body: it.text, error: it.error };
+      if (it.kind === "text") return { kind: "text", body: it.text };
+      return toolStep(it);
     }),
   }));
 }
@@ -335,39 +310,25 @@ function fromText(text: string): { who: string; at: string; items: TxItem[] }[] 
   return (
     parseTranscript(text)?.map((b) => ({
       ...b,
-      items: b.items.map((it): TxItem => ({ kind: it.kind, head: oneLine(it.text), body: it.text, cut: it.kind !== "text" && it.text.endsWith("…") })),
+      items: b.items.map((it): TxItem => it.kind === "text" ? { kind: "text", body: it.text } : { kind: it.kind, head: oneLine(it.text), body: it.text, cut: it.text.endsWith("…") }),
     })) ?? null
   );
 }
 
 /** A session's conversation, as its runner tells it; refreshed every few seconds while the session runs. */
 export function TranscriptView({ sessionId, live }: { sessionId: string; live: boolean }) {
-  const [res, setRes] = useState<{ text: string | null; turns?: Turn[] | null } | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
+  const read = useCallback((signal: AbortSignal) => api<Transcript>(`/api/sessions/${sessionId}/transcript`, undefined, signal), [sessionId]);
+  const { data, error } = usePolling(sessionId, read, live, 4000);
+  return (
+    <>
+      {error && <p className="error px-4">{error}</p>}
+      {data ? <TranscriptContent key={sessionId} transcript={data} /> : !error && <p className="muted px-4">loading…</p>}
+    </>
+  );
+}
+
+export function TranscriptContent({ transcript: { text, turns } }: { transcript: Transcript }) {
   const [raw, setRaw] = useState(false);
-  useEffect(() => {
-    let stop = false;
-    const load = () =>
-      api<{ text: string | null; turns?: Turn[] | null }>(`/api/sessions/${sessionId}/transcript`).then(
-        (r) => {
-          if (stop) return;
-          setRes(r);
-          setError(null);
-        },
-        (e: unknown) => {
-          if (!stop) setError(e instanceof Error ? e.message : String(e));
-        },
-      );
-    void load();
-    const timer = live ? setInterval(() => void load(), 4000) : undefined;
-    return () => {
-      stop = true;
-      if (timer) clearInterval(timer);
-    };
-  }, [sessionId, live]);
-  if (error) return <p className="error px-4">{error}</p>;
-  if (res === undefined) return <p className="muted px-4">loading…</p>;
-  const { text, turns } = res;
   if (text === null && !turns?.length) return <p className="muted px-4">No transcript yet.</p>;
   const blocks = turns?.length ? fromTurns(turns) : text === null ? null : fromText(text);
   return (
@@ -392,15 +353,7 @@ export function TranscriptView({ sessionId, live }: { sessionId: string; live: b
                   <Rich value={it.body} compact={b.who === "you"} />
                 </div>
               ) : (
-                <details key={j} className={`${it.kind === "call" ? "tx-call" : "tx-result"} ${it.error ? "tx-error" : ""}`}>
-                  <summary>
-                    <span className="tx-arrow">{it.kind === "call" ? "→" : it.error ? "✗" : "←"}</span> {it.head}
-                  </summary>
-                  <div className="tx-body">
-                    {typeof it.body === "string" && it.kind === "call" ? <pre>{it.body}</pre> : <Rich value={it.body} compact startRaw={it.kind === "result"} />}
-                    {it.cut && <p className="text-xs text-muted">The runner kept only this much of it.</p>}
-                  </div>
-                </details>
+                <SessionStep key={j} step={it} />
               ),
             )}
           </div>

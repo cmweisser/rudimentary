@@ -1,28 +1,53 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, subscribe, type Json, type Party } from "./api.ts";
 import { stateColor } from "./names.ts";
+import { refreshLoop } from "./refresh.ts";
 import { to } from "./route.ts";
 
 /* ------------------------------------------------------------ plumbing */
 
-/** Fetch `path`, and fetch it again whenever the server reports a change. */
-export function useLive<T>(path: string): { data: T | undefined; error: string | null; reload: () => void } {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(() => {
-    api<T>(path).then(
-      (d) => {
-        setData(d);
-        setError(null);
-      },
-      (e: unknown) => setError(String(e instanceof Error ? e.message : e)),
-    );
-  }, [path]);
+type Snapshot<T> = { key: string; data: T | undefined; error: string | null };
+
+function useRefresh<T>(key: string, read: (signal: AbortSignal) => Promise<T>, connect: (reload: () => void) => () => void) {
+  const [snapshot, setSnapshot] = useState<Snapshot<T>>();
+  const trigger = useRef<() => void>(undefined);
+  const reload = useCallback(() => trigger.current?.(), []);
   useEffect(() => {
-    reload();
-    return subscribe(reload);
-  }, [reload]);
-  return { data, error, reload };
+    const loop = refreshLoop(read, (result) => {
+      setSnapshot((prev) => "error" in result ? { key, data: prev?.key === key ? prev.data : undefined, error: result.error } : { key, data: result.data, error: null });
+    });
+    trigger.current = loop.reload;
+    loop.reload();
+    const disconnect = connect(loop.reload);
+    return () => {
+      disconnect();
+      loop.stop();
+      trigger.current = undefined;
+    };
+  }, [key, read, connect]);
+  return { data: snapshot?.key === key ? snapshot.data : undefined, error: snapshot?.key === key ? snapshot.error : null, reload };
+}
+
+/** Fetch `path`, and fetch it again whenever the server reports a change. */
+export function useLive<T>(path: string) {
+  const read = useCallback((signal: AbortSignal) => api<T>(path, undefined, signal), [path]);
+  return useRefresh(path, read, subscribe);
+}
+
+/** Poll while live and visible, and take a fresh snapshot on return even if the run has ended. */
+export function usePolling<T>(key: string, read: (signal: AbortSignal) => Promise<T>, live: boolean, period: number) {
+  const connect = useCallback((reload: () => void) => {
+    const onVisible = () => {
+      if (!document.hidden) reload();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = live ? setInterval(onVisible, period) : undefined;
+    return () => {
+      if (timer !== undefined) clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [live, period]);
+  return useRefresh(key, read, connect);
 }
 
 export function useAction(): [(fn: () => Promise<unknown>) => void, string | null, boolean] {

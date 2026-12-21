@@ -27,12 +27,12 @@ function token(): string | null {
   }
 }
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {};
   const t = token();
   if (t) headers["authorization"] = `Bearer ${t}`;
   if (body !== undefined) headers["content-type"] = "application/json";
-  const res = await fetch(path, { method: body === undefined ? "GET" : "POST", headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const res = await fetch(path, { method: body === undefined ? "GET" : "POST", headers, signal: signal ?? null, ...(body === undefined ? { cache: "no-store" } : { body: JSON.stringify(body) }) });
   const json = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(json.error ?? res.statusText);
   return json;
@@ -40,6 +40,12 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
 
 const listeners = new Set<() => void>();
 let stream: EventSource | null = null;
+const refresh = () => {
+  for (const listener of [...listeners]) listener();
+};
+const onVisible = () => {
+  if (!document.hidden) refresh();
+};
 
 /** Re-run `fn` whenever the server says something changed. */
 export function subscribe(fn: () => void): () => void {
@@ -47,15 +53,17 @@ export function subscribe(fn: () => void): () => void {
   if (!stream) {
     const t = token();
     stream = new EventSource(`/api/stream${t ? `?token=${encodeURIComponent(t)}` : ""}`);
-    stream.addEventListener("change", () => {
-      for (const l of [...listeners]) l();
-    });
+    stream.addEventListener("change", refresh);
+    // Change events are not replayed after a disconnect.
+    stream.addEventListener("open", refresh);
+    document.addEventListener("visibilitychange", onVisible);
   }
   return () => {
     listeners.delete(fn);
     if (listeners.size === 0 && stream) {
       stream.close();
       stream = null;
+      document.removeEventListener("visibilitychange", onVisible);
     }
   };
 }
