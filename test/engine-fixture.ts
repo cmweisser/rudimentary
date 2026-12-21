@@ -20,6 +20,6 @@ export function engineFixture(config: Config = { modules: [] }, runners: AgentRu
 
 export function routineRecord(overrides: Partial<RoutineRecord> = {}): RoutineRecord {
   return { id: "routine", workflow: "test", key: null, title: "test", status: "active", state: "work", visit: 1,
-    input: {}, data: {}, progress: null, control: { ...NO_CONTROL }, attempts: 0, error: null, priority: 0,
+    input: {}, data: {}, progress: null, control: { ...NO_CONTROL }, agentOverrides: {}, attempts: 0, error: null, priority: 0,
     parentId: null, space: null, createdAt: 0, updatedAt: 0, ...overrides };
 }

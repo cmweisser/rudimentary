@@ -32,6 +32,8 @@ export interface RoutineRecord {
   progress: Json;
   /** Pausing set from the dashboard: hold before every move, or before moves into some states. */
   control: RoutineControl;
+  /** Other harnesses and models for its agents, set at start or since; see `AgentOverrides`. */
+  agentOverrides: AgentOverrides;
   createdAt: number;
   updatedAt: number;
 }
@@ -48,6 +50,22 @@ export interface RoutineControl {
 }
 
 export const NO_CONTROL: RoutineControl = { step: false, breakpoints: [] };
+
+/** Another harness and model for an agent ("default": the harness's own model). */
+export interface AgentOverride {
+  harness: string;
+  model: string;
+}
+
+/**
+ * A routine's agent overrides, by which agents they are for: `"*"` every
+ * agent, `"<state>.<role>"` one declared agent (`StateDef.agents`), and
+ * `"<workflow>/<state>.<role>"` one of a child routine's (a research lane's),
+ * which children inherit. The most specific applies. Only agents started
+ * after a change take it; a session continuing a conversation keeps its
+ * harness, and takes the model only on that harness.
+ */
+export type AgentOverrides = Record<string, AgentOverride>;
 
 export interface HistoryEntry {
   id: number;

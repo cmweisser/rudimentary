@@ -1,4 +1,6 @@
-import type { AgentSpec } from "../../../ports/runner.ts";
+import type { AgentRunner, AgentSpec, ModelChoice } from "../../../ports/runner.ts";
+import type { AgentOverrides } from "../../model.ts";
+import { applyOverride, overrideFor, overrideText } from "../../overrides.ts";
 import type { AgentStart, StateContext, Waits } from "../../define.ts";
 import { parseDuration } from "../../duration.ts";
 import { toJson } from "../../json.ts";
@@ -8,6 +10,31 @@ import { changed, newId, poolNames } from "../kit.ts";
 import type { SessionManager } from "../sessions.ts";
 import type { WaitRegistry } from "../waits.ts";
 import type { VisitEnv } from "./env.ts";
+
+/**
+ * What an agent start runs on under the routine's overrides: its profile and
+ * model, the override applied ("pi/gpt-6.2-sol"), and a note for the
+ * routine's history when one applied or could not.
+ */
+function chooseAgent(
+  overrides: AgentOverrides,
+  workflow: string,
+  state: string,
+  slot: string | undefined,
+  runner: AgentRunner,
+  start: { profile: string; model?: ModelChoice },
+  continuing: string | null,
+): { profile: string; model: ModelChoice | undefined; applied: string | null; note: string | null } {
+  const asIs = { profile: start.profile, model: start.model, applied: null, note: null };
+  const found = overrideFor(overrides, workflow, state, slot);
+  if (!found) return asIs;
+  const what = `${overrideText(found.override)} (${found.key === "*" ? "every agent" : found.key})`;
+  if (!runner.choices) return { ...asIs, note: `override ${what} not applied: runner ${runner.name} takes none` };
+  const r = applyOverride(found.override, { profile: start.profile, model: start.model }, runner.choices(), continuing);
+  if ("skipped" in r) return { ...asIs, note: `override ${what} not applied: ${r.skipped}` };
+  const was = `${continuing ?? start.profile}${start.model === undefined ? "" : ` · ${typeof start.model === "string" ? start.model : start.model.id}`}`;
+  return { profile: r.profile, model: r.model, applied: overrideText(found.override), note: `runs ${r.profile} · ${r.model === undefined ? "default model" : typeof r.model === "string" ? r.model : r.model.id}: override ${what}, instead of ${was}` };
+}
 
 export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionManager, admission: { admit(): void }, wait: Waits): StateContext<string, unknown, unknown>["agent"] {
   const { d, def, record, signal, input, journal } = env;
@@ -81,14 +108,23 @@ export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionM
           if (runnerName !== undefined && runnerName !== prev.runner) throw new Error(`session ${source} ran on ${prev.runner}, not ${runnerName}`);
           runner = d.registry.runner(prev.runner);
         }
-        const { prompt: given, ...place } = rest;
+        const { prompt: given, ...asGiven } = rest;
+        // The routine's agent overrides, as they are now: a change since the visit began applies to this start.
+        const chosen = chooseAgent(d.store.routines.get(record.id)?.agentOverrides ?? {}, record.workflow, record.state, slot, runner, asGiven, prev?.profile ?? null);
+        if (chosen.note) {
+          d.store.history.append({ routineId: record.id, at: d.clock.now(), kind: "log", from: null, to: null, message: `${spec.description}: ${chosen.note}`, by: record.state });
+          changed(d, record.id);
+        }
+        const place = { ...asGiven, profile: chosen.profile };
+        delete place.model;
+        if (chosen.model !== undefined) place.model = chosen.model;
         const text = given === undefined ? undefined : promptText(given);
         const base: AgentSpec = { ...place, workDir: d.workDir(record.id), ...(text === undefined ? {} : { prompt: text }) };
         return {
           runner,
           spec: prev === undefined ? base : resume !== undefined ? { ...base, resume: prev.ref } : { ...base, fork: prev.ref },
           build: (ref, now) => {
-            const asked = spec.model === undefined ? null : typeof spec.model === "string" ? spec.model : spec.model.id;
+            const asked = chosen.model === undefined ? null : typeof chosen.model === "string" ? chosen.model : chosen.model.id;
             return {
               id,
               routineId: record.id,
@@ -107,11 +143,11 @@ export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionM
               resumes: resume ?? null,
               takeover: false,
               forkOf: fork ?? null,
-              profile: prev?.profile || spec.profile,
+              profile: prev?.profile || chosen.profile,
               model: asked === null ? (prev?.model ?? null) : null,
               modelRequested: asked ?? prev?.modelRequested ?? null,
               cwd: prev?.cwd ?? null,
-              tags: { ...(tags ?? {}), ...(slot === undefined ? {} : { slot }) },
+              tags: { ...(tags ?? {}), ...(slot === undefined ? {} : { slot }), ...(chosen.applied === null ? {} : { override: chosen.applied }) },
               usage: null,
             };
           },

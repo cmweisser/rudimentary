@@ -104,8 +104,11 @@ export interface HttpDeps {
   versions?: WorkflowVersions;
 }
 
+/** A routine's agent overrides: by agent key ("*", "<state>.<role>", "<workflow>/<state>.<role>"), a harness and a model. */
+const agentsBody = z.record(z.string(), z.object({ harness: z.string().min(1), model: z.string().min(1) }));
 const startBody = z.object({
   workflow: z.string(),
+  agents: agentsBody.optional(),
   input: z.unknown(),
   key: z.string().optional(),
   title: z.string().optional(),
@@ -242,6 +245,8 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
     if (!seen) throw new NotFound(`unknown workflow: ${req.params.name}`);
     return seen;
   });
+  /** What a routine's agents may be switched to, and (with `workflow`) which agents a routine of it has. */
+  app.get<{ Querystring: { workflow?: string } }>("/api/agent-choices", (req) => d.engine.agentChoices(req.query.workflow));
   app.get("/api/topics", () => d.queries.topics());
   app.get("/api/jobs", () => d.queries.jobs());
   app.get("/api/attention", (req) => d.queries.attention(spaceOf(req)));
@@ -288,6 +293,7 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
         ...(b.space ? { space: b.space } : {}),
       },
       by(req),
+      b.agents ? { agents: b.agents } : {},
     );
     return reply.code(res.created ? 201 : 200).send(res);
   });
@@ -326,6 +332,12 @@ export function createHttpServer(d: HttpDeps): FastifyInstance {
   app.post<{ Params: { id: string } }>("/api/routines/:id/control", (req) => {
     const b = controlBody.parse(req.body);
     return d.engine.setControl(req.params.id, { ...(b.step === undefined ? {} : { step: b.step }), ...(b.breakpoints === undefined ? {} : { breakpoints: b.breakpoints }) }, by(req));
+  });
+
+  /** Replace the routine's agent overrides; agents started from now on take them. */
+  app.post<{ Params: { id: string } }>("/api/routines/:id/agents", (req) => {
+    const b = z.object({ agents: agentsBody }).parse(req.body);
+    return { agents: d.engine.setAgentOverrides(req.params.id, b.agents, by(req)) };
   });
 
   app.post<{ Params: { id: string } }>("/api/routines/:id/continue", (req) => {

@@ -4,7 +4,7 @@
  * (tests) can use them; `api.ts` re-exports them.
  */
 
-import type { Json, JsonSchema, StateManifest, Workflow } from "./workflow.ts";
+import type { AgentManifest, Json, JsonSchema, StateManifest, Workflow } from "./workflow.ts";
 
 // What /api/workflows serves lives in workflow.ts; re-exported so `shapes.ts` stays the one place to import from.
 export type { AgentManifest, AgentsSeen, Handler, Json, JsonSchema, SeenAgent, SeenSession, SeenSetup, StateInfo, StateManifest, Workflow } from "./workflow.ts";
@@ -59,6 +59,8 @@ export interface Routine {
   progress: Json;
   /** When it stops for you: before every move, or before moves into these states. */
   control: { step: boolean; breakpoints: string[] };
+  /** Other harnesses and models for its agents, by agent key ("*", "state.role", "workflow/state.role"). */
+  agentOverrides: AgentOverrides;
   createdAt: number;
   updatedAt: number;
   waiting: { id: string; kind: string; spec: Json; dueAt: number | null; progress: Json; since: number }[];
@@ -343,4 +345,28 @@ export interface ContractDiffResponse {
   before: Workflow[];
   after: Workflow[];
   preview: { workflow: string; routines: number; items: RoutingItem[] }[];
+}
+
+/** Another harness and model for an agent ("default": the harness's own model). */
+export interface AgentOverride {
+  harness: string;
+  model: string;
+}
+export type AgentOverrides = Record<string, AgentOverride>;
+
+/** An agent a routine's overrides can name (`AgentSlot` in src/core/overrides.ts). */
+export interface AgentSlot extends AgentManifest {
+  key: string;
+  workflow: string;
+  state: string;
+  stateTitle: string;
+  /** For a child workflow's agent: the parent's state that starts it. */
+  via: string | null;
+}
+
+/** `GET /api/agent-choices?workflow=`: what agents may switch to, and the workflow's agents. */
+export interface AgentChoices {
+  harnesses: { name: string; models: string[] }[];
+  profiles: { name: string; harness: string; family: string }[];
+  slots: AgentSlot[];
 }

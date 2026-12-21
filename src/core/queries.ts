@@ -414,6 +414,8 @@ export function describeWorkflow(w: AnyWorkflow) {
       retired: s.retired ? [...s.retired] : [],
       /** The agents it declares it runs (`StateDef.agents`). */
       agents: (s.agents ?? []).map(agentManifest),
+      /** The workflows it starts routines of (`StateDef.children`). */
+      children: [...(s.children ?? [])],
     })),
   };
 }

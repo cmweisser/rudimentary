@@ -8,6 +8,7 @@ import type {
   HistoryEntry,
   JournalEntry,
   LeaseRecord,
+  AgentOverrides,
   RoutineControl,
   RoutineRecord,
   ScheduleRecord,
@@ -88,6 +89,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["documents", "visit", "INTEGER"],
   ["documents", "meta", "TEXT NOT NULL DEFAULT '{}'"],
   ["routines", "control", "TEXT NOT NULL DEFAULT 'null'"],
+  ["routines", "agent_overrides", "TEXT NOT NULL DEFAULT '{}'"],
   ["history", "exit", "TEXT"],
 ];
 
@@ -110,6 +112,16 @@ function control(v: Json): RoutineControl {
   if (v === null || typeof v !== "object" || Array.isArray(v)) return { step: false, breakpoints: [] };
   const bp = v["breakpoints"];
   return { step: v["step"] === true, breakpoints: Array.isArray(bp) ? bp.filter((x): x is string => typeof x === "string") : [] };
+}
+
+/** A routine's agent overrides as stored; entries that are not a harness and a model are dropped. */
+function overrides(v: Json): AgentOverrides {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: AgentOverrides = {};
+  for (const [k, o] of Object.entries(v)) {
+    if (o && typeof o === "object" && !Array.isArray(o) && typeof o["harness"] === "string" && typeof o["model"] === "string") out[k] = { harness: o["harness"], model: o["model"] };
+  }
+  return out;
 }
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -194,6 +206,7 @@ export class SqliteStore implements Store {
     space: strOrNull(r["space"]),
     progress: pj(r["progress"] ?? "null"),
     control: control(pj(r["control"] ?? "null")),
+    agentOverrides: overrides(pj(r["agent_overrides"] ?? "{}")),
     createdAt: num(r["created_at"]),
     updatedAt: num(r["updated_at"]),
   });
@@ -279,9 +292,9 @@ export class SqliteStore implements Store {
   routines: Store["routines"] = {
     insert: (r) => {
       this.run(
-        `INSERT INTO routines (id, workflow, key, title, status, state, visit, input, data, attempts, error, priority, parent_id, space, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        r.id, r.workflow, r.key, r.title, r.status, r.state, r.visit, j(r.input), j(r.data), r.attempts, r.error, r.priority, r.parentId, r.space, r.createdAt, r.updatedAt,
+        `INSERT INTO routines (id, workflow, key, title, status, state, visit, input, data, attempts, error, priority, parent_id, space, agent_overrides, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        r.id, r.workflow, r.key, r.title, r.status, r.state, r.visit, j(r.input), j(r.data), r.attempts, r.error, r.priority, r.parentId, r.space, j(r.agentOverrides as unknown as Json), r.createdAt, r.updatedAt,
       );
     },
     get: (id) => {
@@ -289,7 +302,7 @@ export class SqliteStore implements Store {
       return r && this.routine(r);
     },
     update: (id, p) => {
-      this.patch("routines", "id", id, p, ["input", "data", "progress", "control"]);
+      this.patch("routines", "id", id, p, ["input", "data", "progress", "control", "agentOverrides"]);
     },
     list: (f = {}) => {
       const where: string[] = [];

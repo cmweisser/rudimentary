@@ -99,6 +99,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `contract` | `StateManifest?` | the state's declared contract as data; set by the [building blocks](#state-contracts), served on the workflow, read by the explorer |
 | `retired` | `string[]?` | journaled operations the code no longer makes, as `"<op>:<name>"`; a visit recorded on older code passes over them on replay. See [Changing a workflow with routines in flight](#changing-a-workflow-with-routines-in-flight) |
 | `agents` | `AgentDecl[]?` | the agents the state runs, for the dashboard: see [Declaring a state's agents](#declaring-a-states-agents) |
+| `children` | `string[]?` | the workflows it starts routines of (`ctx.routines.start`), by name: their agents are this routine's to switch too (a `fanOut` names its own) |
 
 #### Declaring a state's agents
 
@@ -127,6 +128,40 @@ merge what their own `agents` says, which a side given as a function of the
 routine needs; their sessions carry the slot. `agentStep` gives its sessions
 the slot `role`, and may declare only that role. A state that declares a
 role twice fails `defineWorkflow`.
+
+#### Switching a routine's agents to another harness or model
+
+A routine can run its agents on another harness and model than the
+workflow declares, without changing the workflow: chosen when it starts
+(`POST /api/routines` with `agents`, `rudimentary run … --agent
+KEY=HARNESS/MODEL`, the start form's "agents and models"), or while it runs
+(`POST /api/routines/:id/agents` with the whole new set, `rudimentary
+agents ROUTINE --set KEY=HARNESS/MODEL --clear KEY`, the routine's "Agents
+and models" card). The routine keeps them as `agentOverrides`
+(`AgentOverrides`): by key, an `AgentOverride` `{ harness, model }`
+(`"default"`: the harness's own model). Keys:
+
+- `"*"`: every agent;
+- `"<state>.<role>"`: one declared agent (`StateDef.agents`, its role the
+  session's `slot`);
+- `"<workflow>/<state>.<role>"`: an agent of a workflow a state starts
+  (`children`, `fanOut`), e.g. a research lane's researcher.
+
+The most specific applies. Child routines inherit their parent's
+overrides as they are when the child starts. Checked when set: a key must
+name an agent, the harness one a runner offers, the model one offered for
+it (`GET /api/agent-choices?workflow=W`: `AgentChoices`, the harnesses and models, profiles,
+and the workflow's agents as `AgentSlot`s; `rudimentary agents W --list`).
+
+An override applies when an agent session starts, never to one already
+running. A new conversation on another harness takes the profile of the
+same family on it (`claude-research` → `pi-research`; see the local
+runner's `family`); where there is none, the agent runs as declared. A
+session continuing a conversation (resume, fork) keeps its harness, and
+takes the override's model only when the override is for that harness.
+Each start that applies an override (or cannot) is logged in the routine's
+history, and the session is tagged `override` (`"pi/gpt-6.2-sol"`). The
+override is read when the session starts, so replays start nothing anew.
 
 A **visit** is one stay in a state. Entering a state increments
 `ctx.routine.visit`; coming back to a state later is a new visit, so its steps
@@ -1625,6 +1660,7 @@ interface AgentRunner {
   status(refs: Json[]): Promise<SessionStatus[]>; // all open sessions of this runner, in one call
   stop?(ref: Json): Promise<void>;           // optional: end a session
   transcript?(ref: Json): Promise<string | null>; // optional: the conversation as text, for the dashboard
+  choices?(): AgentChoices;                 // optional: harnesses, models and profiles a routine may switch agents to
 }
 ```
 
@@ -1660,9 +1696,11 @@ a `LocalAgentProfile`:
 ```ts
 local: {
   worktreeBase: "~/.rudimentary/worktrees",   // the default: <data dir>/worktrees/<session name>/<repo>
+  models: { claude: ["default", "opus", "sonnet"], pi: ["default", "gpt-6.2-sol"] }, // what routines may switch agents to
   profiles: {
     "claude-sandbox": {
       harness: "claude",                      // or "pi"
+      family: "sandbox",                      // the default: the name without "claude-"; same family, other harness = its twin
       instructions: ["./agents/rules.md"],    // the agent's CLAUDE.md / AGENTS.md, and nothing else
       skills: ["./agents/skills/review"],     // copied into the agent's home; no other skill exists
       env: {                                  // AgentEnvValue: a string, { file }, or { command }, read each turn

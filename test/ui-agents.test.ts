@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRows, mergeSeen } from "../ui/src/agents.ts";
+import { agentRows, effective, harnessesFor, mergeSeen, parseOverride, withOverride } from "../ui/src/agents.ts";
 import type { AgentManifest, SeenAgent, StateInfo } from "../ui/src/workflow.ts";
 
 const at = (n: number) => ({ sessionId: `s${String(n)}`, routineId: "r", routineTitle: "R", visit: 1, at: n });
@@ -58,5 +58,30 @@ describe("a state's agent rows", () => {
       seen({ role: "x", sessions: 2, starts: { new: 0, resume: 2, fork: 0 }, templates: [{ name: "t", count: 2 }], latest: at(4), latestNew: null }),
     ]);
     expect(m).toMatchObject({ sessions: 3, starts: { new: 1, resume: 2, fork: 0 }, templates: [{ name: "t", count: 3 }], setups: [{ count: 2 }], latestNew: { at: 2 }, latest: { at: 4 } });
+  });
+});
+
+describe("choosing an agent's harness and model", () => {
+  const profiles = [
+    { name: "claude-research", harness: "claude", family: "research" },
+    { name: "pi-research", harness: "pi", family: "research" },
+    { name: "pi-ledger", harness: "pi", family: "ledger" },
+  ];
+  const slot = (key: string, profile: string) => ({ ...decl("x", { profile }), key, workflow: "w", state: "s", stateTitle: "S", via: null });
+
+  it("offers the harnesses its profile's family has", () => {
+    expect(harnessesFor(slot("s.x", "claude-research"), { profiles })).toEqual(["claude", "pi"]);
+    expect(harnessesFor(slot("s.x", "pi-ledger"), { profiles })).toEqual(["pi"]);
+    expect(harnessesFor(slot("s.x", "claude"), { profiles })).toEqual([]);
+  });
+
+  it("reads and sets choices; the agent's own wins over every agent's", () => {
+    expect(parseOverride("pi/gpt-6.2-sol")).toEqual({ harness: "pi", model: "gpt-6.2-sol" });
+    expect(parseOverride("")).toBeNull();
+    const all = { "*": { harness: "claude", model: "opus" } };
+    const both = withOverride(all, "s.x", { harness: "pi", model: "default" });
+    expect(effective(slot("s.x", "pi-research"), both)).toEqual({ override: { harness: "pi", model: "default" }, from: "s.x" });
+    expect(effective(slot("s.y", "pi-research"), both).from).toBe("*");
+    expect(withOverride(both, "s.x", null)).toEqual(all);
   });
 });

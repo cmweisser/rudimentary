@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import type { AgentEnvValue, LocalAgentProfile, LocalRunnerConfig } from "../../core/define.ts";
 import type { Json } from "../../core/json.ts";
-import type { AgentRunner, AgentSpec, Conversation, SessionStatus } from "../../ports/runner.ts";
+import type { AgentChoices, AgentRunner, AgentSpec, Conversation, SessionStatus } from "../../ports/runner.ts";
 import type { Clock, Exec } from "../../ports/system.ts";
 import { harnessArgs, readEvents, type Continuation, type HarnessName, type TurnEvents } from "./harness.ts";
 import { bwrapArgs, envFileText, insideCommand, runScript, sandboxEnv, type Mounts } from "./sandbox.ts";
@@ -60,6 +60,14 @@ export interface LocalRunnerOptions {
  * agent setup: each session's home holds the profile's instructions and
  * skills only.
  */
+/** The models offered for switching an agent, when the config names none. */
+const DEFAULT_MODELS: Record<LocalAgentProfile["harness"], string[]> = { claude: ["default", "opus", "sonnet", "haiku"], pi: ["default"] };
+
+/** A profile's family by its name: without the harness prefix (`pi-research` → `research`). */
+export function familyOf(name: string, harness: string): string {
+  return name.startsWith(`${harness}-`) ? name.slice(harness.length + 1) : name;
+}
+
 export class LocalRunner implements AgentRunner {
   readonly name = "local";
   readonly supportsInteractive = false;
@@ -68,6 +76,13 @@ export class LocalRunner implements AgentRunner {
 
   constructor(options: LocalRunnerOptions) {
     this.o = options;
+  }
+
+  choices(): AgentChoices {
+    const profiles = Object.entries(this.o.config.profiles).map(([name, p]) => ({ name, harness: p.harness, family: p.family ?? familyOf(name, p.harness) }));
+    const used = [...new Set(profiles.map((p) => p.harness))];
+    const models = (h: LocalAgentProfile["harness"]) => this.o.config.models?.[h] ?? DEFAULT_MODELS[h];
+    return { harnesses: used.map((name) => ({ name, models: models(name) })), profiles };
   }
 
   async start(spec: AgentSpec): Promise<Json> {

@@ -99,6 +99,8 @@ interface Common<I, D> {
   retired?: readonly string[];
   /** See `StateDef.agents`. */
   agents?: readonly AgentDecl[];
+  /** See `StateDef.children`. */
+  children?: readonly string[];
 }
 
 function schemaJson(s: z.ZodType | undefined): Json {
@@ -239,6 +241,7 @@ function finish<S extends string, I, D, E extends string>(
   if (common.uses) def.uses = common.uses;
   if (common.retired) def.retired = common.retired;
   if (common.agents?.length) def.agents = common.agents;
+  if (common.children?.length) def.children = common.children;
   return def;
 }
 
@@ -360,7 +363,7 @@ export function blocks<S extends string, I, D>() {
     },
   ): StateDef<S, I, D> {
     const name = (def.workflow as unknown as { name: string }).name;
-    return finish(
+    const st = finish(
       "fanOut",
       def.contract,
       def,
@@ -388,6 +391,8 @@ export function blocks<S extends string, I, D>() {
       },
       { fanOut: { workflow: name, result: schemaJson(def.result) } },
     );
+    st.children = [...new Set([...(def.children ?? []), name])];
+    return st;
   }
 
   /**

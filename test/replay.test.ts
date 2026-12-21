@@ -58,7 +58,7 @@ function seedLegacy(rt: Rt, workflow: Workflow): string {
   rt.store.routines.insert({
     id, workflow: workflow.name, key: null, title: "Legacy routine", status: "active", state: "run", visit: 1,
     input: {}, data: {}, progress: null, attempts: 0, error: null, priority: 0, space: null, parentId: null,
-    control: { step: false, breakpoints: [] }, createdAt: 1, updatedAt: 1,
+    control: { step: false, breakpoints: [] }, agentOverrides: {}, createdAt: 1, updatedAt: 1,
   });
   rt.store.journal.put({ routineId: id, visit: 1, key: "run/0:step:a", result: "recorded", at: 1 });
   return id;

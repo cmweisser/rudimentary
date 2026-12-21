@@ -1,12 +1,13 @@
 import { z } from "zod";
-import type { ApprovalResponse, ReviewResponse, StartRequest } from "./define.ts";
+import type { AnyWorkflow, ApprovalResponse, ReviewResponse, StartRequest } from "./define.ts";
 import { field, isRecord, toJson, type Json } from "./json.ts";
-import { NO_CONTROL, type RoutineControl, type RoutineRecord, type SessionRecord, type WaitRecord } from "./model.ts";
+import { NO_CONTROL, type AgentOverrides, type RoutineControl, type RoutineRecord, type SessionRecord, type WaitRecord } from "./model.ts";
 import { Pools } from "./pools.ts";
 import { reviewAnswerSchema } from "./review.ts";
 import { Invalid, NotFound } from "./registry.ts";
 import { VERSION_KEY, versionOf } from "./replay.ts";
-import type { Conversation } from "../ports/runner.ts";
+import type { AgentChoices, Conversation } from "../ports/runner.ts";
+import { agentSlots, checkOverrides, mergeChoices, overrideText, type AgentSlot } from "./overrides.ts";
 import { FINISHED, HOLD, changed, holds, mustGet, newId, parseWith, specWhere, type EngineDeps } from "./engine/kit.ts";
 import type { RoutineCommands } from "./engine/ctx/routines.ts";
 import { RoutineDriver } from "./engine/driver.ts";
@@ -20,6 +21,11 @@ export { START_UNKNOWN_GRACE_MS } from "./engine/sessions.ts";
 export { Cancelled, errorText, newId, type EngineDeps } from "./engine/kit.ts";
 
 /** Public commands and wiring for the routine engine. */
+/** Overrides in one line: "* → claude/opus, plan.maker → pi/gpt-6.2-sol". */
+function overridesText(o: AgentOverrides): string {
+  return Object.entries(o).map(([k, v]) => `${k} → ${overrideText(v)}`).join(", ");
+}
+
 export class Engine implements RoutineCommands {
   private readonly driver: RoutineDriver;
   private readonly waits: WaitRegistry;
@@ -75,9 +81,18 @@ export class Engine implements RoutineCommands {
    * routine): the routine starts there, and `req.space` may not name another.
    * Without it (global triggers, the API) `req.space` picks, default global.
    */
-  start(workflow: string, req: StartRequest, by: string, opts: { parentId?: string; space?: string | null } = {}): { routine: RoutineRecord; created: boolean } {
+  start(
+    workflow: string,
+    req: StartRequest,
+    by: string,
+    opts: { parentId?: string; space?: string | null; agents?: AgentOverrides } = {},
+  ): { routine: RoutineRecord; created: boolean } {
     const { store, clock } = this.d;
     const def = this.d.registry.workflow(workflow);
+    // A child takes its parent's choices as they are now, unchecked: they name the parent's agents too.
+    const parent = opts.parentId === undefined ? undefined : store.routines.get(opts.parentId);
+    const agents = opts.agents ?? parent?.agentOverrides ?? {};
+    if (opts.agents) this.checkAgents(def, opts.agents);
     if (opts.space !== undefined && opts.space !== null && req.space !== undefined && req.space !== opts.space) {
       throw new Invalid(`cannot start ${workflow} in space ${req.space} from space ${opts.space}`);
     }
@@ -111,6 +126,7 @@ export class Engine implements RoutineCommands {
         data: toJson(data),
         progress: null,
         control: { ...NO_CONTROL },
+        agentOverrides: { ...agents },
         attempts: 0,
         error: null,
         priority: req.priority ?? 0,
@@ -123,6 +139,7 @@ export class Engine implements RoutineCommands {
       store.journal.put({ routineId: r.id, visit: 1, key: "__seq", result: store.events.lastSeq(), at: now });
       store.journal.put({ routineId: r.id, visit: 1, key: VERSION_KEY, result: versionOf(def), at: now });
       store.history.append({ routineId: r.id, at: now, kind: "start", from: null, to: r.state, message: "started", by }, r.data);
+      if (Object.keys(agents).length) store.history.append({ routineId: r.id, at: now, kind: "log", from: null, to: null, message: `agents: ${overridesText(agents)}`, by });
       return { routine: r, created: true };
     });
     if (result.created) {
@@ -252,6 +269,40 @@ export class Engine implements RoutineCommands {
     if (held && !holds(control, field(held.spec, "to"))) this.resolveWait(held.id, toJson({ by }));
     this.changed(id);
     return control;
+  }
+
+  /**
+   * What every runner offers to switch a routine's agents to, and the agents
+   * a routine of `workflow` can switch (its fan-out children's too).
+   */
+  agentChoices(workflow?: string): AgentChoices & { slots: AgentSlot[] } {
+    const choices = mergeChoices([...this.d.registry.runners.values()].flatMap((r) => (r.choices ? [r.choices()] : [])));
+    const slots = workflow === undefined ? [] : agentSlots(this.d.registry.workflow(workflow), (n) => this.d.registry.workflows.get(n));
+    return { ...choices, slots };
+  }
+
+  private checkAgents(def: AnyWorkflow, overrides: AgentOverrides): void {
+    const { slots, ...choices } = this.agentChoices(def.name);
+    const wrong = checkOverrides(overrides, slots, choices);
+    if (wrong) throw new Invalid(`agents: ${wrong}`);
+  }
+
+  /**
+   * Replace a routine's agent overrides. Agents started from now on take
+   * them; sessions running or done keep what they ran on.
+   */
+  setAgentOverrides(id: string, overrides: AgentOverrides, by: string): AgentOverrides {
+    const r = mustGet(this.d, id);
+    if (FINISHED.has(r.status)) throw new Invalid(`routine is ${r.status}`);
+    this.checkAgents(this.d.registry.workflow(r.workflow), overrides);
+    const now = this.d.clock.now();
+    this.d.store.tx(() => {
+      this.d.store.routines.update(id, { agentOverrides: overrides, updatedAt: now });
+      const said = Object.keys(overrides).length ? overridesText(overrides) : "as the workflow declares (no overrides)";
+      this.d.store.history.append({ routineId: id, at: now, kind: "log", from: null, to: null, message: `agents from now on: ${said}`, by });
+    });
+    this.changed(id);
+    return overrides;
   }
 
   /** Let a held routine make the move it chose. */

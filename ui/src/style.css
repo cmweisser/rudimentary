@@ -980,3 +980,6 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px var(--accent); 
 a:hover .flow-node rect { stroke: var(--accent); stroke-width: 1.2; }
 }
 .flow-quiet { margin: 6px 0 0; }
+table.agent-picker td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.agent-picker td:last-child { width: 16rem; padding-right: 0; }
+table.agent-picker tr:last-child td { border-bottom: none; }

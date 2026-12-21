@@ -113,6 +113,24 @@ export interface AgentRunner {
    * Optional: the dashboard falls back to `transcript`.
    */
   conversation?(ref: Json): Promise<Conversation | null>;
+  /**
+   * What a routine may switch an agent to (`RoutineRecord.agentOverrides`):
+   * the harnesses with the models offered for each, and the profiles with
+   * their harness and family. Optional: a runner without it takes no
+   * overrides.
+   */
+  choices?(): AgentChoices;
+}
+
+/**
+ * The harnesses and models a runner offers, and its profiles. Profiles of one
+ * family give an agent the same tools and mounts on different harnesses
+ * (`claude-research`, `pi-research`): switching an agent's harness picks its
+ * family's profile for the new one.
+ */
+export interface AgentChoices {
+  harnesses: { name: string; models: string[] }[];
+  profiles: { name: string; harness: string; family: string }[];
 }
 
 export type ConversationItem =

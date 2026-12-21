@@ -74,6 +74,12 @@ export interface StateDef<S extends string, I, D> {
    * agent steps fill in what they know.
    */
   agents?: readonly AgentDecl[];
+  /**
+   * The workflows this state starts routines of (`ctx.routines.start`), by
+   * name: their agents are this routine's to choose too (a lane's
+   * researcher). A `fanOut` block names its own.
+   */
+  children?: readonly string[];
 }
 
 /** An agent a state runs, as declared on the state (`StateDef.agents`). */
@@ -454,6 +460,13 @@ export type AgentEnvValue = string | { file: string } | { command: string[] };
  */
 export interface LocalAgentProfile {
   harness: "claude" | "pi";
+  /**
+   * Profiles of one family give an agent the same tools on different
+   * harnesses: switching a routine's agent to another harness picks the
+   * family's profile for it. Default: the name without its harness prefix
+   * (`pi-research` → `research`).
+   */
+  family?: string;
   /** The harness's executable; default `claude` or `pi`. */
   command?: string;
   /** false: run on the host, with the whole machine (the profile's config still replaces yours). Default true: in a bubblewrap sandbox. */
@@ -486,6 +499,11 @@ export interface LocalAgentProfile {
 export interface LocalRunnerConfig {
   /** By name: what a workflow puts in `profile` when it runs on `runner: "local"`. */
   profiles: Record<string, LocalAgentProfile>;
+  /**
+   * The models a routine's agents may be switched to, by harness ("default":
+   * the harness's own). Default: claude's aliases; pi's own default only.
+   */
+  models?: Partial<Record<LocalAgentProfile["harness"], string[]>>;
   /** Where worktrees go: `<base>/<session name>/<repo>`. Default `<data dir>/worktrees` (`~/.rudimentary/worktrees`), apart from ais's. */
   worktreeBase?: string;
 }

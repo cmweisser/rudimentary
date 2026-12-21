@@ -258,7 +258,7 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Res
   const now = Date.now();
   rt.store.routines.insert({
     id: ROUTINE, workflow: def.name, key: null, title: `explore ${state}`, status: "active", state, visit: 1,
-    input: start.input, data: start.data, progress: null, control: { step: false, breakpoints: [] },
+    input: start.input, data: start.data, progress: null, control: { step: false, breakpoints: [] }, agentOverrides: {},
     attempts: 0, error: null, priority: 0, parentId: null, space: def.spaces?.find((x) => x !== null) ?? null, createdAt: now, updatedAt: now,
   });
   rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: "__seq", result: rt.store.events.lastSeq(), at: now });

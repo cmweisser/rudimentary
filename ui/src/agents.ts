@@ -1,3 +1,4 @@
+import type { AgentChoices, AgentOverride, AgentOverrides, AgentSlot } from "./shapes.ts";
 import type { AgentManifest, SeenAgent, StateInfo } from "./workflow.ts";
 
 /**
@@ -81,3 +82,41 @@ export function agentRows(s: StateInfo, seenAll: readonly SeenAgent[]): AgentRow
 
 /** A declared model as one word: its id, or the harness's default. */
 export const modelText = (d: AgentManifest): string => d.model ?? "default";
+
+/* ------------------------------------------------------------ overrides */
+
+
+/** An override as a select's value ("pi/gpt-6.2-sol"), "" for none. */
+export const overrideValue = (o: AgentOverride | undefined): string => (o ? `${o.harness}/${o.model}` : "");
+
+/** A select's value as an override; null for "as declared". */
+export function parseOverride(v: string): AgentOverride | null {
+  const cut = v.indexOf("/");
+  return cut > 0 ? { harness: v.slice(0, cut), model: v.slice(cut + 1) } : null;
+}
+
+/** Set (or with null, clear) one key's override. */
+export function withOverride(all: AgentOverrides, key: string, o: AgentOverride | null): AgentOverrides {
+  const rest = Object.fromEntries(Object.entries(all).filter(([k]) => k !== key));
+  return o ? { ...rest, [key]: o } : rest;
+}
+
+/**
+ * The harnesses an agent can be switched to: those with a profile of its
+ * profile's family (its own harness always). Unknown profiles (an older
+ * runner's): none.
+ */
+export function harnessesFor(slot: Pick<AgentSlot, "profile">, choices: Pick<AgentChoices, "profiles">): string[] {
+  const own = choices.profiles.find((p) => p.name === slot.profile);
+  if (!own) return [];
+  return [...new Set(choices.profiles.filter((p) => p.family === own.family).map((p) => p.harness))];
+}
+
+/** What an agent will run on: the override that applies to it (most specific first), or its declared default. */
+export function effective(slot: AgentSlot, overrides: AgentOverrides): { override: AgentOverride | null; from: string | null } {
+  for (const key of [slot.key, "*"]) {
+    const o = overrides[key];
+    if (o) return { override: o, from: key };
+  }
+  return { override: null, from: null };
+}

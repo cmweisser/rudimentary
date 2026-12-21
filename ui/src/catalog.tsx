@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { api, type About, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Routine, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
+import { api, type About, type AgentOverrides, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Routine, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
 import { Icon } from "./glyph.tsx";
 import { groupJobs } from "./sysdata.ts";
 import { TopicFlow } from "./system.tsx";
@@ -11,6 +11,7 @@ import { WorkflowMap } from "./workflowmap.tsx";
 import { CompareVersions } from "./contractdiff.tsx";
 import { AskLink } from "./asklink.tsx";
 import { ago, Card, Disclosure, PartyLink, scheduleLabel, TopicLink, useAction, useLive } from "./ui.tsx";
+import { StartAgents } from "./agentpick.tsx";
 import { currentSpace, spaceParam, to, toSpace } from "./route.ts";
 import { SpaceTag, useSpaces } from "./space.tsx";
 import { JsonCode } from "./rich.tsx";
@@ -320,6 +321,7 @@ function startable(w: Workflow, spaces: string[]): string[] {
 function StartCard({ w }: { w: Workflow }) {
   const [run, actionError, busy] = useAction();
   const [key, setKey] = useState("");
+  const [agents, setAgents] = useState<AgentOverrides>({});
   const spaces = useSpaces();
   const allowed = startable(w, spaces.map((s) => s.name));
   const current = currentSpace();
@@ -355,7 +357,13 @@ function StartCard({ w }: { w: Workflow }) {
         onSubmit={(input) =>
           run(async () => {
             if (!target) throw new Error("Pick where it runs.");
-            const res = await api<{ routine: { id: string } }>("/api/routines", { workflow: w.name, input, ...(key ? { key } : {}), ...(target !== "global" ? { space: target } : {}) });
+            const res = await api<{ routine: { id: string } }>("/api/routines", {
+              workflow: w.name,
+              input,
+              ...(key ? { key } : {}),
+              ...(target !== "global" ? { space: target } : {}),
+              ...(Object.keys(agents).length ? { agents } : {}),
+            });
             location.hash = toSpace(current, `/routines/${res.routine.id}`);
           })
         }
@@ -388,6 +396,7 @@ function StartCard({ w }: { w: Workflow }) {
               </span>
               <input className={CONTROL} value={key} onChange={(e) => setKey(e.target.value)} />
             </label>
+            <StartAgents workflow={w.name} value={agents} onChange={setAgents} />
           </>
         }
       />

@@ -21,8 +21,12 @@ usage:
       run the engine, scheduler, API and dashboard in one process
   rudimentary status [--space S]
       routines that are active or failed, and what needs you, by space
-  rudimentary run WORKFLOW [--input JSON | --input-file FILE|-] [--key KEY] [--title T] [--space S]
-      start a routine (in a space; default global)
+  rudimentary run WORKFLOW [--input JSON | --input-file FILE|-] [--key KEY] [--title T] [--space S] [--agent KEY=HARNESS/MODEL]…
+      start a routine (in a space; default global); --agent runs an agent on
+      another harness and model: KEY is * (every agent) or STATE.ROLE
+  rudimentary agents ROUTINE [--set KEY=HARNESS/MODEL]… [--clear KEY]… [--clear-all]
+      show a routine's agent overrides, or change them: agents started from
+      then on take them (agents WORKFLOW --list: the agents and the choices)
   rudimentary show ROUTINE [--json]
       a routine's state, what it waits for (with the data a signal must carry),
       its documents and its sessions
@@ -70,6 +74,8 @@ async function main(argv: string[]): Promise<number> {
       return doc(rest);
     case "limit":
       return limit(rest);
+    case "agents":
+      return agents(rest);
     case "priority":
       return priority(rest);
     case "emit":
@@ -276,8 +282,9 @@ async function run(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { input: { type: "string" }, "input-file": { type: "string" }, key: { type: "string" }, title: { type: "string" }, ...spaceOption },
+    options: { input: { type: "string" }, "input-file": { type: "string" }, key: { type: "string" }, title: { type: "string" }, agent: { type: "string", multiple: true }, ...spaceOption },
   });
+  const agentChoices = overridesArg(values.agent ?? []);
   const [workflow] = positionals;
   if (!workflow) throw new Error("usage: rudimentary run WORKFLOW [--input JSON | --input-file FILE|-] [--key KEY] [--title T] [--space S]");
   const space = spaceArg(values.space);
@@ -289,6 +296,7 @@ async function run(args: string[]): Promise<number> {
     ...(values.key ? { key: values.key } : {}),
     ...(values.title ? { title: values.title } : {}),
     ...(space === undefined || space === "global" ? {} : { space }),
+    ...(Object.keys(agentChoices).length ? { agents: agentChoices } : {}),
   });
   console.log(res.created ? res.routine.id : `${res.routine.id} (already running with that key)`);
   return 0;
@@ -415,6 +423,52 @@ async function limit(args: string[]): Promise<number> {
         (p.override ? `until ${new Date(p.override.until).toLocaleString()}` : ""),
     );
   }
+  return 0;
+}
+
+type Overrides = Record<string, { harness: string; model: string }>;
+
+/** `KEY=HARNESS/MODEL` arguments as overrides. */
+function overridesArg(list: string[]): Overrides {
+  const out: Overrides = {};
+  for (const a of list) {
+    const m = /^([^=]+)=([^/]+)\/(.+)$/.exec(a);
+    if (!m?.[1] || !m[2] || !m[3]) throw new Error(`--agent/--set ${a}: expected KEY=HARNESS/MODEL, e.g. plan.maker=pi/gpt-6.2-sol or *=claude/opus`);
+    out[m[1]] = { harness: m[2], model: m[3] };
+  }
+  return out;
+}
+
+const overridesLines = (o: Overrides): string[] => Object.entries(o).map(([k, v]) => `${k}  ${v.harness}/${v.model}`);
+
+async function agents(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { set: { type: "string", multiple: true }, clear: { type: "string", multiple: true }, "clear-all": { type: "boolean" }, list: { type: "boolean" } },
+  });
+  const [id] = positionals;
+  if (!id) throw new Error("usage: rudimentary agents ROUTINE [--set KEY=HARNESS/MODEL]… [--clear KEY]… [--clear-all] | agents WORKFLOW --list");
+  if (values.list) {
+    type Choices = { harnesses: { name: string; models: string[] }[]; slots: { key: string; label: string | null; role: string; profile: string; model: string | null; continues: string | null }[] };
+    const c = await api<Choices>("GET", `/api/agent-choices?workflow=${encodeURIComponent(id)}`);
+    for (const s of c.slots) console.log(`${s.key}  ${s.label ?? s.role}: ${s.profile} · ${s.model ?? "default"}${s.continues ? `  (continues ${s.continues})` : ""}`);
+    for (const h of c.harnesses) console.log(`harness ${h.name}: ${h.models.join(", ")}`);
+    return 0;
+  }
+  const { routine: r } = await api<{ routine: { agentOverrides: Overrides } }>("GET", `/api/routines/${encodeURIComponent(id)}`);
+  const changing = values.set?.length || values.clear?.length || values["clear-all"];
+  if (!changing) {
+    const lines = overridesLines(r.agentOverrides);
+    console.log(lines.length ? lines.join("\n") : "none: every agent runs as the workflow declares");
+    return 0;
+  }
+  const cleared = new Set(values.clear ?? []);
+  const kept: Overrides = values["clear-all"] ? {} : Object.fromEntries(Object.entries(r.agentOverrides).filter(([k]) => !cleared.has(k)));
+  const next: Overrides = { ...kept, ...overridesArg(values.set ?? []) };
+  const res = await api<{ agents: Overrides }>("POST", `/api/routines/${encodeURIComponent(id)}/agents`, { agents: next });
+  const lines = overridesLines(res.agents);
+  console.log(lines.length ? lines.join("\n") : "none: every agent runs as the workflow declares");
   return 0;
 }
 
