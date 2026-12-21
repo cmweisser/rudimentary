@@ -168,6 +168,8 @@ export function makeAgent(env: VisitEnv, waits: WaitRegistry, sessions: SessionM
       if (!s || s.routineId !== record.id || s.status !== "ended") throw new Error(`session ${sessionId} has not confirmed exit`);
       return Math.max(0, s.updatedAt - s.startedAt);
     }),
+    countOpen: (filter) => d.store.sessions.list({ open: true }).filter((s) =>
+      (filter?.runner === undefined || s.runner === filter.runner) && (filter?.mode === undefined || s.mode === filter.mode)).length,
     stop: async (sessionId) => {
       await journal.step(`stop:${sessionId}`, async () => {
         const s = d.store.sessions.get(sessionId);

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blocks, defineModule, defineWorkflow, parseDuration, renderParts, z, type Duration, type Evidence, type ModelChoice } from "../../sdk/index.ts";
 
@@ -250,6 +251,7 @@ export function changeWorkflow(o: ChangeOptions) {
             prompt,
             cwd: o.checkout,
             worktree: true,
+            read: [join(o.checkout, "node_modules")],
             description: `change: ${ctx.input.request.slice(0, 40)}`,
             tags: { role: "flow-changer" },
             ...(o.model === undefined ? {} : { model: o.model }),

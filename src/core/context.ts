@@ -267,7 +267,7 @@ export type AgentStart = Omit<AgentSpec, "resume" | "fork" | "prompt" | "workDir
 export type StateView<S extends string, I, D> = Omit<StateContext<S, I, D>, "go">;
 
 export interface StateContext<S extends string, I, D> {
-  readonly routine: { id: string; workflow: string; key: string | null; state: S; visit: number; space: string | null };
+  readonly routine: { id: string; parentId: string | null; workflow: string; key: string | null; state: S; visit: number; space: string | null };
   /** The space this routine runs in (null: global) and that space's `settings` from the config. */
   readonly space: SpaceInfo;
   readonly input: I;
@@ -285,6 +285,8 @@ export interface StateContext<S extends string, I, D> {
     stop(sessionId: string): Promise<void>;
     /** Confirmed session runtime, journaled. Only call after it has ended. */
     elapsed(sessionId: string): Promise<number>;
+    /** Count this installation's sessions without confirmed exit. Journal this if it controls a state. */
+    countOpen(filter?: { runner?: string; mode?: AgentSpec["mode"] }): number;
   };
   readonly routines: {
     /** Start another routine, linked to this one as its parent. Journaled; deduplicated by key like any start. */

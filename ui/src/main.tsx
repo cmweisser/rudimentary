@@ -100,7 +100,7 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
                   items={[
                     inspect && { label: "prompt", onSelect: () => inspect.open({ kind: "session", id: s.id, tab: "prompt" }) },
                     { label: transcriptOf === s.id ? "hide transcript" : "transcript", onSelect: () => setTranscriptOf(transcriptOf === s.id ? null : s.id) },
-                    s.status === "ended" && {
+                    s.status === "ended" && s.runner !== "local" && {
                       label: "take over",
                       disabled: takeBusy || sessions.some((x) => x.status !== "ended"),
                       title: "continue this conversation in an interactive session (a tmux window), then send the turn signal to hand back",

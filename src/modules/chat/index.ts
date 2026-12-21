@@ -38,6 +38,8 @@ export const DEFAULT_HARNESSES: ChatHarness[] = [{ profile: "claude", models: ["
 export interface ChatOptions {
   /** The harnesses and models offered; the first is the default. Default: claude with its aliases. */
   harnesses?: ChatHarness[];
+  /** Old input profile names, still accepted but not offered in the picker. */
+  profileAliases?: Record<string, string>;
   /** Each space's repositories by short name (`{ soi: { backend: "/home/me/git/backend" } }`): a chat works in the ones picked. */
   repos?: Record<string, Record<string, string>>;
   /** Pools each turn takes a slot of, e.g. "agents". Default none. */
@@ -164,7 +166,8 @@ export function chatWorkflow(o: ChatOptions = {}) {
   const pools = o.pool === undefined ? [] : typeof o.pool === "string" ? [o.pool] : o.pool;
   const choices = chatChoices(o);
   const profiles = choices.harnesses.map((h) => h.profile);
-  const input = ChatInputBase.refine((i) => i.profile === undefined || profiles.includes(i.profile), { error: `profile must be one of ${profiles.join(", ")}`, path: ["profile"] }).meta({ "x-chat": choices });
+  const profileOf = (p: string) => Object.hasOwn(o.profileAliases ?? {}, p) ? (o.profileAliases?.[p] ?? p) : p;
+  const input = ChatInputBase.refine((i) => i.profile === undefined || profiles.includes(profileOf(i.profile)), { error: `profile must be one of ${profiles.join(", ")}`, path: ["profile"] }).meta({ "x-chat": choices });
   return defineWorkflow({
     name: CHAT_WORKFLOW,
     title: "Chat",
@@ -189,7 +192,7 @@ export function chatWorkflow(o: ChatOptions = {}) {
         async run(ctx) {
           const msg = ctx.data.pending ?? { text: ctx.input.message, at: null, model: ctx.input.model ?? null };
           const resume = ctx.data.session ?? undefined;
-          const profile = ctx.input.profile ?? profiles[0] ?? "claude";
+          const profile = profileOf(ctx.input.profile ?? profiles[0] ?? "claude");
           const runner = choices.harnesses.find((h) => h.profile === profile)?.runner ?? o.runner;
           const description = `chat: ${firstLine(ctx.input.message, 60)}`;
           let place: Record<string, unknown> = {};
@@ -217,7 +220,7 @@ export function chatWorkflow(o: ChatOptions = {}) {
             ...place,
             ...(resume === undefined ? {} : { resume }),
             ...(msg.model === null || msg.model === "default" ? {} : { model: msg.model }),
-            ...(runner === undefined ? {} : { runner }),
+            ...(runner === undefined || resume !== undefined ? {} : { runner }),
             ...(pools.length ? { uses: pools } : {}),
             tags: { role: "chat" },
           });
@@ -289,7 +292,7 @@ function firstLine(text: string, n: number): string {
 async function placeOf(
   ctx: { input: { repos: string[]; worktree: boolean }; space: { name: string | null }; workDir: string; step(name: string, fn: () => Promise<null>): Promise<null>; writeFile(path: string, text: string): Promise<void> },
   o: ChatOptions,
-): Promise<{ spec: { cwd?: string; worktree?: boolean; repos?: string[] }; text: string }> {
+): Promise<{ spec: { cwd?: string; worktree?: boolean; repos?: string[]; read?: string[] }; text: string }> {
   const known = ctx.space.name === null ? {} : (o.repos?.[ctx.space.name] ?? {});
   const unknown = ctx.input.repos.filter((r) => !(r in known));
   if (unknown.length) {
@@ -310,7 +313,7 @@ async function placeOf(
     const [cwd] = paths;
     const others = paths.slice(1);
     return {
-      spec: { cwd: cwd ?? "", worktree: false },
+      spec: { cwd: cwd ?? "", worktree: false, ...(others.length ? { read: others } : {}) },
       text: `In the person's own checkout of ${list}, not a worktree: they may have work in progress there. Do not commit, switch branches or discard changes unless they ask.${others.length ? ` The other repos are at ${others.join(", ")}.` : ""}`,
     };
   }

@@ -178,5 +178,29 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"ok","tot
     const all = await runner.conversation(again);
     expect(all?.filter((t) => t.who === "you").map((t) => t.items[0])).toEqual([{ kind: "text", text: "go" }, { kind: "text", text: "more" }]);
     expect(readFileSync(join((again as { turns: string[] }).turns[1] ?? "", "run.sh"), "utf8")).toContain("--resume");
+
+    const archive = join(root, "archive");
+    const writable = join(archive, "one-lane");
+    const checker = join(root, "bin", "check");
+    mkdirSync(archive);
+    writeFileSync(join(archive, "unrelated.md"), "not for this turn");
+    writeFileSync(checker, `#!/bin/sh
+set -eu
+git -C alpha show HEAD:NEW.txt
+git -C beta show HEAD:README.md
+printf 'source' > ${writable}/page.md
+test ! -e ${archive}/unrelated.md
+`, { mode: 0o755 });
+    const checkerRunner = new LocalRunner({
+      exec: nodeExec, clock: systemClock, dir: join(root, "data"),
+      config: { profiles: { checker: { harness: "pi", command: checker } } },
+    });
+    const spec = { profile: "checker", description: "fresh checker", mode: "batch" as const, cwd: s.cwd ?? "", worktree: false, prompt: "check" };
+    const fresh = await checkerRunner.start({ ...spec, write: [writable] });
+    expect((await wait(fresh)).exitCode).toBe(0);
+    expect(readFileSync(join(writable, "page.md"), "utf8")).toBe("source");
+    const readOnly = await checkerRunner.start({ ...spec, read: [writable] });
+    expect((await wait(readOnly)).exitCode).not.toBe(0);
+    expect(readFileSync(join(writable, "page.md"), "utf8")).toBe("source");
   }, 30_000);
 });

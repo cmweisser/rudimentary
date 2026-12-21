@@ -28,6 +28,8 @@ export interface AgentSpec {
   repos?: string[];
   /** Repositories (or any directories) the agent may read but not change. Runners without a sandbox ignore it. */
   read?: string[];
+  /** Extra writable directories scoped to this session (e.g. one research lane's archive). */
+  write?: string[];
   /** The routine's work directory (files its agents write for it); set by the engine, not by workflows. */
   workDir?: string;
   /**
@@ -92,6 +94,8 @@ export interface SessionUsage {
  */
 export interface AgentRunner {
   readonly name: string;
+  /** False for batch-only runners. */
+  readonly supportsInteractive?: boolean;
   /** Start a session. The returned handle must be JSON; it is persisted. */
   start(spec: AgentSpec): Promise<Json>;
   /** Status of many sessions at once, so one poll serves every routine. */

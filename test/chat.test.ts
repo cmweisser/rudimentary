@@ -4,7 +4,7 @@ import type { AnyWorkflow } from "../src/core/define.ts";
 import { describeWorkflow } from "../src/core/queries.ts";
 import { chat, chatWorkflow, MESSAGE_MARKER, type ChatMessage, type ChatOptions } from "../src/modules/chat/index.ts";
 import { defineConfig, space } from "../src/sdk/index.ts";
-import { FakeRunner, runtime, until } from "./helpers.ts";
+import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
 type Rt = ReturnType<typeof runtime>;
 const open: Rt[] = [];
@@ -116,6 +116,38 @@ describe("the chat workflow", () => {
     const { rt } = start();
     expect(() => rt.engine.start("chat", { input: { message: "hi", profile: "codex" } }, "test")).toThrow(/profile must be one of claude, pi/);
     expect(rt.engine.start("chat", { input: { message: "hi", profile: "pi" } }, "test").created).toBe(true);
+  });
+
+  it("migrates new chats to a sandbox without switching the runner of an old conversation", async () => {
+    const dataDir = tempDir();
+    const legacy = new FakeRunner("ais");
+    const local = new FakeRunner("local");
+    const adapters = { runners: [legacy, local] };
+    const old = runtime(defineConfig({ modules: [chat(options)], defaultRunner: "ais" }), { dataDir, adapters });
+    open.push(old);
+    old.start();
+    const input = { message: "hello", profile: "claude" };
+    const id = old.engine.start("chat", { input }, "test").routine.id;
+    await until(() => legacy.started.length === 1, "old turn");
+    legacy.end("s1", 0);
+    await until(() => old.store.routines.get(id)?.state === "idle", "old chat idle");
+    await old.stop();
+    open.splice(open.indexOf(old), 1);
+
+    const config = defineConfig({ modules: [chat({ harnesses: [{ profile: "claude-sandbox", runner: "local", models: ["default"] }],
+      profileAliases: { claude: "claude-sandbox" } })], defaultRunner: "local" });
+    const rt = runtime(config, { dataDir, adapters });
+    open.push(rt);
+    rt.start();
+    await until(() => rt.store.waits.pending({ routineId: id }).some((w) => w.key.endsWith(":signal:message")), "continued chat listening");
+    rt.engine.signal(id, "message", { text: "please continue" }, "test");
+    await until(() => legacy.started.length === 2, "legacy resume");
+    expect(legacy.resumed(2)).toBe("s1");
+    expect(local.started).toHaveLength(0);
+
+    rt.engine.start("chat", { input }, "test");
+    await until(() => local.started.length === 1, "new chat sandboxed");
+    expect(local.started[0]?.profile).toBe("claude-sandbox");
   });
 
   it("closes when the person closes it", async () => {

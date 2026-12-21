@@ -225,7 +225,7 @@ export function askWorkflow(o: AskOptions = {}) {
             tags: { role: "inspector" },
             ...(resume ? { resume } : {}),
             ...(o.model === undefined ? {} : { model: o.model }),
-            ...(o.runner === undefined ? {} : { runner: o.runner }),
+            ...(o.runner === undefined || resume ? {} : { runner: o.runner }),
             ...(pools.length ? { uses: pools } : {}),
           };
         },

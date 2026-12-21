@@ -63,6 +63,7 @@ export class SessionManager {
     const running = this.d.store.sessions.list({ routineId: prev.routineId, open: true });
     if (running.length > 0) throw new Invalid(`routine ${prev.routineId} has a session running (${running.map((s) => s.description).join(", ")})`);
     const runner = this.d.registry.runner(prev.runner);
+    if (runner.supportsInteractive === false) throw new Invalid(`${prev.runner} sessions do not support interactive take-over`);
     const description = prev.description.startsWith(TAKE_OVER) ? prev.description : `${TAKE_OVER}${prev.description}`;
     const routine = this.d.store.routines.get(prev.routineId);
     const id = newId();

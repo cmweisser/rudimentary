@@ -51,7 +51,7 @@ export class Ctx implements StateContext<string, unknown, unknown> {
     if (!d.store.journal.get(record.id, record.visit, VERSION_KEY)) {
       d.store.journal.put({ routineId: record.id, visit: record.visit, key: VERSION_KEY, result: versionOf(def), at: d.clock.now() });
     }
-    this.routine = { id: record.id, workflow: record.workflow, key: record.key, state: record.state, visit: record.visit, space: record.space };
+    this.routine = { id: record.id, parentId: record.parentId, workflow: record.workflow, key: record.key, state: record.state, visit: record.visit, space: record.space };
     this.space = {
       name: record.space,
       settings: record.space === null ? undefined : d.registry.spaces.get(record.space)?.settings,

@@ -130,7 +130,9 @@ async function start(args: string[]): Promise<number> {
     inspectCommand: inspectCommand(host, port, readTokenFile),
     cliCommand: cliCommand(host, port, tokenFile),
     // Sandboxed agents run the CLI (to signal, inspect, act): its checkout and the token files, read-only.
-    agentReads: [ROOT, readTokenFile, ...(tokenFile ? [tokenFile] : [])],
+    // Do not mount ROOT as one read-only tree: that would hide the writable
+    // git directory when an agent works on rudimentary itself.
+    agentReads: [...["src", "node_modules", "package.json", "docs"].map((p) => join(ROOT, p)), readTokenFile, ...(tokenFile ? [tokenFile] : [])],
   });
   const about = describeRunning(configPath);
   const http = createHttpServer({

@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
@@ -62,6 +62,7 @@ export interface LocalRunnerOptions {
  */
 export class LocalRunner implements AgentRunner {
   readonly name = "local";
+  readonly supportsInteractive = false;
   private readonly o: LocalRunnerOptions;
   private readonly ended = new Map<string, TurnEvents>();
 
@@ -210,7 +211,11 @@ export class LocalRunner implements AgentRunner {
 
   private async activeUnits(units: string[]): Promise<Set<string>> {
     const res = await this.o.exec.run(this.o.bin?.systemctl ?? "systemctl", ["--user", "show", "-p", "Id", "-p", "ActiveState", ...units], { timeoutMs: 20_000 });
-    if (res.code !== 0) throw new Error(`systemctl show failed: ${res.stderr.trim()}`);
+    // A collected transient unit may be missing while another is still live.
+    // systemctl reports missing units as code 1, but still lists the live ones.
+    if (res.code !== 0 && !(res.code === 1 && /could not be found|not found/i.test(res.stderr))) {
+      throw new Error(`systemctl show failed: ${res.stderr.trim()}`);
+    }
     const active = new Set<string>();
     for (const block of res.stdout.split(/\n\s*\n/)) {
       const id = /^Id=(.*)$/m.exec(block)?.[1];
@@ -253,6 +258,14 @@ export class LocalRunner implements AgentRunner {
       cwd = expand(spec.cwd);
       await mkdir(cwd, { recursive: true });
       repos.push(cwd);
+      // A fresh checker may be given the maker's multi-repo directory, not
+      // a continuation handle. Mount the git metadata of its child worktrees.
+      if (!(await exists(join(cwd, ".git")))) {
+        for (const entry of await readdir(cwd, { withFileTypes: true })) {
+          const child = join(cwd, entry.name);
+          if (entry.isDirectory() && await stat(join(child, ".git")).then((s) => s.isFile(), () => false)) repos.push(child);
+        }
+      }
       rw.push(cwd);
     } else {
       cwd = join(this.o.dir, key, "work");
@@ -260,6 +273,7 @@ export class LocalRunner implements AgentRunner {
       rw.push(cwd);
     }
     for (const r of repos) {
+      if (!(await exists(join(r, ".git")))) continue;
       const common = await this.gitCommonDir(r);
       if (!common) continue;
       if (!rw.some((p) => within(common, p))) rw.push(common);
@@ -269,10 +283,15 @@ export class LocalRunner implements AgentRunner {
       await mkdir(spec.workDir, { recursive: true });
       rw.push(spec.workDir);
     }
+    for (const r of spec.write ?? []) {
+      const p = expand(r);
+      await mkdir(p, { recursive: true });
+      rw.push(p);
+    }
     for (const r of spec.read ?? []) {
       const p = expand(r);
       ro.push(p);
-      const common = await this.gitCommonDir(p);
+      const common = await exists(join(p, ".git")) ? await this.gitCommonDir(p) : null;
       if (common && !within(common, p)) ro.push(common);
     }
     return { cwd, place: { rw: dedupe(rw), ro: dedupe(ro) } };
@@ -292,8 +311,17 @@ export class LocalRunner implements AgentRunner {
   }
 
   private async gitCommonDir(dir: string): Promise<string | null> {
-    const res = await this.o.exec.run(this.o.bin?.git ?? "git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeoutMs: 20_000 });
-    return res.code === 0 && res.stdout.trim() ? res.stdout.trim() : null;
+    const git = (args: string[]) => this.o.exec.run(this.o.bin?.git ?? "git", ["-C", dir, ...args], { timeoutMs: 20_000 });
+    const res = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const common = res.stdout.trim();
+    if (res.code !== 0 || !common) return null;
+    if (!within(common, dir)) {
+      // Do not follow a .git pointer planted in a scratch directory to
+      // another checkout; a linked worktree must be registered there.
+      const registered = await git(["worktree", "list", "--porcelain", "-z"]);
+      if (registered.code !== 0 || !registered.stdout.split("\0").includes(`worktree ${dir}`)) return null;
+    }
+    return common;
   }
 
   /** The session's mounts plus the profile's own and what reaching this instance takes; only paths that exist (bwrap fails on others). */

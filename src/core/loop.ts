@@ -80,6 +80,9 @@ export interface LoopRole<S extends string, I, D> {
   cwd?: string;
   worktree?: boolean;
   repos?: string[];
+  /** Extra mounts for a fresh sandbox. The checker declares its own. */
+  read?: string[];
+  write?: string[];
   group?: string;
   runner?: string;
   /** Round 1 continues an earlier session instead of starting a new one, e.g. the maker of a cheaper loop. */
@@ -366,7 +369,7 @@ async function runLoop<S extends string, I, D>(ctx: StateContext<S, I, D>, def: 
       description: `${label}${checkerName} r${String(round)}`,
       prompt: joinPrompts(cText, cProtocol),
       tags: { loop: name, role: "checker", round: String(round) },
-      ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),
+      ...(checkerSession === null ? { ...fromOf(checker), ...(checker.from ? {} : { ...mounts(checker), cwd: makerCwd, worktree: false }) } : { resume: checkerSession }),
     };
     const schema: z.ZodType<{ verdict: Verdict; summary: string }> = final ? finalSignal : checkerSignal;
     const c = await turnWithNudge(ctx, cStart, cSignal, schema, cProtocol, checker.settle, def.crashRetry, execution);
@@ -432,8 +435,16 @@ function role(r: { profile: string; mode?: "batch" | "interactive"; model?: Mode
   };
 }
 
-function place<S extends string, I, D>(r: LoopRole<S, I, D>): Pick<AgentStart, "cwd" | "worktree" | "repos"> {
+function mounts(r: Pick<AgentStart, "read" | "write">): Pick<AgentStart, "read" | "write"> {
   return {
+    ...(r.read === undefined ? {} : { read: r.read }),
+    ...(r.write === undefined ? {} : { write: r.write }),
+  };
+}
+
+function place<S extends string, I, D>(r: LoopRole<S, I, D>): Pick<AgentStart, "cwd" | "worktree" | "repos" | "read" | "write"> {
+  return {
+    ...mounts(r),
     ...(r.cwd === undefined ? {} : { cwd: r.cwd }),
     ...(r.worktree === undefined ? {} : { worktree: r.worktree }),
     ...(r.repos === undefined ? {} : { repos: r.repos }),

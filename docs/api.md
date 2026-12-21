@@ -757,7 +757,7 @@ The loop appends the protocol to each prompt: which files to write (in
 what "good" means: that is where the incentives go. `t` is a `LoopTurn`:
 `{ ctx, name, round, maxRounds, final, critique, summary, makerCwd, rounds }`.
 A role (`LoopRole`) takes `profile`, `model`, `mode`, `cwd`, `worktree`,
-`repos`, `group`, `runner`, `from`, `prompt`, `next` and `settle`, or is a
+`repos`, `read`, `write`, `group`, `runner`, `from`, `prompt`, `next` and `settle`, or is a
 function of `ctx` (sync or async) that returns one.
 
 **Pool-aware execution.** A loop's `uses: ["agents"]` is session-scoped:
@@ -1638,7 +1638,7 @@ local: {
 The sandbox shows `/usr`, `/etc` and `/opt` read-only; the session's
 worktrees (or its checkout, or a scratch directory) read-write at their own
 paths; each repository's git directory read-write but its `hooks` and
-`config` read-only (`git push -u` pushes but cannot record the upstream); `read` paths read-only; the routine's work directory; the
+`config` read-only (`git push -u` pushes but cannot record the upstream); `read` paths read-only and `write` directories read-write (each role declares its own, inherited on resume/fork); the routine's work directory; the
 CLI's checkout and token files (so agents can signal). `/home` and `/tmp` are
 empty; the agent's home is its own. The network is open. `local` is a
 `LocalRunnerConfig`; each `env` value an `AgentEnvValue`. Design:
