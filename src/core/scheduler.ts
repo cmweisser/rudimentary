@@ -139,7 +139,9 @@ export class Scheduler {
   private sessionProvider(): WaitProvider {
     return {
       kind: "session",
-      intervalMs: 1000,
+      // A test runtime's faster status refresh should also wake session waits
+      // faster. Otherwise five settled turns can still take five real seconds.
+      intervalMs: this.d.sessionPollMs ?? 1000,
       check: (spec) => {
         const id = field(spec, "sessionId");
         const s = this.d.store.sessions.get(id);
