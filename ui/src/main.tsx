@@ -26,6 +26,7 @@ import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspec
 import { Journey } from "./journey.tsx";
 import { Overview as RoutineOverview } from "./overview.tsx";
 import { AgentsTab } from "./agentpick.tsx";
+import { sameModel } from "./agents.ts";
 import { Origins, Story, useStory } from "./storyview.tsx";
 import { RunHeader, Stats, StatusBlock, TimeSpent, Track } from "./runhead.tsx";
 import { routineTone } from "./vocab.ts";
@@ -510,7 +511,7 @@ if (root) {
 
 /** The harness and model a session runs, with the one asked for when a fallback was used. */
 function ModelLabel({ s }: { s: Session }) {
-  const fellBack = s.modelRequested !== null && s.model !== null && s.model !== s.modelRequested;
+  const fellBack = s.modelRequested !== null && s.model !== null && !sameModel(s.modelRequested, s.model);
   return (
     <span title={fellBack ? `asked for ${s.modelRequested ?? ""}, which was not available` : undefined}>
       {s.profile || <span className="muted">?</span>}

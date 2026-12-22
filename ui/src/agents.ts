@@ -83,6 +83,27 @@ export function agentRows(s: StateInfo, seenAll: readonly SeenAgent[]): AgentRow
 /** A declared model as one word: its id, or the harness's default. */
 export const modelText = (d: AgentManifest): string => d.model ?? "default";
 
+/**
+ * Whether the model a session ran is the one it asked for. Harnesses report
+ * more than they were given: pi names the provider ("openai/gpt-6.2-sol" for
+ * "gpt-6.2-sol"), claude the full id ("claude-opus-5-5" for "opus"), and
+ * neither repeats a thinking level ("…:high"). A provider that was asked for
+ * must match: "mistral/deepseek-…" is not "deepseek/deepseek-…".
+ */
+export function sameModel(requested: string, ran: string): boolean {
+  const split = (m: string) => {
+    const id = m.replace(/:[a-z]+$/, "");
+    const cut = id.indexOf("/");
+    return cut > 0 ? { provider: id.slice(0, cut), id: id.slice(cut + 1) } : { provider: null, id };
+  };
+  const want = split(requested);
+  const got = split(ran);
+  if (want.provider !== null && got.provider !== null && want.provider !== got.provider) return false;
+  if (want.id === got.id) return true;
+  // An alias: the asked-for name is a whole run of the reported id's words ("opus" in "claude-opus-5-5").
+  return want.provider === null && `-${got.id}-`.includes(`-${want.id}-`);
+}
+
 /* ------------------------------------------------------------ overrides */
 
 

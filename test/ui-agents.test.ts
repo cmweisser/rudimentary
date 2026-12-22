@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRows, effective, harnessesFor, mergeSeen, parseOverride, ranBySlot, visitStates, withOverride } from "../ui/src/agents.ts";
+import { agentRows, effective, harnessesFor, mergeSeen, parseOverride, ranBySlot, sameModel, visitStates, withOverride } from "../ui/src/agents.ts";
 import type { AgentManifest, SeenAgent, StateInfo } from "../ui/src/workflow.ts";
 
 const at = (n: number) => ({ sessionId: `s${String(n)}`, routineId: "r", routineTitle: "R", visit: 1, at: n });
@@ -106,5 +106,25 @@ describe("what a routine's agents ran on", () => {
     expect(ran.get("implement.maker")).toEqual([{ profile: "pi-sandbox", model: "gpt-6.2-sol", count: 2, override: false }]);
     expect(ran.get("turn.coder")).toEqual([{ profile: "pi-sandbox", model: "gpt-6-luna", count: 1, override: true }]);
     expect(ran.size).toBe(2);
+  });
+});
+
+describe("sameModel", () => {
+  it("matches what the harness reports against what was asked for", () => {
+    expect(sameModel("gpt-6.2-sol", "openai/gpt-6.2-sol")).toBe(true);
+    expect(sameModel("deepseek-flash", "deepseek/deepseek-flash")).toBe(true);
+    expect(sameModel("mistral/deepseek-v4-1-flash-1017", "mistral/deepseek-v4-1-flash-1017")).toBe(true);
+    expect(sameModel("openai/gpt-6.2-sol", "gpt-6.2-sol")).toBe(true);
+    expect(sameModel("opus", "claude-opus-5-5")).toBe(true);
+    expect(sameModel("sonnet", "sonnet")).toBe(true);
+    expect(sameModel("deepseek-flash:high", "deepseek/deepseek-flash")).toBe(true);
+  });
+
+  it("still flags a fallback, and a provider that was asked for must match", () => {
+    expect(sameModel("gpt-6.2-terra", "openai/gpt-6.1-terra")).toBe(false);
+    expect(sameModel("deepseek/deepseek-v4-1-flash-1017", "mistral/deepseek-v4-1-flash-1017")).toBe(false);
+    expect(sameModel("deepseek-flash", "mistral/deepseek-v4-1-flash-1017")).toBe(false);
+    expect(sameModel("opus", "claude-sonnet-5-5")).toBe(false);
+    expect(sameModel("sol", "openai/gpt-6.2-solar")).toBe(false);
   });
 });
