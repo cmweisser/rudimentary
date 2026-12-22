@@ -1,9 +1,14 @@
 import { silentNotifier } from "../adapters/system/index.ts";
-import type { Config } from "../core/define.ts";
-import type { Json } from "../core/json.ts";
+import type { Config, StartRequest } from "../core/define.ts";
+import type { SignalDef, TopicDef, WorkflowRef } from "../core/handles.ts";
+import { toJson, type Json } from "../core/json.ts";
+import type { AttentionItem } from "../core/model.ts";
 import { ModelUnavailableError, type AgentRunner, type AgentSpec, type SessionStatus, type SessionUsage } from "../ports/runner.ts";
 import type { Exec, ExecResult, Logger } from "../ports/system.ts";
+import { transitionWitnesses } from "./coverage.ts";
 import { createRuntime, type RuntimeOptions } from "./runtime.ts";
+
+export { exitCoverage, type TransitionWitness } from "./coverage.ts";
 
 /**
  * Helpers for testing workflows (`rudimentary/testing`): an in-memory
@@ -35,6 +40,47 @@ export async function until<T>(fn: () => T | undefined | false, what = "conditio
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 15));
   }
+}
+
+/** Drive an already configured test runtime through the same commands as the dashboard and pollers. */
+export function scenario(rt: ReturnType<typeof testRuntime>, name: string, { timeoutMs = 5000 } = {}) {
+  const wait = <T>(find: () => T | undefined | false, what: string) => until(find, `${name}: ${what}`, timeoutMs);
+  return {
+    start<I>(workflow: WorkflowRef<I>, input: NoInfer<I>, options: Omit<StartRequest, "input"> = {}) {
+      return rt.engine.start(workflow.name, { ...options, input }, name).routine;
+    },
+    publish<P, I>(topic: TopicDef<P, I>, payload: NoInfer<I>, options: { space?: string | null } = {}) {
+      return rt.bus.publish(topic.name, payload, name, options);
+    },
+    eventWait<P, I>(routineId: string, topic: TopicDef<P, I>) {
+      return wait(() => rt.store.waits.pending({ routineId, topic: topic.name })[0], `wait for ${topic.name}`);
+    },
+    attention(routineId: string, kind: AttentionItem["kind"]) {
+      return wait(() => rt.store.attention.list({ routineId, status: "open" }).find((a) => a.kind === kind), `open ${kind}`);
+    },
+    answer(item: Pick<AttentionItem, "id">, body: unknown) {
+      rt.engine.answer(item.id, body, name);
+    },
+    agent(routineId: string, slot: string) {
+      return wait(() => {
+        const visit = rt.store.routines.get(routineId)?.visit;
+        return rt.store.sessions.list({ routineId, open: true }).find((s) => s.visit === visit && s.tags["slot"] === slot);
+      }, `agent slot ${slot}`);
+    },
+    signal<T>(routineId: string, signal: SignalDef<T>, data: NoInfer<T>) {
+      rt.engine.signal(routineId, signal.name, toJson(data), name);
+    },
+    /** Wait for a recorded edge, even if the target has already moved on. */
+    transition(routineId: string, edge: { from: string; exit?: string; to: string; after?: number }) {
+      return wait(() => rt.store.history.list(routineId).find((h) => h.id > (edge.after ?? 0) && h.kind === "transition" && h.from === edge.from && h.to === edge.to && (edge.exit === undefined || h.exit === edge.exit)),
+        `${edge.from}${edge.exit ? `.${edge.exit}` : ""} → ${edge.to}`);
+    },
+    witnesses(routineId: string) {
+      const routine = rt.store.routines.get(routineId);
+      if (!routine) throw new Error(`${name}: unknown routine ${routineId}`);
+      return transitionWitnesses(routine.workflow, rt.store.history.list(routineId, 1_000_000).reverse(), name);
+    },
+  };
 }
 
 /** A runner whose sessions run until the test ends them. */
@@ -147,15 +193,24 @@ export class FakeRunner implements AgentRunner {
 /** An `exec` that records every call and answers with `respond` (default: success, no output). */
 export class FakeExec implements Exec {
   readonly calls: { command: string; args: string[]; input?: string }[] = [];
+  readonly unanswered: string[] = [];
   private readonly respond: (command: string, args: string[], input?: string) => Partial<ExecResult> | undefined;
+  private readonly strict: boolean;
 
-  constructor(respond: (command: string, args: string[], input?: string) => Partial<ExecResult> | undefined = () => undefined) {
+  constructor(respond: (command: string, args: string[], input?: string) => Partial<ExecResult> | undefined = () => undefined, options: { strict?: boolean } = {}) {
     this.respond = respond;
+    this.strict = options.strict ?? false;
   }
 
   run(command: string, args: string[], options?: { input?: string }): Promise<ExecResult> {
     this.calls.push({ command, args, ...(options?.input === undefined ? {} : { input: options.input }) });
-    const r = this.respond(command, args, options?.input) ?? {};
+    const answer = this.respond(command, args, options?.input);
+    if (answer === undefined && this.strict) {
+      const message = `no fake answer for ${command} ${JSON.stringify(args)}`;
+      this.unanswered.push(message);
+      return Promise.reject(new Error(message));
+    }
+    const r = answer ?? {};
     return Promise.resolve({ code: r.code ?? 0, stdout: r.stdout ?? "", stderr: r.stderr ?? "" });
   }
 }

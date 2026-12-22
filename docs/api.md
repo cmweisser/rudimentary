@@ -1829,7 +1829,38 @@ rt.engine.answer(itemId, { decision: "approve" }, "test");                // wha
 ```
 
 `testRuntime` uses an in-memory database, a 20 ms tick, no notifications, and
-the `FakeRunner` as default runner. `FakeExec.calls` records every command.
+the `FakeRunner` as default runner. Pass a `FakeExec` to replace command execution.
+`FakeExec.calls` records every command; pass `{ strict: true }` as its second
+argument to reject any command the fixture didn't explicitly answer.
+
+### Scenarios and transition witnesses
+
+`scenario(rt, name)` drives a test runtime through the normal start, publish,
+and answer commands. Starts, events, and signals use their typed handles.
+`attention` and `agent` select a routine's open form or declared agent slot,
+and `transition` finds a recorded edge even if the routine has since moved on.
+Use `after: previous.id` to wait for another occurrence of a repeated edge.
+
+```ts
+import { scenario, exitCoverage } from "rudimentary/testing";
+
+const run = scenario(rt, "the draft changes while the form is open");
+const r = run.start(flow, { subject: "draft" }, { space: "team" });
+const oldForm = await run.attention(r.id, "input");
+await run.eventWait(r.id, draftChanged);
+run.publish(draftChanged, { subject: "draft" }, { space: "team" });
+await run.transition(r.id, { from: "review", exit: "moved", to: "restart" });
+expect(() => run.answer(oldForm, { values: { note: "stale" } })).toThrow(/dismissed/);
+
+const witnesses = run.witnesses(r.id);
+const { covered, missing } = exitCoverage(flow, witnesses, { states: ["review"] });
+```
+
+Coverage matches the workflow, source state, recorded exit name, and target.
+An unnamed move by hand or by an event handler is not evidence that a named
+exit ran. Reports say which scenarios supplied evidence; missing means no
+witness, not unreachable. Explorer paths provide `transitions` of the same
+type, so callers can combine scenario and exploration evidence.
 
 ### The contract explorer
 
@@ -1868,13 +1899,45 @@ arrays, an optional field left out and put in), not random data. Options:
 (an installation's config, for its topics, pools, spaces and wait providers;
 its workflows, jobs, triggers and runners are left out), `exec` (what
 commands answer: `(command, args, input) => ({ stdout, code })`; default
-success with no output), `entries` (by state, starting points to use instead
-of sampled ones: `{ input?, data? }`, merged over a sampled input and the data
-defaults; one the schemas or the state's `requires` refuse is reported). A routine is
-explored in its workflow's first allowed space, so `ctx.space.settings` is
-that space's.
-`exploreWorkflow` runs every non-terminal state; `clean(reports)` is true
-when nothing failed and every exit was taken.
+success with no output, or use `strictExec: true` to fail an unmocked
+command even if the workflow caught the error), `entries` (by state, starting
+points to use instead of sampled ones: `{ input?, data? }`, merged over a
+sampled input and the data defaults; one the schemas or the state's `requires`
+refuse is reported). State exploration uses the workflow's first non-global
+allowed space, or global if it has none.
+
+Use `events: [eventExample(topic, payload, { label?, space? })]` to offer typed
+events to matching waits alongside the other branches. Register the topic in
+`config`. If `space` is omitted, the event is published in the waiting routine's
+space. The fixture is not published to a different space or used to invent an
+answer for a filter it does not match. This does not generate arbitrary events
+for handlers that may be active when there is no corresponding event wait.
+
+`exploreWorkflow` runs every non-terminal state. `clean(reports)` is true only
+when states are contracted, all required exits were witnessed, no path failed,
+and no search budget was exhausted. Missing exits remain visible on incomplete
+reports; they are not proof that the exits cannot be reached.
+
+### Explore from a real start
+
+```ts
+import { eventExample, exploreFromStart } from "rudimentary/testing/contracts";
+
+const report = await exploreFromStart(flow, { subject: "draft" }, {
+  config, space: "team", maxTransitions: 8, maxPaths: 32, strictExec: true,
+  events: [eventExample(draftChanged, { subject: "draft" })],
+});
+expect(report.failures).toEqual([]);
+```
+
+This mode starts through the engine and runs the actual states, carrying the
+routine's data across visits. It tries earlier forks first under the path
+budget and reports `coverage`, `incomplete`, and `truncated` separately. It
+stops a non-terminal path at `maxTransitions` (default 12) before running
+another state's body, including a loop with no waits. A state can still
+execute arbitrary TypeScript: command and file adapters are fake, but direct
+`node:fs`, subprocess, or network calls are not intercepted. Only explore flows
+whose direct effects you have confined to the test's own fixtures.
 
 ## Type index
 

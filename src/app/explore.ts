@@ -2,11 +2,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { defineModule, defineSignal, defineWorkflow, type AnyWorkflow, type Config, type StateContext } from "../core/define.ts";
-import { field, isRecord, type Json } from "../core/json.ts";
+import { defineModule, defineSignal, defineWorkflow, type AnyWorkflow, type Config, type StateContext, type WorkflowDef } from "../core/define.ts";
+import type { TopicDef } from "../core/handles.ts";
+import { field, isRecord, toJson, type Json } from "../core/json.ts";
+import { matches } from "../core/match.ts";
 import type { WaitRecord } from "../core/model.ts";
+import { visibleIn } from "../core/registry.ts";
 import { versionOf, VERSION_KEY } from "../core/replay.ts";
 import type { ExecResult, FileSystem } from "../ports/system.ts";
+import { exitCoverage, transitionWitnesses, type TransitionWitness } from "./coverage.ts";
 import { samples } from "./sample.ts";
 import { FakeExec, FakeRunner, testRuntime } from "./testing.ts";
 
@@ -55,10 +59,27 @@ export interface ExploreOptions {
   entries?: Record<string, { input?: Record<string, Json>; data?: Record<string, Json> }[]>;
   /** What commands (`ctx.exec`) answer; default: success with no output. */
   exec?: (command: string, args: string[], input?: string) => Partial<ExecResult> | undefined;
+  /** Fail on a command that the fake did not explicitly answer. Defaults to false for compatibility. */
+  strictExec?: boolean;
+  /** Offer these events when a pending wait can see and match them. Topics must be installed via config. */
+  events?: readonly EventExample[];
+}
+
+interface EventExample {
+  topic: string;
+  payload: Json;
+  label: string;
+  /** Omitted: publish in the waiting routine's space. Null: publish globally. */
+  space?: string | null;
+}
+
+export function eventExample<P, I>(topic: TopicDef<P, I>, payload: NoInfer<I>, options: { label?: string; space?: string | null } = {}): EventExample {
+  return { topic: topic.name, payload: toJson(payload), label: options.label ?? topic.name, ...(options.space === undefined ? {} : { space: options.space }) };
 }
 
 export type PathOutcome =
   | { kind: "exit"; exit: string | null; to: string }
+  | { kind: "finished"; state: string; status: "done" | "cancelled" }
   | { kind: "violation"; message: string }
   | { kind: "error"; message: string }
   | { kind: "stuck"; waiting: string[] }
@@ -68,6 +89,8 @@ export interface PathResult {
   /** What happened at each branch point, in order: the readable form of the generated test. */
   steps: string[];
   outcome: PathOutcome;
+  /** Witnesses from the real engine, suitable for combining with scenario witnesses. */
+  transitions: TransitionWitness[];
 }
 
 export interface StateReport {
@@ -207,7 +230,18 @@ function diff(base: Record<string, Json>, data: Json): Json {
 }
 
 /** Run one path: `prefix` picks the option at each branch point (0 past its end). */
-type Resolved = Required<Omit<ExploreOptions, "states" | "files" | "config" | "entries" | "exec">> & Pick<ExploreOptions, "entries" | "exec"> & { files: Record<string, string>; config: Partial<Config> };
+type Resolved = Required<Omit<ExploreOptions, "states" | "files" | "config" | "entries" | "exec">> & Pick<ExploreOptions, "exec"> & { files: Record<string, string>; config: Partial<Config> };
+
+function resolveOptions(opts: ExploreOptions): Resolved {
+  const o = { children: opts.children ?? [], faults: opts.faults ?? false, maxPaths: opts.maxPaths ?? 64, maxDepth: opts.maxDepth ?? 24,
+    files: opts.files ?? {}, config: opts.config ?? {}, events: opts.events ?? [], strictExec: opts.strictExec ?? false, ...(opts.exec ? { exec: opts.exec } : {}) };
+  for (const [name, value] of [["maxPaths", o.maxPaths], ["maxDepth", o.maxDepth]] as const) {
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a positive integer`);
+  }
+  return o;
+}
+
+type RunStart = { state: string; entries: Entry[] } | { input: unknown; space: string | null; maxTransitions: number };
 
 /**
  * The workflow as explored: the state under test as written, every other
@@ -235,10 +269,12 @@ function withoutRetry<T extends { retry?: unknown }>(x: T): T {
 function configFor(def: AnyWorkflow, o: Resolved): Config {
   const stubs = o.children.map((c) => stubFor(c, o.faults));
   const kept = (o.config.modules ?? []).map((m) => ({ ...m, workflows: [], jobs: [], runners: [] }));
-  return { ...o.config, jobs: [], triggers: [], modules: [...kept, defineModule({ name: "explore", workflows: [def, ...stubs] })], defaultRunner: "fake" };
+  const spaces = o.config.spaces?.map((s) => ({ ...s, jobs: [], triggers: [] }));
+  return { ...o.config, ...(spaces ? { spaces } : {}), jobs: [], triggers: [],
+    modules: [...kept, defineModule({ name: "explore", workflows: [def, ...stubs] })], defaultRunner: "fake" };
 }
 
-async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Resolved) {
+async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: Resolved) {
   const choices: { arity: number; pick: number }[] = [];
   const steps: string[] = [];
   const choose = (p: Point): Option => {
@@ -250,20 +286,30 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Res
     return opt;
   };
 
-  const start = choose({ label: "entry", options: await entries(def, state, o.entries?.[state]) }) as Entry;
   const runner = new FakeRunner();
-  // Each path gets its own work directory, removed afterwards.
   const workRoot = mkdtempSync(join(tmpdir(), "rudimentary-explore-"));
-  const rt = testRuntime(configFor(explored(def, state), o), { workRoot, tickMs: 5, sessionPollMs: 5, adapters: { runners: [runner], fs: memoryFs(o.files), exec: new FakeExec(o.exec) } });
-  const now = Date.now();
-  rt.store.routines.insert({
-    id: ROUTINE, workflow: def.name, key: null, title: `explore ${state}`, status: "active", state, visit: 1,
-    input: start.input, data: start.data, progress: null, control: { step: false, breakpoints: [] }, agentOverrides: {},
-    attempts: 0, error: null, priority: 0, parentId: null, space: def.spaces?.find((x) => x !== null) ?? null, createdAt: now, updatedAt: now,
-  });
-  rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: "__seq", result: rt.store.events.lastSeq(), at: now });
-  rt.store.journal.put({ routineId: ROUTINE, visit: 1, key: VERSION_KEY, result: versionOf(def), at: now });
-  rt.store.history.append({ routineId: ROUTINE, at: now, kind: "start", from: null, to: state, message: "explore", by: "explore" }, start.data);
+  const definition = "state" in start ? bounded(explored(def, start.state), 1) : bounded(def, start.maxTransitions);
+  const exec = new FakeExec(o.exec, { strict: o.strictExec });
+  const rt = testRuntime(configFor(definition, o), { workRoot, tickMs: 5, sessionPollMs: 5, adapters: { runners: [runner], fs: memoryFs(o.files), exec } });
+  let routineId = ROUTINE;
+  function begin() {
+    if (!("state" in start)) {
+      steps.push(`start ${def.name} in ${start.space ?? "global"}`);
+      routineId = rt.engine.start(def.name, { input: start.input }, "explore", { space: start.space }).routine.id;
+      return;
+    }
+    const { state } = start;
+    const entry = choose({ label: "entry", options: start.entries }) as Entry;
+    const now = Date.now();
+    rt.store.routines.insert({
+      id: routineId, workflow: def.name, key: null, title: `explore ${state}`, status: "active", state, visit: 1,
+      input: entry.input, data: entry.data, progress: null, control: { step: false, breakpoints: [] }, agentOverrides: {},
+      attempts: 0, error: null, priority: 0, parentId: null, space: def.spaces?.find((x) => x !== null) ?? null, createdAt: now, updatedAt: now,
+    });
+    rt.store.journal.put({ routineId, visit: 1, key: "__seq", result: rt.store.events.lastSeq(), at: now });
+    rt.store.journal.put({ routineId, visit: 1, key: VERSION_KEY, result: versionOf(def), at: now });
+    rt.store.history.append({ routineId, at: now, kind: "start", from: null, to: state, message: "explore", by: "explore" }, entry.data);
+  }
 
   const snapshot = () =>
     JSON.stringify([
@@ -295,7 +341,10 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Res
     }
   };
 
-  const who = (routineId: string) => (routineId === ROUTINE ? state : `child ${rt.store.routines.get(routineId)?.workflow ?? routineId}`);
+  const who = (id: string) => {
+    const r = rt.store.routines.get(id);
+    return id === routineId ? r?.state ?? def.initial : `child ${r?.workflow ?? id}`;
+  };
 
   const points = (): Point[] => {
     // Sessions first, so an agent's turn pairs its session with the signal it waits for.
@@ -359,30 +408,50 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Res
           break;
         default:
           if (isSignal(w)) out.push({ routineId: w.routineId, label: `${who(w.routineId)} · signal`, options: [...signalOptions(w, () => undefined), ...timeout(w)] });
-          else if (w.dueAt !== null) out.push({ routineId: w.routineId, label: `${who(w.routineId)} · ${w.kind} ${w.key}`, options: [{ label: "times out", act: () => void rt.engine.resolveWait(w.id, { timedOut: true }) }] });
+          else {
+            const space = rt.store.routines.get(w.routineId)?.space ?? null;
+            const options: Option[] = o.events.flatMap((e) => {
+              if (w.kind !== "event" || e.topic !== w.topic) return [];
+              const inSpace = e.space === undefined ? space : e.space;
+              const parsed = rt.registry.topics.get(e.topic)?.schema.safeParse(e.payload);
+              if (!parsed) throw new Error(`event fixture uses unregistered topic ${e.topic}`);
+              if (!parsed.success) throw new Error(`event fixture for ${e.topic} does not match its schema`);
+              if ((inSpace !== null && !visibleIn(inSpace, space)) || !matches(parsed.data, isRecord(w.spec) ? w.spec["where"] : undefined)) return [];
+              return [{ label: e.label, act: () => void rt.bus.publish(e.topic, e.payload, "explore", { space: inSpace }) }];
+            });
+            if (w.dueAt !== null) options.push({ label: "times out", act: () => void rt.engine.resolveWait(w.id, { timedOut: true }) });
+            if (options.length) out.push({ routineId: w.routineId, label: `${who(w.routineId)} · ${w.topic ?? w.kind}`, options });
+          }
       }
     }
     return out;
   };
 
   let outcome: PathOutcome = { kind: "truncated" };
+  let transitions: TransitionWitness[];
   try {
+    if ("state" in start) begin();
     rt.start();
-    for (let depth = 0; depth < o.maxDepth; depth++) {
+    if (!("state" in start)) begin();
+    for (let depth = 0; depth <= o.maxDepth; depth++) {
       await settle();
-      const r = rt.store.routines.get(ROUTINE);
+      const r = rt.store.routines.get(routineId);
       if (!r) throw new Error("routine vanished");
-      if (r.status === "failed" || (r.status === "active" && r.attempts > 0 && r.error)) {
+      if (r.status === "failed" || ("state" in start && r.status === "active" && r.attempts > 0 && r.error)) {
         const msg = r.error ?? "failed";
         outcome = /contract: |guard of .* refused/.test(msg) ? { kind: "violation", message: msg } : { kind: "error", message: msg };
         break;
       }
-      if (r.visit !== 1 || r.status !== "active") {
-        const t = rt.store.history.list(ROUTINE).find((h) => h.kind === "transition" && h.from === state);
-        const contracted = Boolean(def.states[state]?.contract);
-        outcome = { kind: "exit", exit: contracted ? (t?.message.split(":")[0] ?? null) : null, to: t?.to ?? r.state };
+      if ("state" in start && (r.visit !== 1 || r.status !== "active")) {
+        const t = rt.store.history.list(routineId).reverse().find((h) => h.kind === "transition" && h.from === start.state);
+        outcome = { kind: "exit", exit: t?.exit ?? null, to: t?.to ?? r.state };
         break;
       }
+      if (r.status === "done" || r.status === "cancelled") {
+        outcome = { kind: "finished", state: r.state, status: r.status };
+        break;
+      }
+      if (depth === o.maxDepth || (!("state" in start) && r.visit - 1 >= start.maxTransitions)) break;
       const p = nextPoint(points());
       if (!p) {
         outcome = { kind: "stuck", waiting: rt.store.waits.pending({}).map((w) => `${who(w.routineId)}: ${w.kind} ${w.key}`) };
@@ -398,65 +467,109 @@ async function runPath(def: AnyWorkflow, state: string, prefix: number[], o: Res
   } catch (e) {
     outcome = { kind: "error", message: e instanceof Error ? e.message : String(e) };
   } finally {
+    const entry = "state" in start ? start.state : def.initial;
+    const witnesses = transitionWitnesses(def.name, rt.store.history.list(routineId, 1_000_000).reverse(), `explore ${def.name}/${entry} [${choices.map((c) => c.pick).join(",")}]`);
+    transitions = "state" in start ? witnesses.slice(0, 1) : witnesses;
     await rt.stop().catch(() => undefined);
     rmSync(workRoot, { recursive: true, force: true });
   }
-  return { steps, outcome, choices };
+  if (exec.unanswered.length) outcome = { kind: "error", message: exec.unanswered.join("\n") };
+  return { steps, outcome, transitions, choices };
+}
+
+function bounded(def: AnyWorkflow, maxTransitions: number): AnyWorkflow {
+  // Park before running another state's code, even if it would otherwise move on without any external input.
+  const states = Object.fromEntries(Object.entries(def.states).map(([name, st]) => [name, st.terminal ? st : {
+    ...st,
+    async onEnter(ctx: StateContext<string, unknown, unknown>) {
+      if (ctx.routine.visit > maxTransitions) await ctx.wait.sleep("1d");
+      else await st.onEnter?.(ctx);
+    },
+  }]));
+  return { ...def, states };
+}
+
+function checkChildren(def: AnyWorkflow, o: Resolved, state?: string) {
+  for (const s of state === undefined ? Object.values(def.states) : [def.states[state]]) {
+    const child = s?.contract?.fanOut?.workflow;
+    if (child && !o.children.some((c) => c.name === child)) throw new Error(`${def.name} starts ${child} (fanOut); pass it in children`);
+  }
 }
 
 export async function exploreState(def: AnyWorkflow, state: string, opts: ExploreOptions = {}): Promise<StateReport> {
-  const o: Resolved = { children: opts.children ?? [], faults: opts.faults ?? false, maxPaths: opts.maxPaths ?? 64, maxDepth: opts.maxDepth ?? 24, files: opts.files ?? {}, config: opts.config ?? {}, ...(opts.entries ? { entries: opts.entries } : {}), ...(opts.exec ? { exec: opts.exec } : {}) };
+  const o = resolveOptions(opts);
   const st = def.states[state];
   if (!st) throw new Error(`unknown state ${state}`);
-  for (const w of new Set(Object.values(def.states).flatMap((s) => (s.contract?.fanOut ? [s.contract.fanOut.workflow] : [])))) {
-    if (!o.children.some((c) => c.name === w)) throw new Error(`${def.name} starts ${w} (fanOut); pass it in children`);
-  }
-  const paths: PathResult[] = [];
+  checkChildren(def, o, state);
   let ways: Entry[];
   try {
-    ways = await entries(def, state, o.entries?.[state]);
+    ways = await entries(def, state, opts.entries?.[state]);
   } catch (e) {
-    const failure: PathResult = { steps: [], outcome: { kind: "error", message: e instanceof Error ? e.message : String(e) } };
+    const failure: PathResult = { steps: [], transitions: [], outcome: { kind: "error", message: e instanceof Error ? e.message : String(e) } };
     return { state, contracted: Boolean(st.contract) || !st.run, paths: [failure], taken: {}, unreached: [], failures: [failure], truncated: 0, incomplete: false };
   }
   if (!ways.length) {
-    const failure: PathResult = { steps: [], outcome: { kind: "error", message: "no way in: no sampled input and data satisfy the schemas and this state's requires" } };
+    const failure: PathResult = { steps: [], transitions: [], outcome: { kind: "error", message: "no way in: no sampled input and data satisfy the schemas and this state's requires" } };
     return { state, contracted: Boolean(st.contract) || !st.run, paths: [failure], taken: {}, unreached: [], failures: [failure], truncated: 0, incomplete: false };
   }
-  const todo: number[][] = [[]];
-  let incomplete = false;
-  while (todo.length) {
-    if (paths.length >= o.maxPaths) {
-      incomplete = true;
-      break;
-    }
-    const prefix = todo.pop() ?? [];
-    const { steps, outcome, choices } = await runPath(def, state, prefix, o);
-    paths.push({ steps, outcome });
-    // Every untried option at a branch past the prefix is a path still to run.
-    for (let j = choices.length - 1; j >= prefix.length; j--) {
-      const c = choices[j];
-      if (!c) continue;
-      for (let k = c.arity - 1; k >= 1; k--) todo.push([...choices.slice(0, j).map((x) => x.pick), k]);
-    }
-  }
-  const taken: Record<string, number> = {};
-  for (const p of paths) {
+  const result = await walkPaths(def, { state, entries: ways }, o);
+  const counts = new Map<string, number>();
+  for (const p of result.paths) {
     if (p.outcome.kind !== "exit") continue;
-    const k = p.outcome.exit ?? p.outcome.to;
-    taken[k] = (taken[k] ?? 0) + 1;
+    const k = st.contract ? p.outcome.exit : p.outcome.to;
+    if (k !== null) counts.set(k, (counts.get(k) ?? 0) + 1);
   }
+  const taken = Object.fromEntries(counts);
   const declared = st.contract ? st.contract.exits.map((x) => x.name) : (st.next ?? []);
   return {
     state,
     contracted: Boolean(st.contract) || !st.run,
-    paths,
+    ...result,
     taken,
-    unreached: incomplete ? [] : declared.filter((x) => !(x in taken)),
-    failures: paths.filter((p) => p.outcome.kind !== "exit" && p.outcome.kind !== "truncated"),
-    truncated: paths.filter((p) => p.outcome.kind === "truncated").length,
-    incomplete,
+    unreached: declared.filter((x) => !Object.hasOwn(taken, x)),
   };
+}
+
+async function walkPaths(def: AnyWorkflow, start: RunStart, o: Resolved) {
+  const paths: PathResult[] = [];
+  const todo: number[][] = [[]];
+  while (todo.length && paths.length < o.maxPaths) {
+    // Keep the existing depth-first ordering for state suites. From the start, try earlier forks first.
+    const prefix = ("state" in start ? todo.pop() : todo.shift()) ?? [];
+    const { choices, ...path } = await runPath(def, start, prefix, o);
+    paths.push(path);
+    const more: number[][] = [];
+    for (let j = prefix.length; j < choices.length; j++) {
+      const c = choices[j];
+      if (!c) continue;
+      for (let k = 1; k < c.arity; k++) more.push([...choices.slice(0, j).map((x) => x.pick), k]);
+    }
+    todo.push(...("state" in start ? more.reverse() : more));
+  }
+  return {
+    paths,
+    failures: paths.filter((p) => p.outcome.kind !== "exit" && p.outcome.kind !== "finished" && p.outcome.kind !== "truncated"),
+    truncated: paths.filter((p) => p.outcome.kind === "truncated").length,
+    incomplete: todo.length > 0,
+  };
+}
+
+export interface FromStartOptions extends Omit<ExploreOptions, "states" | "entries"> {
+  space?: string | null;
+  /** Stop after this many transitions, even on a path that needs no external input. Defaults to 12. */
+  maxTransitions?: number;
+}
+
+/** Explore a real start through several visits, carrying forward the data actually written by each one. */
+export async function exploreFromStart<S extends string, I, D, IIn>(def: WorkflowDef<S, I, D, IIn>, input: NoInfer<IIn>, opts: FromStartOptions = {}) {
+  const erased = def as unknown as AnyWorkflow;
+  const o = resolveOptions(opts);
+  checkChildren(erased, o);
+  const maxTransitions = opts.maxTransitions ?? 12;
+  if (!Number.isSafeInteger(maxTransitions) || maxTransitions < 1) throw new Error("maxTransitions must be a positive integer");
+  const space = opts.space === undefined ? def.spaces?.[0] ?? null : opts.space;
+  const result = await walkPaths(erased, { input, space, maxTransitions }, o);
+  return { ...result, coverage: exitCoverage(erased, result.paths.flatMap((p) => p.transitions)) };
 }
 
 export async function exploreWorkflow(def: AnyWorkflow, opts: ExploreOptions = {}): Promise<StateReport[]> {
@@ -466,19 +579,20 @@ export async function exploreWorkflow(def: AnyWorkflow, opts: ExploreOptions = {
   return out;
 }
 
-/** True when every state is contracted, every path exits cleanly, and every declared exit is taken. */
+/** True when every state is contracted, no search budget was exhausted, and every declared exit is taken. */
 export function clean(reports: StateReport[]): boolean {
-  return reports.every((r) => r.contracted && !r.failures.length && !r.unreached.length);
+  return reports.every((r) => r.contracted && !r.failures.length && !r.unreached.length && !r.incomplete && !r.truncated);
 }
 
 export function formatReport(reports: StateReport[]): string {
   const lines: string[] = [];
   for (const r of reports) {
-    const ok = r.contracted && !r.failures.length && !r.unreached.length;
+    const ok = clean([r]);
     const taken = Object.entries(r.taken).map(([k, n]) => `${k} ×${String(n)}`).join(", ") || "none";
     lines.push(`${ok ? "✓" : "✗"} ${r.state.padEnd(14)} ${String(r.paths.length).padStart(3)} paths${r.incomplete ? "+" : ""} · exits taken: ${taken}`);
     if (!r.contracted) lines.push("    no contract: this state is code without a declaration");
-    for (const u of r.unreached) lines.push(`    exit "${u}" is declared but no path takes it`);
+    if (r.incomplete) lines.push("    stopped at maxPaths; untried paths remain");
+    for (const u of r.unreached) lines.push(`    exit "${u}" has no witness${r.incomplete || r.truncated ? " within the search budget" : " in the explored paths"}`);
     if (r.truncated) lines.push(`    ${String(r.truncated)} path(s) cut off at maxDepth: not failures, not covered past that depth`);
     for (const f of r.failures) {
       const o = f.outcome;

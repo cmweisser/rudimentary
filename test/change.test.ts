@@ -166,12 +166,23 @@ describe("change: a restart while it waits for review", () => {
   });
 });
 
-describe("change: the contract explorer, every state, every path", () => {
+describe("change: the contract explorer", () => {
   for (const name of ["draft", "check", "review", "empty", "pr"]) {
     it(name, async () => {
       // The check state is entered both with a change to check and without one.
       const entries = { check: [{ data: {} }, { data: { worktree: "/wt/flows", branch: "change-x", base: "a1b2c3d", head: "e4f5a6b" } }] };
-      const r = await exploreState(changeWorkflow(opts) as unknown as AnyWorkflow, name, { faults: true, maxPaths: 40, entries });
+      const r = await exploreState(changeWorkflow(opts) as unknown as AnyWorkflow, name, {
+        maxPaths: 40, entries,
+        // A successful draft must leave an actual head in its fake worktree.
+        // An agent ending with no result still takes `failed` without injecting long retry chains.
+        ...(name === "draft" ? { strictExec: true, exec: (command, args) => {
+          if (command !== "git") return undefined;
+          if (args.includes("--abbrev-ref")) return { stdout: "change-test\n" };
+          if (args.includes("merge-base")) return { stdout: "base0\n" };
+          if (args.includes("rev-parse")) return { stdout: "head1\n" };
+          return undefined;
+        } } : {}),
+      });
       expect(formatReport([r])).not.toContain("✗");
     }, 30_000);
   }
