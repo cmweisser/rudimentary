@@ -7,7 +7,6 @@ import { asked, type Asked } from "./story.ts";
 import type { StoryState } from "./storyview.tsx";
 import { to } from "./route.ts";
 import { Card } from "./ui.tsx";
-import { AgentsPanel } from "./agentpick.tsx";
 import { routineTone, type Tone } from "./vocab.ts";
 import { Value } from "./value.tsx";
 import type { StoryCtx } from "./visitcard.tsx";
@@ -134,7 +133,6 @@ export function Overview({ d, story, needsYou }: { d: RoutineDetail; story: Stor
         )}
       </Card>
       {d.children.length > 0 && <Children d={d} />}
-      <AgentsPanel d={d} />
     </>
   );
 }

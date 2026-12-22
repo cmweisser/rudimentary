@@ -980,6 +980,28 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px var(--accent); 
 a:hover .flow-node rect { stroke: var(--accent); stroke-width: 1.2; }
 }
 .flow-quiet { margin: 6px 0 0; }
-table.agent-picker td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
-table.agent-picker td:last-child { width: 16rem; padding-right: 0; }
-table.agent-picker tr:last-child td { border-bottom: none; }
+/* agents and models: by state, one line per agent */
+.agent-picker { display: flex; flex-direction: column; }
+.agent-all { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: color-mix(in srgb, var(--chip) 60%, transparent); border-bottom: 1px solid var(--line); }
+.agent-group { padding: 4px 16px 8px; border-bottom: 1px solid var(--line); }
+.agent-group:last-child { border-bottom: none; }
+.agent-group h4 { margin: 8px 0 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.agent-line { display: grid; grid-template-columns: minmax(9rem, 18rem) minmax(0, 1fr); gap: 4px 20px; align-items: center; padding: 6px 0; }
+.agent-line:has(.agent-pick) { grid-template-columns: minmax(9rem, 18rem) minmax(0, 1fr) 13rem; }
+.agent-line + .agent-line { border-top: 1px dashed color-mix(in srgb, var(--line) 70%, transparent); }
+.agent-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.agent-does { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+.agent-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--run); cursor: help; }
+.agent-now { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.agent-setup { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 9px; border-radius: 999px; font-size: 12.5px; font-family: var(--font-mono); background: var(--chip); color: var(--text); white-space: nowrap; }
+.agent-setup .sep { color: var(--muted); }
+.agent-setup.chosen { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.agent-select { width: 100%; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--muted); }
+.agent-select.set { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.agent-all .agent-select { width: 13rem; }
+.agent-fold { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; background: var(--panel); color: var(--text); }
+.agent-fold + .agent-picker { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.agents-head { display: flex; align-items: center; gap: 8px; }
+.agents-head h2 { margin: 0; }
+.agents-head p { margin: 2px 0 0; }
+@media (max-width: 760px) { .agent-line, .agent-line:has(.agent-pick) { grid-template-columns: minmax(0, 1fr); } }

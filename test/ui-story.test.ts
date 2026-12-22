@@ -11,7 +11,7 @@ function visit(n: number, state: string, o: Partial<Visit> = {}): Visit {
 }
 
 const session = (id: string, at: number, tags: Record<string, string> = {}): Session =>
-  ({ id, routineId: "r", runner: "ais", description: `desc ${id}`, mode: "batch", status: "ended", exitCode: 0, attention: null, attentionAt: null, attachHint: null, startedAt: at, updatedAt: at, profile: "p", model: null, modelRequested: null, forkOf: null, resumes: null, tags, usage: null });
+  ({ id, routineId: "r", visit: 1, runner: "ais", description: `desc ${id}`, mode: "batch", status: "ended", exitCode: 0, attention: null, attentionAt: null, attachHint: null, startedAt: at, updatedAt: at, profile: "p", model: null, modelRequested: null, forkOf: null, resumes: null, tags, usage: null });
 
 const signal = (id: string, key: string, data: Json) => ({
   id, key, kind: "event", topic: "routine.signal", spec: null, status: "resolved", progress: null, createdAt: 0, resolvedAt: 1,

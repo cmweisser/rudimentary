@@ -120,3 +120,46 @@ export function effective(slot: AgentSlot, overrides: AgentOverrides): { overrid
   }
   return { override: null, from: null };
 }
+
+/**
+ * The state of each of a routine's visits, from its history (newest first,
+ * possibly cut short): counted back from the current visit, so a cut-off
+ * history still numbers the visits it has right.
+ */
+export function visitStates(history: readonly { kind: string; to: string | null }[], current: number): Map<number, string> {
+  const out = new Map<number, string>();
+  let v = current;
+  for (const h of history) {
+    if (h.kind !== "start" && h.kind !== "transition") continue;
+    if (h.to !== null) out.set(v, h.to);
+    v--;
+  }
+  return out;
+}
+
+/** What one agent of a routine ran on: each profile and model, how often, and whether an override chose it. */
+export interface Ran {
+  profile: string;
+  model: string;
+  count: number;
+  override: boolean;
+}
+
+/** A routine's sessions by the agent key they were for ("state.role"), with what they ran on. */
+export function ranBySlot(sessions: readonly { visit: number; profile: string; model: string | null; modelRequested: string | null; tags: Record<string, string>; takeover?: boolean }[], states: Map<number, string>): Map<string, Ran[]> {
+  const out = new Map<string, Ran[]>();
+  for (const s of sessions) {
+    const slot = s.tags["slot"];
+    const state = states.get(s.visit);
+    if (slot === undefined || state === undefined || s.takeover) continue;
+    const key = `${state}.${slot}`;
+    const model = s.modelRequested ?? s.model ?? "default";
+    const list = out.get(key) ?? [];
+    const override = s.tags["override"] !== undefined;
+    const same = list.find((x) => x.profile === s.profile && x.model === model && x.override === override);
+    if (same) same.count++;
+    else list.push({ profile: s.profile, model, count: 1, override });
+    out.set(key, list);
+  }
+  return out;
+}

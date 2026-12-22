@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRows, effective, harnessesFor, mergeSeen, parseOverride, withOverride } from "../ui/src/agents.ts";
+import { agentRows, effective, harnessesFor, mergeSeen, parseOverride, ranBySlot, visitStates, withOverride } from "../ui/src/agents.ts";
 import type { AgentManifest, SeenAgent, StateInfo } from "../ui/src/workflow.ts";
 
 const at = (n: number) => ({ sessionId: `s${String(n)}`, routineId: "r", routineTitle: "R", visit: 1, at: n });
@@ -83,5 +83,28 @@ describe("choosing an agent's harness and model", () => {
     expect(effective(slot("s.x", "pi-research"), both)).toEqual({ override: { harness: "pi", model: "default" }, from: "s.x" });
     expect(effective(slot("s.y", "pi-research"), both).from).toBe("*");
     expect(withOverride(both, "s.x", null)).toEqual(all);
+  });
+});
+
+describe("what a routine's agents ran on", () => {
+  it("numbers visits back from the current one, and counts sessions by agent", () => {
+    // Newest first, as the API serves it; the oldest entries cut off.
+    const states = visitStates(
+      [
+        { kind: "transition", to: "turn" },
+        { kind: "log", to: null },
+        { kind: "transition", to: "implement" },
+      ],
+      7,
+    );
+    expect([...states.entries()]).toEqual([
+      [7, "turn"],
+      [6, "implement"],
+    ]);
+    const s = (visit: number, slot: string, model: string, override = false) => ({ visit, profile: "pi-sandbox", model, modelRequested: model, tags: { slot, ...(override ? { override: "pi/x" } : {}) } });
+    const ran = ranBySlot([s(6, "maker", "gpt-6.2-sol"), s(6, "maker", "gpt-6.2-sol"), s(7, "coder", "gpt-6-luna", true), s(5, "maker", "lost")], states);
+    expect(ran.get("implement.maker")).toEqual([{ profile: "pi-sandbox", model: "gpt-6.2-sol", count: 2, override: false }]);
+    expect(ran.get("turn.coder")).toEqual([{ profile: "pi-sandbox", model: "gpt-6-luna", count: 1, override: true }]);
+    expect(ran.size).toBe(2);
   });
 });

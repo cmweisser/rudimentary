@@ -14,6 +14,8 @@ export type StateContract = StateManifest;
 export interface Session {
   id: string;
   routineId: string;
+  /** The routine's visit it was started in. */
+  visit: number;
   runner: string;
   description: string;
   mode: string;

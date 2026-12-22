@@ -25,6 +25,7 @@ import { EventsPage } from "./events.tsx";
 import { InspectProvider, JsonValue, TranscriptView, useInspect } from "./inspect.tsx";
 import { Journey } from "./journey.tsx";
 import { Overview as RoutineOverview } from "./overview.tsx";
+import { AgentsTab } from "./agentpick.tsx";
 import { Origins, Story, useStory } from "./storyview.tsx";
 import { RunHeader, Stats, StatusBlock, TimeSpent, Track } from "./runhead.tsx";
 import { routineTone } from "./vocab.ts";
@@ -124,11 +125,12 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
   );
 }
 
-type View = "overview" | "timeline" | "map" | "data";
+type View = "overview" | "timeline" | "map" | "agents" | "data";
 const VIEWS: [View, string, IconName, string][] = [
   ["overview", "Overview", "inbox", "what needs you, and every time it asked you something"],
   ["timeline", "Timeline", "clock", "where the time went, and each visit: why it came, what its agents did, what it decided, what it changed"],
   ["map", "Map", "activity", "the state machine with the path it took, and every move"],
+  ["agents", "Agents", "bot", "each agent, what it runs on and ran on; another harness or model for the agents still to start"],
   ["data", "Data", "file", "agent sessions, input, data and where each field came from, the journal"],
 ];
 /** The tab in the page's URL (`?view=timeline`), so a link opens the same tab; the old names still work. */
@@ -138,6 +140,7 @@ function viewInUrl(): View {
   if (v === "story" || v === "timeline") return "timeline";
   if (v === "details" || v === "map") return "map";
   if (v === "data") return "data";
+  if (v === "agents") return "agents";
   // A link to one visit opens the timeline there.
   return q.get("visit") ? "timeline" : "overview";
 }
@@ -247,6 +250,8 @@ function RoutineView({ d: data }: { d: RoutineDetail }) {
         </>
       ) : view === "map" ? (
         <Journey wf={data.workflow} routine={r} history={data.history} />
+      ) : view === "agents" ? (
+        <AgentsTab d={data} />
       ) : (
         <>
           {data.sessions.length > 0 && <SessionsCard sessions={data.sessions} />}
