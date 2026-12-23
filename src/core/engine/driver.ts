@@ -66,7 +66,7 @@ export class RoutineDriver {
       // with no wait), would otherwise starve timers, I/O and every other routine.
       if (!first) await new Promise((r) => setImmediate(r));
       first = false;
-      if (signal.aborted) return;
+      if (isAborted(signal)) return;
       const r = this.d.store.routines.get(id);
       if (r?.status !== "active") return;
       const def = this.d.registry.workflows.get(r.workflow);

@@ -1861,6 +1861,27 @@ issues and a project board, answering the `gh` commands the github module sends
 `pr(url).set(...)` / `issue(url).set(...)` and `refuse(words, stderr?)`. Writes
 change the world only with `writes: "apply"`; `fresh()` copies it.
 
+| `WorldSpec` field | meaning |
+|---|---|
+| `prs`, `issues`, `project` | the world (`PrSpec`, `IssueSpec`, `ProjectSpec`) |
+| `repo` | the repository of the working directory: `gh pr list/create`, `gh issue list/create`, `gh repo view` and `gh run rerun` without `-R`/`--repo` use it |
+| `repos` | `{ [owner/name]: { defaultBranch? } }` for `gh repo view`; the repos of `repo`, the PRs and the issues are known too, on `main` |
+| `ci` | the checks of a pushed head and of a PR `gh pr create` opens, unless the push says. Default `"pending"` |
+| `viewer` | who gh is logged in as (`gh api user`; the author of applied writes). Default `me` |
+| `writes`, `refuse`, `fallback` | `"record"` or `"apply"`; gh words → stderr; asked for everything else |
+
+| `GithubWorld` member | |
+|---|---|
+| `push(branch, head, { repo?, checks?, diff?, lag? })` | the branch's open PR moves to `head` with `checks`; a PR opened from the branch later starts there (else at `<branch>-head`). `lag`: that many reads of the PR's `headRefOid` still show the head before. Returns the PR's URL, if any |
+| `pr(url)` | `{ get(), set(patch), lag() }`: `lag()` is the stale reads left |
+| `ticketEvent(url, change, over?)` | a `TicketEvent` from the world (project `owner/number`, item `PVTI_<owner>/<repo>#<n>`, `updatedAt` now) |
+| `prEvent(url, change, over?)` | a `PrEvent` from the world (`checks`: the head, result and failing checks; by the `viewer`, `at` now) |
+| `posted.reruns` | `{ run, repo, failed }` per `gh run rerun` |
+
+Besides the github module's commands it answers `gh repo view [<repo>] --json
+…`, `gh api user`, `gh api repos/<o>/<r>/issues/<n>` (with `--jq ".pull_request
+!= null"`) and `gh run rerun <id> [--failed]`.
+
 ### Runtimes and fakes
 
 `rudimentary/testing` runs workflows in memory with fakes, so a workflow's
@@ -1887,9 +1908,13 @@ argument to reject any command the fixture didn't explicitly answer.
 ### Scenarios and transition witnesses
 
 `scenario(rt, name)` drives a test runtime through the normal start, publish,
-and answer commands. Starts, events, and signals use their typed handles.
-`attention` and `agent` select a routine's open form or declared agent slot,
-and `transition` finds a recorded edge even if the routine has since moved on.
+and answer commands. Starts and events use their typed handles; `signal(id,
+signal, data)` takes a typed handle or a signal's name (a loop's
+`plan-maker-1`). `attention(id, kind)` selects a routine's open form;
+`agent(id, who)` the running session of its current visit in the declared
+agent slot `who`, else one whose description contains `who`, or, given a
+function, the first that passes it; never one its `FakeRunner` has ended. And
+`transition` finds a recorded edge even if the routine has since moved on.
 Use `after: previous.id` to wait for another occurrence of a repeated edge.
 
 ```ts

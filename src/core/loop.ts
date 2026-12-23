@@ -444,6 +444,8 @@ async function turnWithNudge<S extends string, I, D, T>(
     prompt: joinPrompts(renderParts("rudimentary: nudge", NUDGE, {}), protocol),
     resume: first.session,
     ...(start.tags === undefined ? {} : { tags: start.tags }),
+    // Still the same agent: the nudge keeps its slot (overrides, run.agent and the dashboard find it by that).
+    ...(start.slot === undefined ? {} : { slot: start.slot }),
     signal,
     schema,
     ...s,

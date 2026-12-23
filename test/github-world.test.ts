@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_FIXES, prGate } from "../examples/pr-gate.ts";
-import { board, prActivity, prSnapshot, pulls, readBoard } from "../src/modules/github/index.ts";
+import { board, prActivity, prSnapshot, prTopic, pulls, readBoard, ticketTopic } from "../src/modules/github/index.ts";
 import { FakeExec } from "../src/app/testing.ts";
 import { commands, workflowSuite } from "../src/app/suite.ts";
 // Through the package's export map, as an installation imports it.
@@ -200,6 +200,101 @@ describe("githubWorld's edges", () => {
     expect(next.pr(PR).get().state).toBe("merged");
     next.pr(PR).set({ state: "open" });
     expect(gh.pr(PR).get().state).toBe("merged");
+  });
+});
+
+describe("githubWorld from a checkout: the default repo, gh repo view, gh api, reruns", () => {
+  it("commands without -R use the world's repo; without one they are not answered", () => {
+    const gh = githubWorld({ repo: "acme/shop", prs: [{ url: PR, branch: "feat" }], issues: [{ url: TASK, labels: ["ready"] }] });
+    expect(gh.exec("gh", ["pr", "list", "--head", "feat", "--state", "open", "--json", "url", "-q", ".[0].url"])?.stdout).toBe(`${PR}\n`);
+    expect(JSON.parse(gh.exec("gh", ["issue", "list", "--label", "ready", "--json", "url"])?.stdout ?? "")).toEqual([{ url: TASK }]);
+    expect(gh.exec("gh", ["pr", "create", "--base", "main", "--head", "fix", "--title", "T", "--body-file", "-"], "B")?.stdout).toBe("https://github.com/acme/shop/pull/8\n");
+    expect(gh.exec("gh", ["issue", "create", "--title", "New", "--body-file", "-"], "b")?.stdout).toBe("https://github.com/acme/shop/issues/9\n");
+    expect(githubWorld({ prs: [{ url: PR }] }).exec("gh", ["pr", "list", "--json", "url"])).toBeUndefined();
+  });
+
+  it("gh repo view answers the default branch and the name, for declared and derived repos", () => {
+    const gh = githubWorld({ repo: "acme/shop", repos: { "acme/docs": { defaultBranch: "trunk" } }, prs: [{ url: "https://github.com/acme/api/pull/1" }] });
+    expect(gh.exec("gh", ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])?.stdout).toBe("acme/shop\n");
+    expect(gh.exec("gh", ["repo", "view", "acme/docs", "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"])?.stdout).toBe("trunk\n");
+    expect(JSON.parse(gh.exec("gh", ["repo", "view", "acme/api", "--json", "defaultBranchRef,nameWithOwner"])?.stdout ?? "")).toEqual({ defaultBranchRef: { name: "main" }, nameWithOwner: "acme/api" });
+    expect(gh.exec("gh", ["repo", "view", "acme/nope", "--json", "nameWithOwner"])).toMatchObject({ code: 1 });
+    expect(gh.exec("gh", ["repo", "view", "--json", "visibility"])).toMatchObject({ code: 1, stderr: 'Unknown JSON field: "visibility"\n' });
+  });
+
+  it("gh api: who is logged in, and whether a number is a PR", () => {
+    const gh = githubWorld({ viewer: "bot", prs: [{ url: PR }], issues: [{ url: TASK }] });
+    expect(gh.exec("gh", ["api", "user", "--jq", ".login"])?.stdout).toBe("bot\n");
+    expect(gh.exec("gh", ["api", "repos/acme/shop/issues/7", "--jq", ".pull_request != null"])?.stdout).toBe("true\n");
+    expect(gh.exec("gh", ["api", "repos/acme/shop/issues/2", "--jq", ".pull_request != null"])?.stdout).toBe("false\n");
+    expect(gh.exec("gh", ["api", "repos/acme/shop/issues/99", "--jq", ".pull_request != null"])).toMatchObject({ code: 1 });
+    expect(gh.exec("gh", ["api", "repos/acme/shop/pulls"])).toBeUndefined();
+  });
+
+  it("gh run rerun is recorded", () => {
+    const gh = githubWorld({ prs: [{ url: PR }] });
+    expect(gh.exec("gh", ["run", "rerun", "123", "--failed", "--repo", "acme/shop"])?.code).toBe(0);
+    expect(gh.posted.reruns).toEqual([{ run: "123", repo: "acme/shop", failed: true }]);
+    gh.refuse("run rerun", "run 124 cannot be rerun");
+    expect(gh.exec("gh", ["run", "rerun", "124", "--repo", "acme/shop"])?.code).toBe(1);
+    expect(gh.posted.reruns).toHaveLength(1);
+  });
+});
+
+describe("githubWorld pushes", () => {
+  it("a push moves the branch's open PR to the head, with the checks CI gives it", async () => {
+    const gh = githubWorld({ prs: [{ url: PR, branch: "feat", head: "h1" }] });
+    const { x } = runs(gh);
+    expect(gh.push("feat", "h2")).toBe(PR);
+    expect(await pulls.view(x, PR)).toMatchObject({ head: "h2", checks: "pending" });
+    gh.push("feat", "h3", { checks: "failure", diff: "diff --git a/y b/y" });
+    expect(await pulls.view(x, PR)).toMatchObject({ head: "h3", checks: "failure" });
+    expect(gh.pr(PR).get().diff).toBe("diff --git a/y b/y");
+    // A branch without a PR, and no repo to say where it went.
+    expect(() => gh.push("other", "o1")).toThrow(/say which repository/);
+    expect(gh.push("other", "o1", { repo: "acme/shop" })).toBeUndefined();
+  });
+
+  it("a PR opened after a push starts at the pushed head; one never pushed at <branch>-head, with the world's ci", () => {
+    const gh = githubWorld({ repo: "acme/shop", writes: "apply", ci: "success" });
+    const create = (branch: string) => gh.exec("gh", ["pr", "create", "--base", "main", "--head", branch, "--title", "T", "--body-file", "-"], "B")?.stdout?.trim() ?? "";
+    gh.push("fix", "f1", { checks: "failure", diff: "d" });
+    expect(gh.pr(create("fix")).get()).toMatchObject({ head: "f1", checks: "failure", diff: "d", author: "me" });
+    expect(gh.pr(create("other")).get()).toMatchObject({ head: "other-head", checks: "success" });
+  });
+
+  it("with lag, reads of the head still show the one before, as many times as asked", async () => {
+    const gh = githubWorld({ prs: [{ url: PR, branch: "feat", head: "h1", checks: "success" }] });
+    const { x } = runs(gh);
+    gh.push("feat", "h2", { lag: 2 });
+    expect(gh.pr(PR).lag()).toBe(2);
+    // A read that does not ask for the head does not count.
+    expect(gh.exec("gh", ["pr", "view", PR, "--json", "title"])?.code).toBe(0);
+    expect(await pulls.view(x, PR)).toMatchObject({ head: "h1", checks: "success" });
+    expect(gh.exec("gh", ["pr", "list", "-R", "acme/shop", "--json", "headRefOid", "-q", ".[0].headRefOid"])?.stdout).toBe("h1\n");
+    expect(gh.pr(PR).lag()).toBe(0);
+    expect(await pulls.view(x, PR)).toMatchObject({ head: "h2", checks: "pending" });
+    expect(gh.pr(PR).get().head).toBe("h2");
+  });
+});
+
+describe("githubWorld builds the pollers' events", () => {
+  it("ticketEvent: the board item as readBoard sees it", async () => {
+    const gh = boardWorld();
+    const ev = gh.ticketEvent(TASK, "status", { previousStatus: "Todo" });
+    const { x } = runs(gh);
+    const seen = (await readBoard(x, board({ owner: "acme", number: 4 }).config)).find((t) => t.url === TASK);
+    expect(ev).toMatchObject({ ...seen, updatedAt: expect.any(String) as string, project: "acme/4", change: "status", previousStatus: "Todo" });
+    expect(ticketTopic.schema.parse(ev)).toBeTruthy();
+    expect(() => githubWorld({ issues: [{ url: TASK }] }).ticketEvent(TASK, "appeared")).toThrow(/no project/);
+  });
+
+  it("prEvent: the PR's state, and for checks its head and what failed", () => {
+    const gh = githubWorld({ prs: [{ url: PR, title: "Add search", head: "h4", checks: [{ name: "lint", result: "success" }, { name: "tests", result: "failure" }] }] });
+    expect(gh.prEvent(PR, "checks")).toMatchObject({ repo: "acme/shop", number: 7, title: "Add search", state: "open", change: "checks", checks: "failure", head: "h4", failing: ["tests"] });
+    expect(gh.prEvent(PR, "comment", { author: "ana", body: "Nice." })).toMatchObject({ change: "comment", author: "ana", body: "Nice.", checks: "", head: "" });
+    expect(gh.prEvent(PR, "merged").state).toBe("merged");
+    expect(prTopic.schema.parse(gh.prEvent(PR, "review"))).toBeTruthy();
   });
 });
 

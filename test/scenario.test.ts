@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { clean, eventExample, exploreFromStart, exploreState, formatReport } from "../src/app/explore.ts";
-import { exitCoverage, FakeExec, scenario, testRuntime } from "../src/app/testing.ts";
+import { exitCoverage, FakeExec, FakeRunner, scenario, testRuntime } from "../src/app/testing.ts";
 import type { AnyWorkflow } from "../src/core/define.ts";
-import { blocks, defineConfig, defineModule, defineTopic, defineWorkflow, z } from "../src/sdk/index.ts";
+import { agentTurn, blocks, defineConfig, defineModule, defineTopic, defineWorkflow, z } from "../src/sdk/index.ts";
 
 const input = z.object({ subject: z.string() });
 const data = z.object({ subject: z.string().default("") });
@@ -119,5 +119,61 @@ describe("scenarios and exploration share evidence from recorded transitions", (
     } });
     const report = await exploreFromStart(w, {}, { strictExec: true });
     expect(report.failures[0]?.outcome).toEqual({ kind: "error", message: 'no fake answer for example-command ["status"]' });
+  });
+});
+
+describe("scenario agents and signals", () => {
+  const Turn = z.object({ n: z.number() });
+  const agents = defineWorkflow({
+    name: "agent-scenario", input: z.object({}), data: z.object({ n: z.number().default(0) }), initial: "work",
+    states: {
+      // One declared agent: its turn carries the slot without saying so; its signal is named per round.
+      work: {
+        next: ["review"], agents: [{ role: "coder", profile: "p" }],
+        async run(ctx) {
+          const r = await agentTurn(ctx, { profile: "p", mode: "batch", description: "coder turn 1", prompt: "go", signal: "coder-1", schema: Turn, crashRetry: false, settle: "1s" });
+          await ctx.patch({ n: r.value?.n ?? -1 });
+          return ctx.go("review");
+        },
+      },
+      // No declared agent: found by its description.
+      review: {
+        next: ["done"],
+        async run(ctx) {
+          await agentTurn(ctx, { profile: "p", mode: "batch", description: "second opinion", prompt: "read", signal: "opinion", schema: z.object({}), crashRetry: false, settle: "1s" });
+          return ctx.go("done");
+        },
+      },
+      done: { terminal: true },
+    },
+  });
+  const agentConfig = defineConfig({ modules: [defineModule({ name: "agents", workflows: [agents] })] });
+
+  it("finds a session by slot, description or predicate, never one already ended; a signal goes by name", async () => {
+    const runner = new FakeRunner();
+    const rt = testRuntime(agentConfig, { adapters: { runners: [runner] } });
+    try {
+      rt.start();
+      const run = scenario(rt, "agents", { timeoutMs: 1000 });
+      const r = run.start(agents, {});
+      const coder = await run.agent(r.id, "coder");
+      expect(coder.tags["slot"]).toBe("coder");
+      expect((await run.agent(r.id, "turn 1")).id).toBe(coder.id);
+      expect(() => run.signal(r.id, "coder-1", { n: "one" })).toThrow();
+      run.signal(r.id, "coder-1", { n: 2 });
+      runner.end("s1");
+      // Ended by the test: no longer an agent of the routine, even before the engine polled it.
+      expect(rt.store.sessions.get(coder.id)?.status).not.toBe("ended");
+      await expect(scenario(rt, "ended", { timeoutMs: 0 }).agent(r.id, "coder")).rejects.toThrow(/timed out/);
+      const opinion = await run.agent(r.id, (s) => s.description === "second opinion");
+      expect(opinion.tags["slot"]).toBeUndefined();
+      expect((await run.agent(r.id, "opinion")).id).toBe(opinion.id);
+      run.signal(r.id, "opinion", {});
+      runner.end("s2");
+      await run.transition(r.id, { from: "review", to: "done" });
+      expect(rt.store.routines.get(r.id)?.data).toMatchObject({ n: 2 });
+    } finally {
+      await rt.stop();
+    }
   });
 });

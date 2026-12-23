@@ -181,10 +181,27 @@ const gh = githubWorld({
 { name: "red CI is triaged", exec: gh.exec, expect: "red" }
 ```
 
-Writes (comments, reviews, merges, status changes) are recorded in
+Writes (comments, reviews, merges, status changes, reruns) are recorded in
 `gh.posted` without changing the world, so explored paths stay independent.
 In a story, `githubWorld({ …, writes: "apply" })` lets a later step see them,
 and `gh.pr(url).set({ head: "h2" })` changes the world between steps.
+
+A workflow that runs `gh` inside a checkout leaves out `-R`: gh takes the
+repository from the directory, which a fake does not see. Say it once with
+`repo`, and `gh pr list`, `gh pr create`, `gh issue list`, `gh issue create`
+and `gh repo view` without a repository use it. The world also answers
+`gh repo view [<repo>] --json defaultBranchRef,nameWithOwner` (a repository in
+`repos: { "acme/docs": { defaultBranch: "trunk" } }`, or one its PRs and
+issues are in, on `main`), `gh api user --jq .login` (the `viewer`),
+`gh api repos/<o>/<r>/issues/<n> --jq ".pull_request != null"` (true for a
+declared PR) and `gh run rerun <id> --failed` (recorded in `posted.reruns`).
+
+| id | format |
+|---|---|
+| an issue's node id | `I_<owner>/<repo>#<n>` |
+| its board item (`itemId` in `readBoard` and ticket events) | `PVTI_<owner>/<repo>#<n>` |
+| the board | `PVT_<owner>_<number>` |
+| a PR `gh pr create` opens | the next number in the repository, the same for the same branch |
 
 ### When a state cannot be explored from samples
 
@@ -298,9 +315,125 @@ expect(gh.posted.merges).toEqual([{ url, method: "merge" }]);
 
 A story's transitions are witnesses too: `exitCoverage(flow, run.witnesses(r.id))`.
 
+`run.agent(r.id, who)` is the running session of the routine's current visit
+in the declared agent slot `who` (a loop's `maker` or `checker`, the role of
+a state's one declared agent); failing that, one whose description contains
+`who`, or one that passes a predicate, `run.agent(r.id, (s) => …)`. A session
+the test has ended with `runner.end` is not running any more, even before the
+engine has polled it. `run.signal(r.id, signal, data)` takes a typed handle or
+a name: a loop's signals are named per round (`plan-maker-1`), and its prompt
+gives the name. The engine checks the data either way.
+
+#### Pushes, and GitHub lagging behind them
+
+In a story where an agent commits and the workflow pushes, let the git fake
+tell the world about the push:
+
+```ts
+const local = { head: "h1", ci: "success" as Checks };   // the agent's checkout: the story moves it when the agent commits
+const gh: GithubWorld = githubWorld({ repo: "acme/shop", writes: "apply", fallback: commands({
+  "git rev-parse HEAD": () => ({ stdout: `${local.head}\n` }),
+  "git push": () => {
+    gh.push("fix-search", local.head, { checks: local.ci });
+    return {};
+  },
+}) });
+```
+
+`gh.push(branch, head, { checks, diff, lag, repo })` moves the branch's open
+PR to `head` with those checks (default the world's `ci`, itself `"pending"`).
+A PR that `gh pr create` opens from a pushed branch starts at the last pushed
+head with its checks; from a branch never pushed, at head `<branch>-head` with
+the `ci` checks. With `lag: 2`, the next two reads of the PR that ask for
+`headRefOid` (`gh pr view`, `gh pr list`) still show the head and checks
+before the push, as GitHub does for a moment; `gh.pr(url).lag()` is the stale
+reads left.
+
+`gh.ticketEvent(url, change, over?)` and `gh.prEvent(url, change, over?)`
+build what the `github-project` and `github-pulls` jobs would publish, from
+the world as it is now, for `run.publish(ticketTopic, …)` and
+`run.publish(prTopic, …)`. A ticket event carries the board's
+`owner/number`, the item id above, status, parent and sub-issue counts; a
+`checks` event the PR's head, result and failing checks; a review or comment
+event is by the `viewer` unless `over` says who.
+
 ## Tooling
 
-<!-- TOOLING -->
+### `rudimentary test`: what the explorer sees, before you write anything
+
+```
+rudimentary test --config config.ts [--workflow NAME]… [--entries predecessors] [--scaffold DIR]
+```
+
+Explores every installed workflow's states with no fixtures and reports, per
+state, the paths, the exits taken and never taken, and each failure with the
+path that led to it. It runs in a scratch directory with a scratch
+`RUDIMENTARY_HOME`, and every command answers success with no output. Exit 1
+unless every state is clean. For pr-gate:
+
+```
+pr-gate
+  ✗ checks             1 paths · exits taken: none
+      never taken: merged, closed, green, red, stillRed, pending
+      error: Unexpected end of JSON input
+        · entry: enter with input {"url":"https://github.com/acme/shop/pull/7"}, data {}
+        ran: gh pr view https://github.com/acme/shop/pull/7 --json state,headRefOid,statusCheckRollup
+  ✓ fix                3 paths · exits taken: pushed ×1, gaveUp ×1
+  ✓ stuck              2 paths · exits taken: retry ×1, drop ×1
+  ✓ approval           2 paths · exits taken: merge ×1, drop ×1
+  ✗ merge              1 paths · exits taken: merged ×1
+      never taken: failed
+```
+
+That is the to-do list for the suite: `checks` needs to know what GitHub
+says (cases with a world), and `merge` needs a case where GitHub refuses.
+
+- `--scaffold DIR` writes `DIR/<workflow>.suite.ts`: a `workflowSuite` with
+  one entry per state, the exits never taken and the failures as TODOs, and
+  suggested `sampled` reasons and exceptions as comments. Existing files are
+  kept. It compiles as written; turn each TODO into a case or an exception
+  with a reason.
+- `--entries predecessors` enters each state with only what the exits into
+  it ensure. A state that fails there needs something no predecessor
+  promises: declare it.
+
+### `rudimentary mutate`: does the suite say what must happen?
+
+```
+rudimentary mutate --files PATH|GLOB… [--jobs N] [--max N] [--timeout 10m] [--list] [--json]
+                   [--fail-on-survivors] [--work DIR] -- TEST COMMAND…
+```
+
+Plants one-line bugs in the files and runs the test command against each, in
+a copy of the project per mutant:
+
+| operator | change |
+|---|---|
+| comparison | `>=`↔`>`, `<=`↔`<`, `===`↔`!==` |
+| boolean | `&&`↔`\|\|` |
+| negation | `if (!x` → `if (x` |
+| early return | a one-line `if (…) return …;`, or a `return ctx.exit(…)` with code after it, removed |
+| exit name | `ctx.exit("a"` (or a block's `exit: "a"`) → another exit of the same state |
+
+A **killed** mutant made the tests fail: some test says what that line must
+do. A **survivor** is a line no test pins down; it is where a case is
+missing (a limit tested far from its boundary, an effect never checked).
+
+```
+$ rudimentary mutate --files examples/pr-gate.ts --max 10 --jobs 4 -- npx vitest run test/workflow-suite.test.ts
+[2/10] killed   examples/pr-gate.ts:79 ctx.exit("merged" → ctx.exit("closed"
+[4/10] killed   examples/pr-gate.ts:88 >= → >
+[8/10] killed   examples/pr-gate.ts:113 line removed
+…
+10 mutants (of 33 generated): 10 killed, 0 survived, 0 timed out, 0 skipped · score 100% · baseline 2s
+```
+
+`--list` prints the mutants without running them; `--max` picks evenly across
+all of them; `--json` is for scripts. Exit 0 unless the unmutated run fails
+(or `--fail-on-survivors` and one survived): it is a report, run it when you
+change a workflow, not on every commit. Point the test command at the suite
+of the workflow you mutate, so each mutant costs seconds.
+
 
 ## What a good suite looks like
 
