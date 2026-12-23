@@ -145,9 +145,20 @@ export interface StateReport {
 
 const ROUTINE = "explored";
 
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
+/** One turn of the event loop: every queued microtask and ready callback runs first. */
+function turn() {
+  return new Promise((r) => setImmediate(r));
 }
+
+/**
+ * A timer or timeout due this soon fires by itself while a step settles, as
+ * it did when settling took real time. The explorer does not wait for it: it
+ * moves its clock forward. Longer ones are a branch point ("timer fires").
+ */
+const FIRES_BY_ITSELF_MS = 20;
+
+/** Never: the explorer ticks the scheduler itself (setInterval's maximum delay). */
+const NO_TICK = 2_147_483_647;
 
 function short(v: Json, max = 90): string {
   const s = JSON.stringify(v);
@@ -364,7 +375,11 @@ async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: R
   const workRoot = mkdtempSync(join(tmpdir(), "rudimentary-explore-"));
   const definition = "state" in start ? bounded(explored(def, start.state, o.targetGuards), 1) : bounded(def, start.maxTransitions);
   const exec = new FakeExec(o.exec, { strict: o.strictExec });
-  const rt = testRuntime(configFor(definition, o), { workRoot, tickMs: 5, sessionPollMs: 5, adapters: { runners: [runner], fs: memoryFs(o.files), exec } });
+  // Real time plus how far the explorer moved its clock to fire short timers.
+  let skew = 0;
+  const clock = { now: () => Date.now() + skew };
+  // No interval ticks: settle ticks the scheduler itself, and polls sessions on every tick.
+  const rt = testRuntime(configFor(definition, o), { workRoot, tickMs: NO_TICK, sessionPollMs: 0, adapters: { runners: [runner], fs: memoryFs(o.files), exec, clock } });
   let routineId = ROUTINE;
   function begin() {
     if (!("state" in start)) {
@@ -393,23 +408,42 @@ async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: R
       runner.started.length,
       rt.store.sessions.list({}).map((s) => s.status),
     ]);
+  const resolveEndedSessions = () => {
+    // The session provider polls on a timer; answer for it as soon as the store has the session ended, the same way.
+    for (const w of rt.store.waits.pending({ kind: "session" })) {
+      const sess = rt.store.sessions.get(field(w.spec, "sessionId"));
+      if (sess?.status === "ended") rt.engine.resolveWait(w.id, { timedOut: false, value: { sessionId: sess.id, status: sess.status, exitCode: sess.exitCode } });
+    }
+  };
+  /** Move the clock to the earliest wait due within FIRES_BY_ITSELF_MS. False when there is none. */
+  const fireSoon = () => {
+    const now = clock.now();
+    const due = rt.store.waits.pending({}).flatMap((w) => (w.dueAt !== null && w.dueAt - now <= FIRES_BY_ITSELF_MS ? [w.dueAt] : []));
+    if (!due.length) return false;
+    skew += Math.max(0, Math.min(...due) - now);
+    return true;
+  };
+  /**
+   * Run until nothing more happens on its own. A round lets queued work run,
+   * waits until every routine is parked on a wait, then does what the
+   * scheduler would (due timers, session status, providers). A round that
+   * leaves the snapshot as it found it, with every routine parked, means only
+   * an answer from the explorer (or a later timer) can move things on.
+   */
   const settle = async () => {
-    let last = "";
-    let same = 0;
+    let last = snapshot();
     const end = Date.now() + 5000;
     for (;;) {
+      await turn();
       await rt.engine.idle();
-      // The session provider polls once a second; answer for it as soon as the store has the session ended, the same way.
-      for (const w of rt.store.waits.pending({ kind: "session" })) {
-        const sess = rt.store.sessions.get(field(w.spec, "sessionId"));
-        if (sess?.status === "ended") rt.engine.resolveWait(w.id, { timedOut: false, value: { sessionId: sess.id, status: sess.status, exitCode: sess.exitCode } });
-      }
-      await sleep(4);
+      await rt.scheduler.tick();
+      resolveEndedSessions();
+      await turn();
+      await rt.engine.idle();
       const s = snapshot();
       if (s === last) {
-        if (++same >= 4) return;
+        if (!fireSoon()) return;
       } else {
-        same = 0;
         last = s;
       }
       if (Date.now() > end) throw new Error("the runtime did not settle within 5s");

@@ -250,10 +250,12 @@ export class RoutineDriver {
 
   /** Resolves once no coroutine is running a step (tests use this). */
   async idle(): Promise<void> {
-    for (let i = 0; i < 200; i++) {
+    const start = Date.now();
+    while (Date.now() - start < 2000) {
       const busy = [...this.drivers.keys()].filter((id) => !this.waits.isParked(id));
       if (busy.length === 0) return;
-      await delay(10);
+      // Most steps finish within a few event loop turns (a file read, a fake); check every turn at first, then every 10 ms.
+      await (Date.now() - start < 10 ? new Promise((r) => setImmediate(r)) : delay(10));
     }
   }
 }
