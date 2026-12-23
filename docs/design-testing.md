@@ -1,6 +1,6 @@
 # Testing workflows: contracts, explored paths, cases, stories
 
-Status: being built on branch `revise-testing`. The how-to with examples is
+Status: built. The how-to with examples is
 [testing.md](testing.md); the API reference is
 [api.md](api.md#testing-workflows). This note is the why.
 

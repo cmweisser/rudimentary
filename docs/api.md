@@ -1812,6 +1812,57 @@ registers everything. It is the only place code enters the system.
 
 ## Testing workflows
 
+How to test a workflow, with examples and what a good suite looks like, is
+[testing.md](testing.md). This section is the reference.
+
+### Workflow suites
+
+`rudimentary/testing/contracts` builds a workflow's tests:
+
+```ts
+import { commands, json, workflowSuite, suiteCoverage } from "rudimentary/testing/contracts";
+
+const suite = workflowSuite(flow, {
+  options,                       // ExploreOptions for every state and case: config, children, …
+  cases: { checks: [ { name: "merged on GitHub", exec: commands({ "gh pr view": json(view) }), expect: "merged" } ] },
+  sampled: { checks: "it polls GitHub: the cases say what it answers" },   // states not also explored from samples, and why
+  sampledOptions: { plan: { maxPaths: 24 } },
+  waive: { skip, fails, unreachable, partial, truncates, uncontracted },  // each with why; stale ones fail
+});
+for (const t of suite.tests()) test(t.name, { skip: t.skip ?? false }, () => t.run());
+```
+
+`suite.tests()` returns `SuiteTest`s, `{ name, skip?, run(log?) }`, one per state
+with code plus one that every such state declares its contract; `run` throws an
+`Error` holding the report. A state's test explores it from sampled entries
+(unless `sampled` names it) and once per case, then fails on any failing path,
+a case's `expect` or `check` not holding, an exit no path took (unless
+`unreachable`), or a stale exception.
+
+| type | fields |
+|---|---|
+| `Case` | `name`, `input?`, `data?` (the entry), `exec?` + `strictExec?` (default true with `exec`), `answers?` (by signal name: a value or a list), `decisions?`, `events?`, `files?`, `setup?`, `workflow?` (another build, same name), `options?`, `expect?`, `check?: (paths) => string[]` |
+| `Expect` | an exit name, a list of exit names, or `ExpectSpec` `{ exit, runs?, never?, patched? }`: commands matched by prefix string or `RegExp` against `command arg…` (stdin after `⏎`), `patched` a subset of the data the path changed |
+| `Waivers` | `skip: { state: why }`, `fails: { state: [{ match, why }] }`, `unreachable: { state: { exit: why } }`, `partial: { state: why }`, `truncates: { state: why }`, `uncontracted: { states, why }` |
+| `SuiteSpec` | `{ options?, cases?, sampled?, sampledOptions?, waive? }` |
+| `WorkflowSuite` | `{ workflow, tests() }` |
+
+`checkExpect(expect, paths)` returns the breaches as lines. `suiteCoverage(workflows,
+suites, ignore?)` lists installed workflows without a suite and contracted exits
+a suite's build lacks. `codedStates(workflow)` names the states with code.
+`commands(table, fallback?)` answers commands by longest prefix (a result, or a
+function of the line and stdin); `json(value)` is a result with that JSON as
+stdout; `inSpace(workflow, name)` runs a workflow in a space. `ExecFake` is the
+type of `ExploreOptions.exec`.
+
+`rudimentary/modules/github/testing` exports `githubWorld(spec)`: pull requests,
+issues and a project board, answering the `gh` commands the github module sends
+(`exec`), recording writes (`posted`), changed between steps with
+`pr(url).set(...)` / `issue(url).set(...)` and `refuse(words, stderr?)`. Writes
+change the world only with `writes: "apply"`; `fresh()` copies it.
+
+### Runtimes and fakes
+
 `rudimentary/testing` runs workflows in memory with fakes, so a workflow's
 whole path can be driven from a test without agents or GitHub:
 
@@ -1905,6 +1956,22 @@ points to use instead of sampled ones: `{ input?, data? }`, merged over a
 sampled input and the data defaults; one the schemas or the state's `requires`
 refuse is reported). State exploration uses the workflow's first non-global
 allowed space, or global if it has none.
+
+More options: `answers` (by signal name, the values agents send instead of
+samples), `decisions` (only these card options), `sessions` (entry data fields
+holding a stored session's id: a fake session is stored under each, so a state
+can resume or fork it; `session` and fields ending in `Session` by default),
+`targetGuards` (false: the next state's `requires` is not checked, for a
+deliberately partial entry), `entriesFrom` (`"predecessors"`: enter with what
+the exits into the state ensure instead of its own `requires`, to find
+preconditions no predecessor promises).
+
+A path's outcome is an `exit`, `finished`, `violation`, `error`, `stuck`,
+`truncated`, `pruned` (a sampled answer the workflow's own schema refused: not a
+path the workflow can see) or `retried` (a `RetryableError` in a state with a
+retry policy). Each `PathResult` has its `steps`, `transitions`, `calls` (the
+commands it ran) and `patched` (the data it changed); a `StateReport` counts
+`pruned` paths.
 
 Use `events: [eventExample(topic, payload, { label?, space? })]` to offer typed
 events to matching waits alongside the other branches. Register the topic in
