@@ -155,7 +155,8 @@ describe("change: a restart while it waits for review", () => {
     await until(() => runner.started.length === 1, "the agent started");
     rt.engine.signal(routine.id, "turn", draft, "test");
     runner.end("s1", 0);
-    await until(() => rt.store.routines.get(routine.id)?.state === "review", "review");
+    // Waiting for the review itself, not just the move: the visit must have run its commands before the restart.
+    await until(() => rt.store.routines.get(routine.id)?.state === "review" && rt.store.attention.list({ routineId: routine.id, status: "open" }).length > 0, "the review waits for you");
     await rt.stop();
     const copy = copyDatabase(join(dir, "rudimentary.db"));
     const r = await replayCheck(config, copy, { settleMs: 300 });

@@ -60,7 +60,13 @@ export class RoutineDriver {
   }
 
   private async loop(id: string, signal: AbortSignal): Promise<void> {
+    let first = true;
     while (!signal.aborted) {
+      // Between visits, let the rest of the process run: a state that leaves at once, again and again (a poller
+      // with no wait), would otherwise starve timers, I/O and every other routine.
+      if (!first) await new Promise((r) => setImmediate(r));
+      first = false;
+      if (signal.aborted) return;
       const r = this.d.store.routines.get(id);
       if (r?.status !== "active") return;
       const def = this.d.registry.workflows.get(r.workflow);
