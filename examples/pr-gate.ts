@@ -70,19 +70,24 @@ export const states = {
     retry: { max: 3, backoff: "1m" },
     contract: checksContract,
     async run(ctx) {
+      // Look again in a minute: a poller that loops back at once would spin.
+      const pending = async (why: string) => {
+        await ctx.wait.sleep("1m");
+        return ctx.exit("pending", why);
+      };
       const pr = await ctx.step("view", () => view(ctx, ctx.input.url));
       if (pr.state === "MERGED") return ctx.exit("merged");
       if (pr.state === "CLOSED") return ctx.exit("closed");
       const head = ctx.data.head || pr.headRefOid;
       if (!ctx.data.head) await ctx.patch({ head });
       // Checks on another head say nothing about the one under review.
-      if (pr.headRefOid !== head) return ctx.exit("pending", `GitHub still shows ${pr.headRefOid.slice(0, 7)}`);
+      if (pr.headRefOid !== head) return pending(`GitHub still shows ${pr.headRefOid.slice(0, 7)}`);
       const failing = pr.statusCheckRollup.filter((c) => c.conclusion === "FAILURE").map((c) => c.name);
       if (failing.length) {
         await ctx.patch({ failing: failing.join(", ") });
         return ctx.exit(ctx.data.fixes >= MAX_FIXES ? "stillRed" : "red", failing.join(", "));
       }
-      if (pr.statusCheckRollup.some((c) => !c.conclusion)) return ctx.exit("pending");
+      if (pr.statusCheckRollup.some((c) => !c.conclusion)) return pending("checks still running");
       return ctx.exit("green");
     },
   }),

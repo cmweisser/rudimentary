@@ -37,7 +37,8 @@ export interface ExploreOptions {
   /** The states to explore; default all non-terminal ones. */
   states?: string[];
   /** Child workflows, stood in for by stubs that return samples of their `result`. */
-  children?: AnyWorkflow[];
+  /** Workflow definitions, as `defineWorkflow` returns them. */
+  children?: readonly unknown[];
   /** Also try crashes, timeouts and failed children, not just results. Default false. */
   faults?: boolean;
   /** Paths per state before giving up. Default 64. */
@@ -287,11 +288,11 @@ function diff(base: Record<string, Json>, data: Json): Json {
 }
 
 /** Run one path: `prefix` picks the option at each branch point (0 past its end). */
-type Resolved = Required<Omit<ExploreOptions, "states" | "files" | "config" | "entries" | "exec" | "entriesFrom" | "answers" | "decisions">> &
+type Resolved = Required<Omit<ExploreOptions, "states" | "files" | "config" | "entries" | "exec" | "entriesFrom" | "answers" | "decisions" | "children">> & { children: AnyWorkflow[] } &
   Pick<ExploreOptions, "answers" | "decisions" | "exec"> & { files: Record<string, string>; config: Partial<Config> };
 
 function resolveOptions(opts: ExploreOptions): Resolved {
-  const o = { children: opts.children ?? [], faults: opts.faults ?? false, maxPaths: opts.maxPaths ?? 64, maxDepth: opts.maxDepth ?? 24,
+  const o = { children: (opts.children ?? []) as AnyWorkflow[], faults: opts.faults ?? false, maxPaths: opts.maxPaths ?? 64, maxDepth: opts.maxDepth ?? 24,
     files: opts.files ?? {}, config: opts.config ?? {}, events: opts.events ?? [], strictExec: opts.strictExec ?? false, sessions: opts.sessions ?? [], targetGuards: opts.targetGuards ?? true,
     ...(opts.exec ? { exec: opts.exec } : {}), ...(opts.answers ? { answers: opts.answers } : {}), ...(opts.decisions ? { decisions: opts.decisions } : {}) };
   for (const [name, value] of [["maxPaths", o.maxPaths], ["maxDepth", o.maxDepth]] as const) {
