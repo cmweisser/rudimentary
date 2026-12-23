@@ -77,7 +77,7 @@ names are a literal union, so `run` returning `"dnoe"` is a type error.
 | `initial` | `S` | |
 | `states` | `{ [K in S]: StateDef }` | |
 | `titleOf` | `(input: I) => string` | |
-| `retry` | `RetryPolicy?` | `{ max, backoff? }`: attempts after the first failure, with exponential backoff from `backoff` |
+| `retry` | `RetryPolicy?` | `{ max, backoff? }`: attempts after the first failure, with exponential backoff from `backoff`. Throw a `RetryableError` (from `rudimentary/sdk`) for a failure that running the state again may fix, such as an agent that ended without its result: the engine retries it like any error, and the [contract explorer](#the-contract-explorer) ends such a path as `retried` instead of failing it |
 | `uses` | `Uses<I, D>?` | pool slots held for the routine's whole life; see [Pools](#pools-concurrency-and-rate-limits) |
 | `spaces` | `(string \| null)[]?` | the spaces its routines may run in (`null`: global). A start anywhere else is refused with 400 before a routine exists; the dashboard offers only these. Left out: any space and global |
 | `on` | `EventHandler[]?` | react to events in any state; see [Event handlers](#event-handlers) |

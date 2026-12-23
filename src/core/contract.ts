@@ -440,3 +440,12 @@ export function blocks<S extends string, I, D>() {
 
   return { state, agentStep, decision, fanOut, loop };
 }
+
+/**
+ * An error a state throws on purpose when running it again may succeed: an agent that ended without its result,
+ * a service that was briefly down. The engine treats it like any error (the state's retry policy decides); the
+ * contract explorer ends the path as `retried` instead of failing it, when the state has a retry policy.
+ */
+export class RetryableError extends Error {
+  override readonly name = "RetryableError";
+}
