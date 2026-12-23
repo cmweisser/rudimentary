@@ -17,7 +17,13 @@ someone else's PR — and ran the test suites against each:
 | explorer suites (generated paths, hand-written fixtures) | 8 / 17 |
 | end-to-end stories (fake GitHub, scripted agents) | 5 / 17 |
 | both | 11 / 17 |
-| explorer with **cases that state what must happen** (≈60 lines more) | 13 / 17 |
+| a prototype: explorer with **cases that state what must happen** (≈60 lines more) | 13 / 17 |
+| the suites as built (every flow a decision table), checked by an independent run | **16 / 17** |
+
+The one left (a fallback after `??` whose left side the schema makes
+required) cannot run at all, so no test can see it: 16 of the 16 that can.
+The end-to-end tests, rewritten as stories, still catch the same 5; every
+gain came from cases.
 
 Two things stood out.
 
@@ -52,7 +58,7 @@ A **case** is the unit this design adds. It reads like a row of a decision
 table:
 
 ```ts
-{ name: "after two reruns it gives up", data: { reruns: 2 }, exec: github.pr({ checks: "failure" }), expect: "rerunsUsedUp" },
+{ name: "after two reruns it gives up", data: { reruns: 2 }, exec: commands({ "gh pr view": json(redPr) }), expect: "rerunsUsedUp" },
 ```
 
 The explorer still drives every path from that starting point (every agent
@@ -64,20 +70,24 @@ assessment with questions in round 3 still asks them").
 
 - **The suite is the platform's.** `workflowSuite(flow, { cases, waive })`
   builds one test per state, framework-agnostic (`suite.tests()` gives names
-  and functions for node:test, vitest or anything else). `coverage(workflows,
-  suites)` fails when an installed workflow or a contracted exit has no suite.
+  and functions for node:test, vitest or anything else). `suiteCoverage(workflows,
+  suites)` lists an installed workflow or a contracted exit has no suite.
 - **Exceptions are a vocabulary with reasons**: `skip`, `fails`,
   `unreachable`, `partial`, `truncates`, `uncontracted`. Each needs a `why`;
   one that no longer applies fails as stale, so the list cannot rot.
 - **The explorer stops charging its own limits to the workflow.** A sampled
   answer the workflow's own schema refuses is pruned, not a failure (a real
-  agent would be told and send again). A state that throws `retryable(…)`
+  agent would be told and send again); an answer a case pins itself and the
+  schema refuses is the case's mistake, and fails it. A state that throws a
+  `RetryableError`
   with a retry policy ends a path as `retried`. Entry data that names a
   stored session gets a fake one, so `resume` and `fork` can be explored.
 - **Examples on schemas are the workflow's own test data.** An `examples`
   entry on an agent's output schema (`.meta({ examples })`) is sampled first.
-  It documents the output for the agent too, and is how a coherent answer —
-  a request-changes verdict with a blocker — reaches the explorer.
+  It documents the output for the agent too, and is how a coherent answer
+  reaches the explorer. Because the agent reads it, an example must not
+  steer it: when one would (a verdict with a blocker for a reviewer), pin the
+  answer in a case with `answers` instead.
 - **The world is declared, not scripted.** `commands({ "gh pr merge": { code:
   1 } })` answers commands by prefix. `rudimentary/modules/github/testing`
   models pull requests and issues (`githubWorld`) for any flow that uses the

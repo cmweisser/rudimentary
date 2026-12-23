@@ -110,7 +110,7 @@ export type PathOutcome =
   | { kind: "error"; message: string }
   | { kind: "stuck"; waiting: string[] }
   | { kind: "truncated" }
-  /** The state threw `retryable(…)` and has a retry policy: production runs it again. Not a failure. */
+  /** The state threw a `RetryableError` and has a retry policy: production runs it again. Not a failure. */
   | { kind: "retried"; message: string }
   /** The explorer's own sample was refused by the workflow's schema (a regex, a refinement): not a path the workflow can see. */
   | { kind: "pruned"; message: string };
@@ -329,6 +329,21 @@ function explored(def: AnyWorkflow, state: string, targetGuards = true): AnyWork
 
 const RETRIED = "explorer: retried: ";
 
+let guarded = false;
+/**
+ * A state may race waits and leave through one of them; stopping a path's runtime then rejects the others with the
+ * engine's Cancelled, and nothing awaits them any more. In a test runner that is noise; in a plain node process
+ * (`rudimentary test`) it ends the process. Only those rejections are ignored; any other unhandled one is thrown on.
+ */
+function ignoreAbandonedWaits() {
+  if (guarded) return;
+  guarded = true;
+  process.on("unhandledRejection", (e) => {
+    if (e instanceof Error && e.constructor.name === "Cancelled" && e.message === "visit cancelled") return;
+    throw e;
+  });
+}
+
 /** The state's `run`, with a `RetryableError` marked as such when the state has a retry policy (the explorer drops it). */
 function retryMarked(st: AnyState, hasPolicy: boolean): AnyState {
   const run = st.run;
@@ -361,6 +376,7 @@ function configFor(def: AnyWorkflow, o: Resolved): Config {
 }
 
 async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: Resolved) {
+  ignoreAbandonedWaits();
   const choices: { arity: number; pick: number }[] = [];
   const steps: string[] = [];
   const choose = (p: Point): Option => {
@@ -373,6 +389,11 @@ async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: R
   };
 
   const runner = new FakeRunner();
+  // An agent spec may name a runner (a profile on the local runner, say): every runner the installation knows is the
+  // same fake under that name, sharing its sessions, so the explorer answers them all alike.
+  const names = new Set(["local", "ais", ...(o.config.modules ?? []).flatMap((m) => (m.runners ?? []).map((r) => r.name))]);
+  names.delete(runner.name);
+  const aliases = [...names].map((name) => Object.create(runner, { name: { value: name } }) as FakeRunner);
   const workRoot = mkdtempSync(join(tmpdir(), "rudimentary-explore-"));
   const definition = "state" in start ? bounded(explored(def, start.state, o.targetGuards), 1) : bounded(def, start.maxTransitions);
   const exec = new FakeExec(o.exec, { strict: o.strictExec });
@@ -380,7 +401,7 @@ async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: R
   let skew = 0;
   const clock = { now: () => Date.now() + skew };
   // No interval ticks: settle ticks the scheduler itself, and polls sessions on every tick.
-  const rt = testRuntime(configFor(definition, o), { workRoot, tickMs: NO_TICK, sessionPollMs: 0, adapters: { runners: [runner], fs: memoryFs(o.files), exec, clock } });
+  const rt = testRuntime(configFor(definition, o), { workRoot, tickMs: NO_TICK, sessionPollMs: 0, adapters: { runners: [runner, ...aliases], fs: memoryFs(o.files), exec, clock } });
   let routineId = ROUTINE;
   function begin() {
     if (!("state" in start)) {

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -84,8 +85,8 @@ describe("scaffold", () => {
     const files = scaffold(results);
     expect(Object.keys(files)).toEqual(["pr-gate.suite.ts", "contract-research.suite.ts", "contract-lane.suite.ts"]);
     const pr = files["pr-gate.suite.ts"] ?? "";
-    expect(pr).toContain('import { workflowSuite } from "rudimentary/testing/contracts";');
-    expect(pr).toContain("export function suite(workflow: unknown) {");
+    expect(pr).toContain('import { workflowSuite, type ExploreOptions } from "rudimentary/testing/contracts";');
+    expect(pr).toContain("export function suite(workflow: unknown, options: ExploreOptions = {}) {");
     expect(pr).toContain("// TODO: exits no explored path took: merged, closed, green, red, stillRed, pending");
     expect(pr).toContain('checks: "TODO: why samples cannot run it');
     expect(pr).toContain("//     { match: /Unexpected end of JSON input/, why: \"TODO\" },");
@@ -120,16 +121,21 @@ describe("scaffold", () => {
 describe("inScratch", () => {
   it("runs in a fresh directory with its own RUDIMENTARY_HOME, and restores both", async () => {
     const before = { cwd: process.cwd(), home: process.env["RUDIMENTARY_HOME"] };
+    const userHome = homedir();
     let seen = { cwd: "", home: "" };
     await inScratch(({ cwd, home }) => {
       writeFileSync("relative.txt", "x");
       seen = { cwd, home };
       expect(realpathSync(process.cwd())).toBe(realpathSync(cwd));
       expect(process.env["RUDIMENTARY_HOME"]).toBe(home);
+      // Default paths from the home directory land in the scratch directory too.
+      expect(homedir()).toBe(home);
+      expect(process.env["XDG_DATA_HOME"]).toBe(join(home, ".local/share"));
       return Promise.resolve();
     });
     expect(process.cwd()).toBe(before.cwd);
     expect(process.env["RUDIMENTARY_HOME"]).toBe(before.home);
+    expect(homedir()).toBe(userHome);
     expect(existsSync(seen.cwd)).toBe(false);
     expect(existsSync(join(before.cwd, "relative.txt"))).toBe(false);
   });

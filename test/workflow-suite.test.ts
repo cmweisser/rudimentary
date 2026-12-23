@@ -6,7 +6,7 @@ import { b, checksContract, FixOut, MAX_FIXES, prGate, states as prStates, Data 
 import { checkExpect, commands, json, suiteCoverage, workflowSuite, type Case, type SuiteSpec } from "../src/app/suite.ts";
 import { exploreState } from "../src/app/explore.ts";
 import type { AnyWorkflow } from "../src/core/define.ts";
-import { defineModule, defineSignal, defineWorkflow } from "../src/sdk/index.ts";
+import { defineModule, defineSignal, defineWorkflow, z } from "../src/sdk/index.ts";
 
 const URL = "https://github.com/acme/shop/pull/7";
 /** What `gh pr view` says about the PR: open, at head h1, one passing check, unless told otherwise. */
@@ -96,6 +96,22 @@ describe("exceptions are checked for staleness", () => {
     expect(await failure(prGate as unknown as AnyWorkflow, "merge", { ...spec, cases: { ...spec.cases, merge: few } })).toContain("exit failed is never taken");
   }, 60_000);
 
+  it("a case whose expectation no path reaches fails", async () => {
+    // Every path is retried (gh keeps failing): "merged" would otherwise pass unchecked.
+    const msg = await failure(prGate as unknown as AnyWorkflow, "checks", { ...spec, cases: { checks: [{ name: "gh down", exec: github({ code: 1, stderr: "HTTP 502" }), expect: "merged" }] }, waive: { unreachable: { checks: { merged: "w", closed: "w", green: "w", red: "w", stillRed: "w", pending: "w" } } } });
+    expect(msg).toContain("no path reached what the expectation speaks about");
+  }, 60_000);
+
+  it("an answer the case pins that its schema refuses fails the case, not just the path", async () => {
+    const bad: Case = { name: "a typo in the answer", data: { failing: "tests" }, answers: { turn: { outcome: "pushd", head: "h2", summary: "s" } }, expect: { exit: "gaveUp", patched: { fixes: 99 } } };
+    expect(await failure(prGate as unknown as AnyWorkflow, "fix", { ...spec, cases: { fix: [bad] } })).toContain("the answer the case gives turn is refused by its schema");
+  }, 60_000);
+
+  it("an expectation that lists every exit and checks nothing else fails", async () => {
+    const vague: Case = { name: "anything goes", exec: github(pr(), {}), expect: ["merged", "failed"] };
+    expect(await failure(prGate as unknown as AnyWorkflow, "merge", { ...spec, cases: { merge: [...(spec.cases?.["merge"] ?? []), vague] } })).toContain("lists every exit of the state and checks nothing else");
+  }, 60_000);
+
   it("a suite that names a state the workflow does not have", () => {
     expect(() => workflowSuite(prGate, { cases: { nope: [] } })).toThrow(/not a state with code/);
   });
@@ -171,6 +187,40 @@ describe("a story: what only shows across states", () => {
       expect(exitCoverage(prGate, run.witnesses(r.id), { states: ["merge"] }).missing).toEqual([]);
     } finally {
       await rt.stop();
+    }
+  }, 30_000);
+});
+
+describe("the explorer in a plain process", () => {
+  it("a wait the state raced and left behind does not end the process when the path stops", async () => {
+    const raced = defineWorkflow({
+      name: "raced",
+      input: z.object({}),
+      initial: "wait",
+      states: {
+        wait: {
+          next: ["done"],
+          async run(ctx) {
+            // Two waits raced; the timer wins, the signal is left pending, never awaited again.
+            const left = ctx.wait.signal(defineSignal({ name: "late", schema: z.object({}) }));
+            await ctx.wait.sleep("1ms");
+            void left;
+            return ctx.go("done");
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const unhandled: unknown[] = [];
+    const listener = (e: unknown) => unhandled.push(e);
+    process.on("unhandledRejection", listener);
+    try {
+      const r = await exploreState(raced as unknown as AnyWorkflow, "wait");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(r.failures).toEqual([]);
+      expect(unhandled.filter((e) => !(e instanceof Error && e.message === "visit cancelled"))).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listener);
     }
   }, 30_000);
 });

@@ -139,6 +139,38 @@ export function checkExpect(e: Expect, paths: PathResult[]): string[] {
   return out;
 }
 
+/**
+ * Why an expectation would pass without saying anything: no path it judges (every one pruned, retried, failed or
+ * cut off), or a list of every exit the state has with nothing else checked.
+ */
+function hollow(c: Case, e: Expect, paths: PathResult[], declared: string[]): string[] {
+  const out: string[] = [];
+  const judged = paths.filter((p) => !["error", "pruned", "retried", "truncated"].includes(p.outcome.kind));
+  if (!judged.length) {
+    const why = paths.map((p) => (p.outcome.kind === "pruned" || p.outcome.kind === "retried" || p.outcome.kind === "error" ? `${p.outcome.kind}: ${p.outcome.message}` : p.outcome.kind));
+    out.push(`no path reached what the expectation speaks about (${why.join("; ") || "no paths"})`);
+  }
+  const x = spec(e);
+  const exits = asList(x.exit);
+  const checksMore = Boolean(x.runs?.length || x.never?.length || (x.patched && Object.keys(x.patched).length) || c.check);
+  if (declared.length > 1 && declared.every((d) => exits.includes(d)) && !checksMore) {
+    out.push("the expectation lists every exit of the state and checks nothing else: say what must happen, or drop `expect` and let the name say which paths the case adds");
+  }
+  return out;
+}
+
+/** A value the case itself gave an agent that the signal's schema refuses: the case is wrong, not a sample. */
+function refusedAnswers(answers: Record<string, unknown>, paths: PathResult[]): string[] {
+  const out = new Set<string>();
+  for (const p of paths) {
+    if (p.outcome.kind !== "pruned") continue;
+    const m = /^signal (\S+) refused: /.exec(p.outcome.message);
+    const name = m?.[1];
+    if (name !== undefined && (name in answers || name.replace(/-\d+$/, "") in answers)) out.add(`the answer the case gives ${name} is refused by its schema: ${p.outcome.message}`);
+  }
+  return [...out];
+}
+
 function caseOptions(state: string, base: ExploreOptions, c: Case): ExploreOptions {
   const o: ExploreOptions = { ...base, ...c.options };
   if (c.input !== undefined || c.data !== undefined) o.entries = { ...o.entries, [state]: [{ ...(c.input ? { input: c.input } : {}), ...(c.data ? { data: c.data } : {}) }] };
@@ -179,6 +211,7 @@ export function workflowSuite(workflow: unknown, s: SuiteSpec = {}): WorkflowSui
   const pending = new Set(w.uncontracted?.states ?? []);
 
   async function runState(state: string, log: (line: string) => void) {
+    const declared = flow.states[state]?.contract?.exits.map((x) => x.name) ?? [];
     const problems: string[] = [];
     const reports: string[] = [];
     const witnesses: TransitionWitness[] = [];
@@ -198,7 +231,11 @@ export function workflowSuite(workflow: unknown, s: SuiteSpec = {}): WorkflowSui
         return true;
       });
       if (failures.length) problems.push(`${label}:\n${formatReport([{ ...r, failures, unreached: [] }])}`);
-      if (c?.expect !== undefined) for (const line of checkExpect(c.expect, r.paths)) problems.push(`${label}: ${line}`);
+      if (c?.expect !== undefined) {
+        for (const line of checkExpect(c.expect, r.paths)) problems.push(`${label}: ${line}`);
+        for (const line of hollow(c, c.expect, r.paths, declared)) problems.push(`${label}: ${line}`);
+      }
+      if (c?.answers) for (const line of refusedAnswers(c.answers, r.paths)) problems.push(`${label}: ${line}`);
       if (c?.check) for (const line of c.check(r.paths)) problems.push(`${label}: ${line}`);
       tally.incomplete ||= r.incomplete;
       tally.truncated += r.truncated;

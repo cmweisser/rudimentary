@@ -135,7 +135,39 @@ export function renderReport(results: WorkflowResult[]): string {
   }
   lines.push("");
   lines.push(dirty ? `${String(dirty)} of ${String(states)} state(s) not clean` : `all ${String(states)} state(s) clean`);
-  return lines.join("\n");
+  return [...commonFailures(results), ...lines].join("\n");
+}
+
+/** What a failure that many states share usually means, and what to do about it. */
+const HINTS: [RegExp, string][] = [
+  [/^no way in/, "no sampled entry gets in: give the input fields the code checks (URLs, names) `.meta({ examples })`, or write cases with their entry"],
+  [/\bx\b/, "a sampled string (\"x\") names something the installation must know (a workspace, a repo): give that input field `.meta({ examples })`"],
+  [/Unexpected end of JSON input|is not valid JSON|JSON/, "a command answered nothing, as every command does here: say what it answers in cases (`commands()`, `githubWorld`) and give the state a `sampled` reason"],
+  [/^guard of \S+ refused/, "a path left for a state with data that state's `requires` refuses: make the exit's `ensures` promise it, or (in samples) give this state a `requires` of its own"],
+  [/unknown pool|unknown space|unknown topic/, "the explorer did not get the installation's pools, spaces or topics: pass `config` in the suite's options"],
+];
+
+/** The failures several states share, most common first, each with a hint: the report's first lines. */
+function commonFailures(results: WorkflowResult[]): string[] {
+  const counts = new Map<string, { states: number; hint: string | undefined }>();
+  for (const w of results) {
+    for (const r of w.states) {
+      for (const message of new Set(failureGroups(r).map((g) => (g.message.split("\n")[0] ?? "").replace(/\s+/g, " ").trim()))) {
+        const c = counts.get(message) ?? { states: 0, hint: HINTS.find(([re]) => re.test(message))?.[1] };
+        c.states++;
+        counts.set(message, c);
+      }
+    }
+  }
+  const shared = [...counts].filter(([, c]) => c.states > 1).sort((a, b) => b[1].states - a[1].states);
+  if (!shared.length) return [];
+  const out = ["failures several states share (fix these first):"];
+  for (const [message, c] of shared.slice(0, 8)) {
+    out.push(`  ${String(c.states).padStart(3)} states: ${cut(message, 110)}`);
+    if (c.hint) out.push(`              → ${c.hint}`);
+  }
+  out.push("");
+  return out;
 }
 
 /* --------------------------------------------------------------- scaffold */
@@ -169,15 +201,18 @@ function scaffoldOne(w: WorkflowResult): string {
   const L: string[] = [];
   L.push(`// A suite for ${w.workflow}, written by \`rudimentary test --scaffold\` as a starting point.`);
   L.push("// Each state's report from the explorer is under its cases. Turn every TODO into a case or an exception with why.");
-  L.push('import { workflowSuite } from "rudimentary/testing/contracts";');
+  L.push('import { workflowSuite, type ExploreOptions } from "rudimentary/testing/contracts";');
   L.push("// Cases often need these too: commands({ \"gh pr view\": json(pr) }) says what a command answers.");
   L.push('// import { commands, json } from "rudimentary/testing/contracts";');
   L.push("");
   L.push("// TODO: import the workflow and run the suite with your test runner, e.g. with vitest:");
   L.push(`//   import { flow } from "../workflows/${w.workflow}.ts";`);
-  L.push("//   for (const t of suite(flow).tests()) it.skipIf(t.skip !== undefined)(t.name, () => t.run(), 60_000);");
-  L.push("export function suite(workflow: unknown) {");
+  L.push("//   for (const t of suite(flow, { config }).tests()) it.skipIf(t.skip !== undefined)(t.name, () => t.run(), 60_000);");
+  L.push("// `options` is what `rudimentary test` explored with: your config's modules, pools and spaces (`config`), and the");
+  L.push("// workflows a state starts as children (`children`). Without them, states that use a pool or a space fail.");
+  L.push("export function suite(workflow: unknown, options: ExploreOptions = {}) {");
   L.push("  return workflowSuite(workflow, {");
+  L.push("    options,");
   L.push("    cases: {");
   for (const r of w.states) {
     const todo: string[] = [];
@@ -253,15 +288,24 @@ export async function inScratch<T>(fn: (dirs: { cwd: string; home: string }) => 
   const home = join(root, "home");
   mkdirSync(cwd);
   mkdirSync(home);
-  const before = { cwd: process.cwd(), home: process.env["RUDIMENTARY_HOME"] };
+  // Workflows and configs derive default paths from these (os.homedir() reads HOME): all of them point into the
+  // scratch directory, so a state that writes under a default path writes there, not in the user's files.
+  const vars = ["RUDIMENTARY_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
+  const before = { cwd: process.cwd(), env: Object.fromEntries(vars.map((v) => [v, process.env[v]])) };
   process.env["RUDIMENTARY_HOME"] = home;
+  process.env["HOME"] = home;
+  for (const [v, sub] of [["XDG_CONFIG_HOME", ".config"], ["XDG_DATA_HOME", ".local/share"], ["XDG_STATE_HOME", ".local/state"], ["XDG_CACHE_HOME", ".cache"]] as const) {
+    process.env[v] = join(home, sub);
+  }
   process.chdir(cwd);
   try {
     return await fn({ cwd, home });
   } finally {
     process.chdir(before.cwd);
-    if (before.home === undefined) delete process.env["RUDIMENTARY_HOME"];
-    else process.env["RUDIMENTARY_HOME"] = before.home;
+    for (const [v, value] of Object.entries(before.env)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, v);
+      else process.env[v] = value;
+    }
     rmSync(root, { recursive: true, force: true });
   }
 }

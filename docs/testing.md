@@ -233,13 +233,15 @@ Before you add one, check whether the workflow should change instead:
   `rudimentary/sdk`) in a state with a retry policy. The explorer ends that
   path as `retried`; no exception needed.
 - An exit that needs a coherent agent answer the sampler cannot guess (a
-  verdict with a blocker finding): put that answer in the output schema's
-  `examples` (`.meta({ examples: [...] })`). The sampler tries examples first,
-  and the agent reads the same example in its format.
+  verdict with a blocker finding): pin it in a case with `answers`. Or put it
+  in the output schema's `examples` (`.meta({ examples: [...] })`), which the
+  sampler tries first; but the agent reads the schema too, so use an example
+  only when it shows the format without steering the answer.
 - A state that throws when data is missing: declare it in `requires`, or make
   the exits into it `ensure` it.
 - A sampled answer the schema refuses (a regex, a cross-field rule) is pruned
-  automatically: never an exception.
+  automatically: never an exception. An answer a case pins itself that the
+  schema refuses fails the case: that is a mistake in the case.
 - A state that resumes or forks a stored session: give the session id in the
   case's data (`session`, any field ending in `Session`, or name it with
   `options.sessions`); the explorer stores a fake session under it.
@@ -255,7 +257,9 @@ easy to test, and they are good design anyway:
   and shows where a state needs more.
 - **Enums over strings** for what code switches on: the sampler tries each
   value.
-- **Examples on agent output schemas** for the answers that matter.
+- **Examples on input and output schemas** that show the format: the
+  sampler tries them first (a URL, a month, a name the code checks). Not ones
+  that steer an agent's answer; pin those in cases.
 - **Effects through `ctx`**: `ctx.exec` in `ctx.step`, `ctx.readFile`,
   `ctx.writeFile`. A state that calls `node:fs` or the network directly
   touches the real machine when explored: keep it under a temp directory or
@@ -299,7 +303,7 @@ await run.transition(r.id, { from: "checks", exit: "red", to: "fix" });
 const fixer = await run.agent(r.id, "fixer");
 gh.pr(url).set({ head: "h2", checks: "success" });
 run.signal(r.id, defineSignal({ name: "turn", schema: FixOut }), { outcome: "pushed", head: "h2", summary: "fixed the test" });
-runner.end(fixer.ref.id);
+runner.end((fixer.ref as { id: string }).id);
 await run.transition(r.id, { from: "checks", exit: "green", to: "approval" });
 
 // GitHub refuses the first merge: the card comes back.
@@ -369,7 +373,12 @@ Explores every installed workflow's states with no fixtures and reports, per
 state, the paths, the exits taken and never taken, and each failure with the
 path that led to it. It runs in a scratch directory with a scratch
 `RUDIMENTARY_HOME`, and every command answers success with no output. Exit 1
-unless every state is clean. For pr-gate:
+unless every state is clean. `HOME` and the XDG directories point into the
+scratch directory too, so a workflow that derives a default path from the
+home directory writes there. Failures that several states share come first,
+with what usually causes them (a sampled `"x"` naming something the
+installation must know, an entry no sample gets into, a command that answered
+nothing). For pr-gate:
 
 ```
 pr-gate
@@ -392,7 +401,9 @@ says (cases with a world), and `merge` needs a case where GitHub refuses.
   one entry per state, the exits never taken and the failures as TODOs, and
   suggested `sampled` reasons and exceptions as comments. Existing files are
   kept. It compiles as written; turn each TODO into a case or an exception
-  with a reason.
+  with a reason. Its `suite(workflow, options)` takes the explorer options
+  your installation needs, as `rudimentary test` used them: `config` (your
+  modules, pools and spaces) and `children`.
 - `--entries predecessors` enters each state with only what the exits into
   it ensure. A state that fails there needs something no predecessor
   promises: declare it.
@@ -458,3 +469,9 @@ Things to avoid:
 - Exploring a state with real side effects: keep effects behind `ctx`.
 - Asserting on log text or transition reasons. Assert on exits, commands and
   data.
+- An `expect` that lists every exit of the state and checks nothing else: it
+  says nothing, and the suite refuses it. Say what must happen, or leave out
+  `expect` and let the case's name say which paths it adds.
+- A case whose paths all end before what it checks (every agent answer
+  refused, every path retried): the suite refuses an expectation no path
+  reaches. Pin the answers, or fix the world.

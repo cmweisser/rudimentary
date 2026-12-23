@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { cp, glob, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -306,12 +306,27 @@ interface CommandResult {
   output: string;
 }
 
+/** Process groups of the test commands running now: killed when the run is interrupted. */
+const running = new Set<number>();
+
+function killGroup(pid: number) {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
 /** Runs `command` in `cwd`; on timeout kills its whole process group, so test runners' workers go too. */
 export function runCommand(command: string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv = process.env): Promise<CommandResult> {
   const [cmd, ...args] = command;
   if (!cmd) return Promise.reject(new Error("no command"));
   return new Promise((resolvePromise) => {
     const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (child.pid !== undefined) running.add(child.pid);
+    const done = () => {
+      if (child.pid !== undefined) running.delete(child.pid);
+    };
     let output = "";
     const keep = (b: Buffer) => {
       output = (output + b.toString()).slice(-4000);
@@ -328,10 +343,12 @@ export function runCommand(command: string[], cwd: string, timeoutMs: number, en
       }
     }, timeoutMs);
     child.on("error", (e) => {
+      done();
       clearTimeout(timer);
       resolvePromise({ code: 127, timedOut, output: `${output}\n${e.message}` });
     });
     child.on("close", (code) => {
+      done();
       clearTimeout(timer);
       resolvePromise({ code, timedOut, output });
     });
@@ -402,6 +419,15 @@ export async function runMutants(o: RunOptions): Promise<MutationReport> {
   const timeoutMs = o.timeoutMs ?? 10 * 60_000;
   const jobs = Math.max(1, o.jobs ?? 2);
   const work = await mkdtemp(join(o.workDir ?? tmpdir(), "rudimentary-mutate-"));
+  // Interrupted (Ctrl-C, a kill): the test commands run detached in their own process groups, so they would outlive
+  // this process, and the copies would stay. Kill them, remove the copies, and exit as interrupted.
+  const interrupted = (sig: NodeJS.Signals) => {
+    for (const pid of running) killGroup(pid);
+    rmSync(work, { recursive: true, force: true });
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  };
+  process.once("SIGINT", interrupted);
+  process.once("SIGTERM", interrupted);
   try {
     const started = Date.now();
     const base = await inCopy(root, work, "baseline-", (dir) => runCommand(o.command, dir, timeoutMs));
@@ -440,6 +466,8 @@ export async function runMutants(o: RunOptions): Promise<MutationReport> {
     for (const r of results) counts[r.status]++;
     return { command: o.command, baselineMs, generated: o.generated ?? o.mutants.length, results, counts };
   } finally {
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
     await rm(work, { recursive: true, force: true });
   }
 }
