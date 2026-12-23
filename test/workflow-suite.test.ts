@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { b, checksContract, MAX_FIXES, prGate, states as prStates, Data as PrData, Input as PrInput, view } from "../examples/pr-gate.ts";
+import { githubWorld } from "../src/modules/github/testing/index.ts";
+import { exitCoverage } from "../src/app/coverage.ts";
+import { FakeExec, FakeRunner, scenario, testRuntime } from "../src/app/testing.ts";
+import { b, checksContract, FixOut, MAX_FIXES, prGate, states as prStates, Data as PrData, Input as PrInput, view } from "../examples/pr-gate.ts";
 import { checkExpect, commands, json, suiteCoverage, workflowSuite, type Case, type SuiteSpec } from "../src/app/suite.ts";
 import { exploreState } from "../src/app/explore.ts";
 import type { AnyWorkflow } from "../src/core/define.ts";
-import { defineWorkflow } from "../src/sdk/index.ts";
+import { defineModule, defineSignal, defineWorkflow } from "../src/sdk/index.ts";
 
 const URL = "https://github.com/acme/shop/pull/7";
 /** What `gh pr view` says about the PR: open, at head h1, one passing check, unless told otherwise. */
@@ -135,4 +138,39 @@ describe("suiteCoverage", () => {
     expect(suiteCoverage([prGate], [])).toEqual(["pr-gate: no suite"]);
     expect(suiteCoverage([prGate], [workflowSuite(prGate)])).toEqual([]);
   });
+});
+
+describe("a story: what only shows across states", () => {
+  it("red CI is fixed, a refused merge comes back to you, the second merge goes through", async () => {
+    const gh = githubWorld({ prs: [{ url: URL, head: "h1", checks: "failure" }], writes: "apply" });
+    const runner = new FakeRunner();
+    const rt = testRuntime({ modules: [defineModule({ name: "story", workflows: [prGate] })] }, { adapters: { runners: [runner], exec: new FakeExec(gh.exec, { strict: true }) } });
+    rt.start();
+    try {
+      const run = scenario(rt, "red, fixed, refused, merged");
+      const r = run.start(prGate, { url: URL });
+      await run.transition(r.id, { from: "checks", exit: "red", to: "fix" });
+
+      // The fixer pushes h2, and CI passes on it.
+      const fixer = await run.agent(r.id, "fixer");
+      gh.pr(URL).set({ head: "h2", checks: "success" });
+      run.signal(r.id, defineSignal({ name: "turn", schema: FixOut }), { outcome: "pushed", head: "h2", summary: "fixed the test" });
+      runner.end((fixer.ref as { id: string }).id);
+      await run.transition(r.id, { from: "checks", exit: "green", to: "approval" });
+
+      // GitHub refuses the first merge: the card comes back.
+      gh.refuse("pr merge", "branch protection");
+      run.answer(await run.attention(r.id, "approval"), { decision: "merge" });
+      const refused = await run.transition(r.id, { from: "merge", exit: "failed", to: "approval" });
+      gh.refuse("pr merge");
+      run.answer(await run.attention(r.id, "approval"), { decision: "merge" });
+      await run.transition(r.id, { from: "merge", exit: "merged", to: "done", after: refused.id });
+
+      expect(gh.posted.merges).toEqual([{ url: URL, method: "merge" }]);
+      // The story's moves count as exit witnesses, like explored paths.
+      expect(exitCoverage(prGate, run.witnesses(r.id), { states: ["merge"] }).missing).toEqual([]);
+    } finally {
+      await rt.stop();
+    }
+  }, 30_000);
 });
