@@ -22,6 +22,7 @@ export const MAX_FIXES = 2;
 export const PrView = z.object({
   state: z.enum(["OPEN", "MERGED", "CLOSED"]),
   headRefOid: z.string(),
+  // A running check has no conclusion yet: gh reports null or "".
   statusCheckRollup: z.array(z.object({ name: z.string(), conclusion: z.string().nullable() })),
 });
 export type PrView = z.infer<typeof PrView>;
@@ -81,7 +82,7 @@ export const states = {
         await ctx.patch({ failing: failing.join(", ") });
         return ctx.exit(ctx.data.fixes >= MAX_FIXES ? "stillRed" : "red", failing.join(", "));
       }
-      if (pr.statusCheckRollup.some((c) => c.conclusion === null)) return ctx.exit("pending");
+      if (pr.statusCheckRollup.some((c) => !c.conclusion)) return ctx.exit("pending");
       return ctx.exit("green");
     },
   }),

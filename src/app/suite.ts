@@ -60,6 +60,11 @@ export interface Case {
   options?: ExploreOptions;
   /** What must happen. Without it, the case only adds paths and exit witnesses. */
   expect?: Expect;
+  /**
+   * A check of your own, after the case is explored: what went wrong, one line each (empty: fine). For effects that
+   * do not go through commands, such as writes to a fake the workflow closes over (reset it in `setup`).
+   */
+  check?: (paths: PathResult[]) => string[];
 }
 
 /** What the explorer cannot do for a workflow, each with why. Every exception is checked for staleness. */
@@ -194,6 +199,7 @@ export function workflowSuite(workflow: unknown, s: SuiteSpec = {}): WorkflowSui
       });
       if (failures.length) problems.push(`${label}:\n${formatReport([{ ...r, failures, unreached: [] }])}`);
       if (c?.expect !== undefined) for (const line of checkExpect(c.expect, r.paths)) problems.push(`${label}: ${line}`);
+      if (c?.check) for (const line of c.check(r.paths)) problems.push(`${label}: ${line}`);
       tally.incomplete ||= r.incomplete;
       tally.truncated += r.truncated;
       witnesses.push(...r.paths.flatMap((p) => p.transitions));
