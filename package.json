@@ -15,7 +15,7 @@
     "./sdk": "./src/sdk/index.ts",
     "./modules/*": "./src/modules/*/index.ts",
     "./testing": "./src/app/testing.ts",
-    "./testing/contracts": "./src/app/explore.ts"
+    "./testing/contracts": "./src/app/testing-contracts.ts"
   },
   "scripts": {
     "start": "node src/app/cli.ts start",

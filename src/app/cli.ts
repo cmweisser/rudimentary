@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createHttpServer } from "../adapters/http/server.ts";
 import { api } from "./client.ts";
 import { defaultDataDir, findConfig, loadConfig } from "./config.ts";
+import { exploreInstallation, inScratch, installationClean, renderReport, scaffold, writeScaffold } from "./cli-test.ts";
 import { inspect, INSPECT_HELP } from "./inspect.ts";
+import { expandFiles, generate, mutantLine, renderMutation, runMutants, spread } from "./mutate.ts";
 import { copyDatabase, replayCheck, replayText } from "./replaycheck.ts";
 import { createRuntime } from "./runtime.ts";
 import { describeRunning, rememberRun, sourceReader } from "./version.ts";
@@ -48,6 +50,21 @@ usage:
   rudimentary describe [--config FILE] [--out FILE]
       print the workflows a config defines, as GET /api/workflows describes
       them (JSON), without starting anything
+  rudimentary test [--config FILE] [--workflow NAME]… [--entries predecessors] [--scaffold DIR]
+      explore every installed workflow's states with no fixtures, in a scratch
+      directory (commands answer success with no output), and report per state
+      the paths, the exits taken and never taken, and the failures (exit 1
+      unless every state is clean); --entries predecessors enters each state
+      with what its incoming exits guarantee; --scaffold writes
+      DIR/<workflow>.suite.ts, a suite skeleton with every gap as a TODO
+      (existing files are kept)
+  rudimentary mutate --files PATH|GLOB… [--jobs N] [--max N] [--timeout 10m] [--list] [--json]
+                     [--fail-on-survivors] [--work DIR] -- TEST COMMAND…
+      plant one-line bugs in the files (comparisons, && and ||, negations,
+      early returns, exit names) and run the test command on a copy of the
+      project per mutant; survivors are lines no test pins down. --list only
+      prints the mutants. Exit 0 unless the unmutated run fails (or
+      --fail-on-survivors and one survived)
   rudimentary inspect WHAT …
       read-only views for agents: routines, visits, transcripts, workflows,
       attention, source; see rudimentary inspect --help
@@ -84,6 +101,10 @@ async function main(argv: string[]): Promise<number> {
       return replay(rest);
     case "describe":
       return describe(rest);
+    case "test":
+      return test(rest);
+    case "mutate":
+      return mutate(rest);
     case "inspect":
       if (rest.length === 0 || rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h") {
         console.log(INSPECT_HELP);
@@ -192,6 +213,103 @@ async function describe(args: string[]): Promise<number> {
   if (values.out) writeFileSync(values.out, text);
   else console.log(text);
   return 0;
+}
+
+/**
+ * Explores every installed workflow without fixtures. The config is imported inside a scratch directory with
+ * RUDIMENTARY_HOME pointing at another one: states may write relative paths with node:fs, configs may read the home.
+ */
+async function test(args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { config: { type: "string" }, workflow: { type: "string", multiple: true }, scaffold: { type: "string" }, entries: { type: "string" } } });
+  const entries = values.entries;
+  if (entries !== undefined && entries !== "predecessors" && entries !== "requires") {
+    console.error(`--entries must be predecessors (or requires, the default), not ${entries}`);
+    return 2;
+  }
+  // Resolved before the scratch directory becomes the cwd.
+  const configPath = findConfig(values.config, defaultDataDir());
+  const scaffoldDir = values.scaffold === undefined ? undefined : resolve(values.scaffold);
+  const results = await inScratch(async () => {
+    const config = await loadConfig(configPath);
+    let current = "";
+    return exploreInstallation(config, {
+      ...(values.workflow ? { workflows: values.workflow } : {}),
+      ...(entries ? { entriesFrom: entries } : {}),
+      onState: (w) => {
+        if (w !== current) process.stderr.write(`exploring ${(current = w)}…\n`);
+      },
+    });
+  });
+  console.log(renderReport(results));
+  if (scaffoldDir !== undefined) {
+    const { written, skipped } = writeScaffold(scaffoldDir, scaffold(results));
+    for (const f of written) console.log(`wrote ${f}`);
+    for (const f of skipped) console.log(`kept ${f}: it exists (delete it to write a new skeleton)`);
+  }
+  return installationClean(results) ? 0 : 1;
+}
+
+/** `10m`, `90s`, `1h` or bare seconds, in ms. */
+function duration(text: string): number {
+  const m = /^(\d+)(s|m|h)?$/.exec(text);
+  if (!m?.[1]) throw new Error(`expected a duration like 90s, 10m or 1h, got ${text}`);
+  return Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] === "m" || m[2] === "h" ? m[2] : "s"];
+}
+
+/** Mutation testing in the current directory's project: a report, not a gate, unless --fail-on-survivors. */
+async function mutate(args: string[]): Promise<number> {
+  const dash = args.indexOf("--");
+  const own = dash < 0 ? args : args.slice(0, dash);
+  const command = dash < 0 ? [] : args.slice(dash + 1);
+  const { values, positionals } = parseArgs({
+    args: own,
+    allowPositionals: true,
+    options: {
+      files: { type: "string", multiple: true },
+      jobs: { type: "string" },
+      max: { type: "string" },
+      timeout: { type: "string" },
+      list: { type: "boolean" },
+      json: { type: "boolean" },
+      "fail-on-survivors": { type: "boolean" },
+      work: { type: "string" },
+    },
+  });
+  const usage = "usage: rudimentary mutate --files PATH|GLOB… [--jobs N] [--max N] [--timeout 10m] [--list] [--json] [--fail-on-survivors] [--work DIR] -- TEST COMMAND…";
+  // A shell-expanded glob arrives as one --files and then positionals: they are files too.
+  const patterns = [...(values.files ?? []), ...positionals];
+  if (!patterns.length) throw new Error(usage);
+  const count = (v: string | undefined, what: string) => {
+    if (v === undefined) return undefined;
+    if (!/^[1-9]\d*$/.test(v)) throw new Error(`--${what} must be a positive whole number, not ${v}`);
+    return Number(v);
+  };
+  const root = process.cwd();
+  const all = await generate(await expandFiles(patterns, root), root);
+  const mutants = spread(all, count(values.max, "max"));
+  if (values.list) {
+    if (values.json) console.log(JSON.stringify(mutants, null, 2));
+    else {
+      for (const m of mutants) console.log(mutantLine(m));
+      console.log(`${String(mutants.length)} mutants${mutants.length < all.length ? ` (of ${String(all.length)})` : ""}`);
+    }
+    return 0;
+  }
+  if (!command.length) throw new Error(`give the test command after --\n${usage}`);
+  const report = await runMutants({
+    root,
+    mutants,
+    command,
+    generated: all.length,
+    ...(values.jobs ? { jobs: count(values.jobs, "jobs") ?? 2 } : {}),
+    ...(values.timeout ? { timeoutMs: duration(values.timeout) } : {}),
+    ...(values.work ? { workDir: resolve(values.work) } : {}),
+    onResult: (r, done, total) => {
+      if (!values.json) process.stderr.write(`[${String(done)}/${String(total)}] ${r.status.padEnd(8)} ${r.file}:${String(r.line)} ${r.change}\n`);
+    },
+  });
+  console.log(values.json ? JSON.stringify(report, null, 2) : renderMutation(report));
+  return values["fail-on-survivors"] && report.counts.survived > 0 ? 1 : 0;
 }
 
 /**

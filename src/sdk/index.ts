@@ -23,7 +23,7 @@ export { agentQuestion, questionFields, suggest } from "../core/questions.ts";
 export type { AgentQuestion } from "../core/questions.ts";
 export { agentTurn, agentTurns, DEFAULT_CRASH_RETRY } from "../core/turns.ts";
 export { isPrompt, joinPrompts, promptParts, promptText, renderParts, renderPrompt } from "../core/prompt.ts";
-export { blocks, ContractViolation } from "../core/contract.ts";
+export { blocks, ContractViolation, RetryableError } from "../core/contract.ts";
 export type { AgentStepTurn, Contract, ContractContext, ExitChoice, ExitDef, ReadKey, StateView } from "../core/contract.ts";
 export { changedStates, diffState, diffWorkflows, previewRouting, schemaProblem } from "../core/contractdiff.ts";
 export type { Change, ContractDiff, DiffStatus, RecordedVisit, RoutingItem, RoutingKind, StateDescription, StateDiff, WorkflowDescription, WorkflowDiff } from "../core/contractdiff.ts";

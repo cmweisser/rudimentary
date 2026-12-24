@@ -216,6 +216,9 @@ describe("critiqueLoop", () => {
     await until(() => runner.started.length >= 2, "nudge");
     expect(runner.resumed(2)).toBe("s1");
     expect(runner.started[1]?.prompt).toContain("without running the signal command");
+    // The nudge is the same agent: it keeps the maker's slot.
+    const nudge = await until(() => rt.store.sessions.list({ routineId: id }).find((s) => s.description.endsWith("(nudge)")), "nudge recorded");
+    expect(nudge.tags).toMatchObject({ slot: "maker", role: "maker", loop: "cheap" });
     runner.end("s2"); // still none
     await until(() => get()?.state === "ask", "ask");
     expect(JSON.parse(rt.store.documents.get(id, "cheap/record")?.body ?? "{}")).toMatchObject({ outcome: "stalled", stalled: "the maker did not signal in round 1" });

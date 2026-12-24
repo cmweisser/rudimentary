@@ -1,0 +1,506 @@
+import { spawn } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { cp, glob, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+
+/**
+ * `rudimentary mutate`: mutation testing for workflow code. It plants one-line bugs (a flipped comparison, a
+ * swapped boolean operator, a dropped negation or early return, another exit's name) in a copy of the project and
+ * runs the test command against each. A mutant the command still passes on survives: no case says what must
+ * happen there. Generation is pure and line-based; the runner is separate.
+ */
+
+export type Operator = "comparison" | "boolean" | "negation" | "early-return" | "exit-name";
+
+export interface Mutant {
+  id: number;
+  /** Relative to the project root, with forward slashes. */
+  file: string;
+  /** 1-based. */
+  line: number;
+  operator: Operator;
+  /** The line as it is, and the line the mutant puts in its place ("" removes it, keeping line numbers). */
+  original: string;
+  replacement: string;
+  /** What changes, in a few characters: `>= → >`, `ctx.exit("a" → ctx.exit("b"`, `line removed`. */
+  change: string;
+}
+
+/* ---------------------------------------------------------------- masking */
+
+interface ScanState {
+  block: boolean;
+  template: boolean;
+}
+
+// A `/` after one of these (or at the start) begins a regex literal, not a division.
+const REGEX_AFTER = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";"]);
+
+/**
+ * The line with everything that is not code blanked, same length: comments become spaces, the insides of strings,
+ * template literals and regex literals become `_` (their delimiters stay). Operators are only looked for in what
+ * is left. Block comments and template literals may span lines: `st` carries that over.
+ */
+export function maskLine(line: string, st: ScanState): string {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i] ?? "";
+    if (st.block) {
+      if (line.startsWith("*/", i)) {
+        out += "  ";
+        i += 2;
+        st.block = false;
+      } else {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (st.template) {
+      // ${…} inside a template is code, but treating it as text only means fewer mutants.
+      if (ch === "\\") {
+        out += "__";
+        i += 2;
+      } else if (ch === "`") {
+        out += "`";
+        i++;
+        st.template = false;
+      } else {
+        out += "_";
+        i++;
+      }
+      continue;
+    }
+    if (line.startsWith("//", i)) {
+      out += " ".repeat(line.length - i);
+      break;
+    }
+    if (line.startsWith("/*", i)) {
+      out += "  ";
+      i += 2;
+      st.block = true;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      out += ch;
+      i++;
+      while (i < line.length && line[i] !== ch) {
+        out += line[i] === "\\" ? "__" : "_";
+        i += line[i] === "\\" ? 2 : 1;
+      }
+      if (i < line.length) {
+        out += ch;
+        i++;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      out += "`";
+      i++;
+      st.template = true;
+      continue;
+    }
+    if (ch === "/") {
+      const before = out.trimEnd();
+      const prev = before.slice(-1);
+      if (REGEX_AFTER.has(prev) || /\b(return|typeof|case)$/.test(before)) {
+        out += "/";
+        i++;
+        let inClass = false;
+        while (i < line.length && (inClass || line[i] !== "/")) {
+          if (line[i] === "\\") {
+            out += "__";
+            i += 2;
+            continue;
+          }
+          if (line[i] === "[") inClass = true;
+          else if (line[i] === "]") inClass = false;
+          out += "_";
+          i++;
+        }
+        if (i < line.length) {
+          out += "/";
+          i++;
+        }
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out.slice(0, line.length);
+}
+
+/* ------------------------------------------------------------- generation */
+
+const FLIP: Record<string, string> = { ">=": ">", ">": ">=", "<=": "<", "<": "<=", "===": "!==", "!==": "===", "&&": "||", "||": "&&" };
+// Only operators with a space on both sides: `=>` arrows and `Array<T>` generics never match.
+const COMPARISON = /(?<= )(===|!==|>=|<=|<|>)(?= )/g;
+const BOOLEAN = /(?<= )(&&|\|\|)(?= )/g;
+const NEGATION = /\bif \(!(?![=!])/g;
+const EXIT_CALL = /\bctx\.exit\((["'])|\bexit: (["'])/g;
+const FUNCTION_START = /\b(?:async\s+)?run\s*\(|\bthen\s*:|\bfunction\b/;
+// Lines that declare types or import, and doc comment lines outside a seen `/*`: nothing there runs.
+const NOT_CODE = /^(\*|import\b|export\s+(type|interface|declare)\b|type\s|interface\s|declare\s)/;
+
+const tally = (m: string, c: string) => m.split(c).length - 1;
+const balanced = (m: string) => tally(m, "(") === tally(m, ")") && tally(m, "{") === tally(m, "}");
+
+/** The quoted name at masked position `q` (the opening quote), read from the raw line. */
+function quoted(raw: string, masked: string, q: number): { name: string; end: number } | null {
+  const quote = masked[q];
+  if (!quote) return null;
+  const end = masked.indexOf(quote, q + 1);
+  if (end < 0) return null;
+  const name = raw.slice(q + 1, end);
+  return /^[\w-]+$/.test(name) ? { name, end } : null;
+}
+
+/** The mutants of one file's source, in line order. `id`s count from `firstId`. */
+export function mutantsOf(file: string, source: string, firstId = 0): Mutant[] {
+  const lines = source.split("\n");
+  const st: ScanState = { block: false, template: false };
+  const masked = lines.map((l) => maskLine(l, st));
+  const out: Omit<Mutant, "id">[] = [];
+  const add = (line: number, operator: Operator, replacement: string, change: string) => {
+    out.push({ file, line: line + 1, operator, original: lines[line] ?? "", replacement, change });
+  };
+
+  // Exit names, by line: a swapped name must be one the same state could take, or the contract check kills the
+  // mutant for free. The state is approximated by the function the line is in (`run(`, `then:`), else the file.
+  const usedAt: { line: number; name: string }[] = [];
+  masked.forEach((m, n) => {
+    for (const x of m.matchAll(EXIT_CALL)) {
+      const got = quoted(lines[n] ?? "", m, x.index + x[0].length - 1);
+      if (got) usedAt.push({ line: n, name: got.name });
+    }
+  });
+  const depth: number[] = [];
+  masked.reduce((d, m, n) => {
+    depth[n] = d;
+    return d + tally(m, "{") - tally(m, "}");
+  }, 0);
+  const siblings = (n: number): string[] => {
+    let from = n;
+    while (from >= 0 && !FUNCTION_START.test(masked[from] ?? "")) from--;
+    let to = from + 1;
+    while (from >= 0 && to < masked.length && (depth[to] ?? 0) > (depth[from] ?? 0)) to++;
+    const inside = from >= 0 && n < to;
+    return [...new Set(usedAt.filter((u) => !inside || (u.line >= from && u.line < to)).map((u) => u.name))].sort();
+  };
+
+  masked.forEach((m, n) => {
+    const raw = lines[n] ?? "";
+    const code = m.trim();
+    if (!code || NOT_CODE.test(code)) return;
+    const swap = (at: number, len: number, by: string) => raw.slice(0, at) + by + raw.slice(at + len);
+
+    for (const re of [COMPARISON, BOOLEAN]) {
+      for (const x of m.matchAll(re)) {
+        const op = x[1] ?? "";
+        const by = FLIP[op];
+        if (by) add(n, re === COMPARISON ? "comparison" : "boolean", swap(x.index, op.length, by), `${op} → ${by}`);
+      }
+    }
+    for (const x of m.matchAll(NEGATION)) add(n, "negation", swap(x.index + x[0].length - 1, 1, ""), "if (!… → if (…");
+
+    // An early way out: dropping it lets the code fall through to what comes after.
+    const nextCode = masked.slice(n + 1).find((l) => l.trim() !== "")?.trim() ?? "";
+    const earlyReturn = /^return ctx\.exit\(.*\);?$/.test(code) && !nextCode.startsWith("}");
+    const guard = /^if \(.*\) return\b.*;$/.test(code);
+    if ((earlyReturn || guard) && balanced(code)) add(n, "early-return", "", "line removed");
+
+    for (const x of m.matchAll(EXIT_CALL)) {
+      const q = x.index + x[0].length - 1;
+      const got = quoted(raw, m, q);
+      if (!got) continue;
+      for (const other of siblings(n)) {
+        if (other === got.name) continue;
+        const head = x[0].slice(0, -1);
+        add(n, "exit-name", raw.slice(0, q + 1) + other + raw.slice(got.end), `${head}"${got.name}" → ${head}"${other}"`);
+      }
+    }
+  });
+  return out.map((x, i) => ({ id: firstId + i, ...x }));
+}
+
+/** The source with the mutant applied; throws when its line is no longer what it was. */
+export function applyMutant(source: string, m: Mutant): string {
+  const lines = source.split("\n");
+  if (lines[m.line - 1] !== m.original) throw new Error(`${m.file}:${String(m.line)} changed since the mutant was made`);
+  lines[m.line - 1] = m.replacement;
+  return lines.join("\n");
+}
+
+/** `max` mutants spread evenly over the list, so a cap does not keep only the first file's. */
+export function spread<T>(list: T[], max: number | undefined): T[] {
+  if (max === undefined || list.length <= max) return list;
+  return Array.from({ length: max }, (_, i) => list[Math.floor((i * list.length) / max)]).filter((x): x is T => x !== undefined);
+}
+
+/** Files named by paths or globs, relative to `root`, sorted and without node_modules. */
+export async function expandFiles(patterns: string[], root: string): Promise<string[]> {
+  const found = new Set<string>();
+  for (const p of patterns) {
+    if (!/[*?[{]/.test(p)) {
+      if (!existsSync(resolve(root, p))) throw new Error(`no such file: ${p}`);
+      found.add(relative(root, resolve(root, p)));
+      continue;
+    }
+    let any = false;
+    for await (const f of glob(p, { cwd: root, exclude: (name) => basename(name) === "node_modules" })) {
+      found.add(relative(root, resolve(root, f)));
+      any = true;
+    }
+    if (!any) throw new Error(`no file matches ${p}`);
+  }
+  return [...found].map((f) => f.split(sep).join("/")).sort();
+}
+
+/** The mutants of these files (relative to `root`). */
+export async function generate(files: string[], root: string): Promise<Mutant[]> {
+  const out: Mutant[] = [];
+  for (const f of files) out.push(...mutantsOf(f, await readFile(join(root, f), "utf8"), out.length));
+  return out;
+}
+
+/* ----------------------------------------------------------------- runner */
+
+export type Status = "killed" | "survived" | "timeout" | "skipped";
+
+export interface MutantResult extends Mutant {
+  status: Status;
+  ms: number;
+  /** Why it was skipped. */
+  note?: string;
+}
+
+export interface MutationReport {
+  command: string[];
+  baselineMs: number;
+  /** Mutants generated; `results` holds those that ran (fewer with `max`). */
+  generated: number;
+  results: MutantResult[];
+  counts: Record<Status, number>;
+}
+
+export interface RunOptions {
+  /** The project to copy: where the command runs. */
+  root: string;
+  mutants: Mutant[];
+  command: string[];
+  jobs?: number;
+  timeoutMs?: number;
+  /** Where the copies go; default the system's temp directory. */
+  workDir?: string;
+  onResult?: (r: MutantResult, done: number, total: number) => void;
+  /** How many were generated before a cap picked `mutants`; for the report. */
+  generated?: number;
+}
+
+interface CommandResult {
+  code: number | null;
+  timedOut: boolean;
+  output: string;
+}
+
+/** Process groups of the test commands running now: killed when the run is interrupted. */
+const running = new Set<number>();
+
+function killGroup(pid: number) {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
+/** Runs `command` in `cwd`; on timeout kills its whole process group, so test runners' workers go too. */
+export function runCommand(command: string[], cwd: string, timeoutMs: number, env: NodeJS.ProcessEnv = process.env): Promise<CommandResult> {
+  const [cmd, ...args] = command;
+  if (!cmd) return Promise.reject(new Error("no command"));
+  return new Promise((resolvePromise) => {
+    const child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (child.pid !== undefined) running.add(child.pid);
+    const done = () => {
+      if (child.pid !== undefined) running.delete(child.pid);
+    };
+    let output = "";
+    const keep = (b: Buffer) => {
+      output = (output + b.toString()).slice(-4000);
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }, timeoutMs);
+    child.on("error", (e) => {
+      done();
+      clearTimeout(timer);
+      resolvePromise({ code: 127, timedOut, output: `${output}\n${e.message}` });
+    });
+    child.on("close", (code) => {
+      done();
+      clearTimeout(timer);
+      resolvePromise({ code, timedOut, output });
+    });
+  });
+}
+
+/**
+ * Copies the project to `dest` without `.git` and without node_modules. The top-level node_modules becomes a
+ * directory of links to the original's entries, except packages that point back into the project (workspaces, a
+ * package linked to itself): those point into the copy, so the mutant is what they load. Nested node_modules are
+ * linked whole.
+ */
+export async function copyProject(root: string, dest: string, skip: string[] = []): Promise<void> {
+  const realRoot = await realpath(root);
+  const modules: string[] = [];
+  await cp(root, dest, {
+    recursive: true,
+    filter: (src) => {
+      if (src === root) return true;
+      if (skip.some((s) => src === s || src.startsWith(s + sep))) return false;
+      const name = basename(src);
+      if (name === ".git") return false;
+      if (name === "node_modules") {
+        modules.push(src);
+        return false;
+      }
+      return true;
+    },
+  });
+  const inProject = (p: string) => p.startsWith(realRoot + sep) && !relative(realRoot, p).split(sep).includes("node_modules");
+  const linkEntry = async (src: string, at: string) => {
+    const real = await realpath(src).catch(() => src);
+    await symlink(inProject(real) ? join(dest, relative(realRoot, real)) : src, at);
+  };
+  for (const src of modules) {
+    const at = join(dest, relative(root, src));
+    await mkdir(dirname(at), { recursive: true });
+    if (dirname(src) !== root) {
+      await symlink(src, at);
+      continue;
+    }
+    await mkdir(at);
+    for (const e of await readdir(src, { withFileTypes: true })) {
+      if (e.name.startsWith("@") && e.isDirectory()) {
+        await mkdir(join(at, e.name));
+        for (const s of await readdir(join(src, e.name))) await linkEntry(join(src, e.name, s), join(at, e.name, s));
+      } else await linkEntry(join(src, e.name), join(at, e.name));
+    }
+  }
+}
+
+async function inCopy<T>(root: string, work: string, prefix: string, fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(work, prefix));
+  try {
+    await copyProject(root, dir, [work]);
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Runs the command once on an unmutated copy (it must pass: a failing baseline makes every mutant look killed),
+ * then once per mutant, `jobs` at a time, each in its own fresh copy.
+ */
+export async function runMutants(o: RunOptions): Promise<MutationReport> {
+  const root = resolve(o.root);
+  const timeoutMs = o.timeoutMs ?? 10 * 60_000;
+  const jobs = Math.max(1, o.jobs ?? 2);
+  const work = await mkdtemp(join(o.workDir ?? tmpdir(), "rudimentary-mutate-"));
+  // Interrupted (Ctrl-C, a kill): the test commands run detached in their own process groups, so they would outlive
+  // this process, and the copies would stay. Kill them, remove the copies, and exit as interrupted.
+  const interrupted = (sig: NodeJS.Signals) => {
+    for (const pid of running) killGroup(pid);
+    rmSync(work, { recursive: true, force: true });
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  };
+  process.once("SIGINT", interrupted);
+  process.once("SIGTERM", interrupted);
+  try {
+    const started = Date.now();
+    const base = await inCopy(root, work, "baseline-", (dir) => runCommand(o.command, dir, timeoutMs));
+    if (base.timedOut || base.code !== 0) {
+      throw new Error(`the test command ${base.timedOut ? "timed out" : `fails (exit ${String(base.code)})`} on an unmutated copy of ${root}; fix it first (a copy lives in ${o.workDir ?? tmpdir()}: relative paths out of the project break there; --work picks another place)\n${base.output.trim()}`);
+    }
+    const baselineMs = Date.now() - started;
+    const results: MutantResult[] = [];
+    let next = 0;
+    const one = async (m: Mutant): Promise<MutantResult> => {
+      const t = Date.now();
+      return inCopy(root, work, `m${String(m.id)}-`, async (dir) => {
+        const path = join(dir, m.file);
+        try {
+          await writeFile(path, applyMutant(await readFile(path, "utf8"), m));
+        } catch (e) {
+          return { ...m, status: "skipped" as const, ms: Date.now() - t, note: e instanceof Error ? e.message : String(e) };
+        }
+        const r = await runCommand(o.command, dir, timeoutMs, { ...process.env, RUDIMENTARY_MUTANT: String(m.id) });
+        const status: Status = r.timedOut ? "timeout" : r.code === 0 ? "survived" : "killed";
+        return { ...m, status, ms: Date.now() - t };
+      });
+    };
+    const worker = async () => {
+      while (next < o.mutants.length) {
+        const m = o.mutants[next++];
+        if (!m) break;
+        const r = await one(m);
+        results.push(r);
+        o.onResult?.(r, results.length, o.mutants.length);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(jobs, o.mutants.length) }, worker));
+    results.sort((a, b) => a.id - b.id);
+    const counts: Record<Status, number> = { killed: 0, survived: 0, timeout: 0, skipped: 0 };
+    for (const r of results) counts[r.status]++;
+    return { command: o.command, baselineMs, generated: o.generated ?? o.mutants.length, results, counts };
+  } finally {
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+/* -------------------------------------------------------------- reporting */
+
+const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/** `file:line  [operator] change  │ line`: one mutant, for --list and the survivor table. */
+export function mutantLine(m: Mutant): string {
+  return `${`${m.file}:${String(m.line)}`.padEnd(32)} ${`[${m.operator}]`.padEnd(15)} ${m.change.padEnd(16)} │ ${cut(m.original.trim(), 100)}`;
+}
+
+/** Survivors first (where cases are missing), then the counts. */
+export function renderMutation(r: MutationReport): string {
+  const lines: string[] = [];
+  const survivors = r.results.filter((x) => x.status === "survived");
+  if (survivors.length) {
+    lines.push(`survived (${String(survivors.length)}): no test fails when this line changes`);
+    for (const s of survivors) lines.push(`  ${mutantLine(s)}`);
+    lines.push("");
+  }
+  const timeouts = r.results.filter((x) => x.status === "timeout");
+  if (timeouts.length) {
+    lines.push(`timed out (${String(timeouts.length)}): counted as killed`);
+    for (const s of timeouts) lines.push(`  ${mutantLine(s)}`);
+    lines.push("");
+  }
+  for (const s of r.results.filter((x) => x.status === "skipped")) lines.push(`skipped ${s.file}:${String(s.line)}: ${s.note ?? ""}`);
+  const c = r.counts;
+  const judged = c.killed + c.survived + c.timeout;
+  const score = judged ? Math.round(((c.killed + c.timeout) / judged) * 100) : 100;
+  const capped = r.generated > r.results.length ? ` (of ${String(r.generated)} generated)` : "";
+  lines.push(`${String(r.results.length)} mutants${capped}: ${String(c.killed)} killed, ${String(c.survived)} survived, ${String(c.timeout)} timed out, ${String(c.skipped)} skipped · score ${String(score)}% · baseline ${String(Math.round(r.baselineMs / 1000))}s`);
+  return lines.join("\n");
+}

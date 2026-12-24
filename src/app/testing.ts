@@ -2,7 +2,7 @@ import { silentNotifier } from "../adapters/system/index.ts";
 import type { Config, StartRequest } from "../core/define.ts";
 import type { SignalDef, TopicDef, WorkflowRef } from "../core/handles.ts";
 import { toJson, type Json } from "../core/json.ts";
-import type { AttentionItem } from "../core/model.ts";
+import type { AttentionItem, SessionRecord } from "../core/model.ts";
 import { ModelUnavailableError, type AgentRunner, type AgentSpec, type SessionStatus, type SessionUsage } from "../ports/runner.ts";
 import type { Exec, ExecResult, Logger } from "../ports/system.ts";
 import { transitionWitnesses } from "./coverage.ts";
@@ -61,14 +61,26 @@ export function scenario(rt: ReturnType<typeof testRuntime>, name: string, { tim
     answer(item: Pick<AttentionItem, "id">, body: unknown) {
       rt.engine.answer(item.id, body, name);
     },
-    agent(routineId: string, slot: string) {
+    /**
+     * The running session of the routine's current visit in a declared agent slot (its `slot` tag); failing that,
+     * one whose description contains the string, or that passes the predicate. A session its runner already
+     * ended (a FakeRunner the test ended) is not running, even before the engine has polled it.
+     */
+    agent(routineId: string, match: string | ((s: SessionRecord) => boolean)) {
+      const running = (s: SessionRecord) => {
+        const runner = rt.registry.runners.get(s.runner);
+        return !(runner instanceof FakeRunner && runner.sessions.get((s.ref as { id?: string } | null)?.id ?? "")?.status === "ended");
+      };
       return wait(() => {
         const visit = rt.store.routines.get(routineId)?.visit;
-        return rt.store.sessions.list({ routineId, open: true }).find((s) => s.visit === visit && s.tags["slot"] === slot);
-      }, `agent slot ${slot}`);
+        const open = rt.store.sessions.list({ routineId, open: true }).filter((s) => s.visit === visit && running(s));
+        if (typeof match === "function") return open.find(match);
+        return open.find((s) => s.tags["slot"] === match) ?? open.find((s) => s.description.includes(match));
+      }, typeof match === "string" ? `agent ${match}` : "agent");
     },
-    signal<T>(routineId: string, signal: SignalDef<T>, data: NoInfer<T>) {
-      rt.engine.signal(routineId, signal.name, toJson(data), name);
+    /** Send a signal as the agent would: a typed handle, or a name (a loop's per-round `plan-maker-1`), whose data the engine checks. */
+    signal<T>(routineId: string, signal: SignalDef<T> | string, data: NoInfer<T>) {
+      rt.engine.signal(routineId, typeof signal === "string" ? signal : signal.name, toJson(data), name);
     },
     /** Wait for a recorded edge, even if the target has already moved on. */
     transition(routineId: string, edge: { from: string; exit?: string; to: string; after?: number }) {
