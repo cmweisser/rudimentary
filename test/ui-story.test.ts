@@ -13,9 +13,9 @@ function visit(n: number, state: string, o: Partial<Visit> = {}): Visit {
 const session = (id: string, at: number, tags: Record<string, string> = {}): Session =>
   ({ id, routineId: "r", visit: 1, runner: "ais", description: `desc ${id}`, mode: "batch", status: "ended", exitCode: 0, attention: null, attentionAt: null, attachHint: null, startedAt: at, updatedAt: at, profile: "p", model: null, modelRequested: null, forkOf: null, resumes: null, tags, usage: null });
 
-const signal = (id: string, key: string, data: Json) => ({
-  id, key, kind: "event", topic: "routine.signal", spec: null, status: "resolved", progress: null, createdAt: 0, resolvedAt: 1,
-  result: { timedOut: false, value: { topic: "routine.signal", payload: { routineId: "r", name: "x", data } } },
+const signal = (id: string, key: string, data?: Json) => ({
+  id, key, kind: "event", topic: "routine.signal", spec: { where: { name: id } }, status: "resolved", progress: null, createdAt: 0, resolvedAt: 1,
+  result: { timedOut: false, value: { topic: "routine.signal", payload: { routineId: "r", name: id, ...(data === undefined ? {} : { data }) } } },
 });
 
 describe("the story view's derivations", () => {
@@ -49,7 +49,7 @@ describe("the story view's derivations", () => {
     ]);
   });
 
-  it("gives a turn's signal to the last session started after it, and a role from the tags", () => {
+  it("uses only explicit result links, even for an empty or null payload", () => {
     const v = visit(1, "loop", {
       sessions: [session("s1", 1, { role: "maker", round: "1" }), session("s2", 2, { role: "maker", round: "1" }), session("s3", 3, { role: "checker" })],
       journal: [
@@ -58,15 +58,22 @@ describe("the story view's derivations", () => {
         { key: "run/4:step:agent:maker again", result: "s2", at: 0 },
         { key: "run/6:step:agent:checker", result: "s3", at: 0 },
       ],
-      waits: [signal("w1", "run/2:wait:signal:maker-1", { summary: "did it" }), signal("w2", "run/5:wait:signal:checker-1", { verdict: "approve" })],
+      waits: [signal("w1", "run/2:wait:signal:maker-1", { findings: [] }), signal("w2", "run/5:wait:signal:checker-1")],
+      agentResults: [
+        { session: "s3", waitId: "w1", received: true },
+        { session: "s1", waitId: "w1", received: false },
+        { session: "s2", waitId: "w2", received: true },
+      ],
       documents: [{ routineId: "r", name: "critique", version: 1, createdAt: 0, sha256: "", state: "loop", visit: 1, meta: { session: "s3" } }],
     });
     const runs = agentRuns(v, null);
-    expect(runs.map((r) => [r.session.id, r.role, r.round, r.result])).toEqual([
-      ["s1", "maker", "1", null],
-      ["s2", "maker", "1", { summary: "did it" }],
-      ["s3", "checker", null, { verdict: "approve" }],
+    expect(runs.map((r) => [r.session.id, r.role, r.round, r.report])).toEqual([
+      ["s1", "maker", "1", { status: "missing" }],
+      ["s2", "maker", "1", { status: "received", signal: "w2", value: null }],
+      ["s3", "checker", null, { status: "received", signal: "w1", value: { findings: [] } }],
     ]);
+    delete v.agentResults;
+    expect(agentRuns(v, null).map((r) => r.report.status)).toEqual(["unknown", "unknown", "unknown"]);
     expect(runs[2]?.documents.map((d) => d.name)).toEqual(["critique"]);
   });
 

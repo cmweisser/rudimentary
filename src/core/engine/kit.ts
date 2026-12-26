@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import type { Changes } from "../changes.ts";
 import type { Uses } from "../define.ts";
-import { isRecord, toJson, type Json } from "../json.ts";
+import { isRecord, type Json } from "../json.ts";
 import type { RoutineControl, RoutineRecord } from "../model.ts";
 import { Invalid, NotFound, type Registry } from "../registry.ts";
 import type { Store } from "../../ports/store.ts";
@@ -59,15 +59,6 @@ export function prefix(r: RoutineRecord): string {
 export function poolNames(uses: Uses<unknown, unknown> | undefined, view: { input: unknown; data: unknown }): string[] {
   if (!uses) return [];
   return [...new Set(typeof uses === "function" ? uses(view) : uses)];
-}
-
-/** JSON schema for display (forms, `rudimentary show`); null for schemas zod cannot express. */
-export function jsonSchemaOf(schema: z.ZodType): Json {
-  try {
-    return toJson(z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }));
-  } catch {
-    return null;
-  }
 }
 
 export function specWhere(spec: Json): Json | undefined {

@@ -4,11 +4,13 @@ import { decisionMarkdown, decisionProblem, decisionSpec, type DecisionResponse 
 import { parseDuration, type Duration } from "../../duration.ts";
 import { field, isRecord, toJson, type Json } from "../../json.ts";
 import type { EventRecord } from "../../model.ts";
-import { jsonSchemaOf } from "../kit.ts";
+import { jsonSchemaOf } from "../../schema.ts";
+import { isTurnDecision, TURN_RESULT_PREFIX, TURN_SIGNAL, type TurnWaits } from "../../turn-result.ts";
+import { changed } from "../kit.ts";
 import type { ParkOptions, WaitRegistry } from "../waits.ts";
 import type { VisitEnv } from "./env.ts";
 
-export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
+export function makeWaits(env: VisitEnv, waits: WaitRegistry): TurnWaits {
   const { d, record, journal } = env;
   const timeoutAt = (t: Duration | undefined) => (t === undefined ? null : d.clock.now() + parseDuration(t));
   const timed = <T>(raw: Json) => raw as unknown as WaitResult<T>;
@@ -16,7 +18,46 @@ export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
     journal.throwIfAborted();
     return waits.park(env, journal.nextKey("wait", name), kind, spec, opts);
   };
+  const signalKey = (name: string) => {
+    journal.throwIfAborted();
+    return journal.nextKey("wait", `signal:${name}`);
+  };
+  const receiveSignal = async <T>(key: string, name: string, schema?: z.ZodType<T>, timeout?: Duration): Promise<WaitResult<T>> => {
+    const spec = toJson({
+      topic: "routine.signal",
+      where: { routineId: record.id, name },
+      ...(schema ? { validated: true, schema: jsonSchemaOf(schema) } : {}),
+    });
+    const raw = timed<EventRecord>(await waits.park(env, key, "event", spec, {
+      topic: "routine.signal",
+      dueAt: timeoutAt(timeout),
+      ...(schema ? { validator: schema } : {}),
+    }));
+    if (raw.timedOut) return raw;
+    const payload = raw.value.payload;
+    const data = isRecord(payload) ? (payload["data"] ?? null) : null;
+    return { timedOut: false, value: schema ? schema.parse(data) : (data as T) };
+  };
   return {
+    [TURN_SIGNAL]: <T>(signal: SignalDef<T>) => {
+      const waitKey = signalKey(signal.name);
+      // Metadata, not a workflow operation: keep the existing replay sequence intact.
+      const key = (session: string) => `${TURN_RESULT_PREFIX}${waitKey}/${session}`;
+      const recorded = (session: string) => {
+        const result = d.store.journal.get(record.id, record.visit, key(session))?.result;
+        return isRecord(result) && isTurnDecision(result["decision"]) ? result["decision"] : undefined;
+      };
+      return {
+        result: receiveSignal(waitKey, signal.name, signal.schema),
+        recorded,
+        record: (session, decision) => {
+          journal.throwIfAborted();
+          if (recorded(session) === decision) return;
+          d.store.journal.put({ routineId: record.id, visit: record.visit, key: key(session), result: { session, waitKey, decision }, at: d.clock.now() });
+          changed(d, record.id);
+        },
+      };
+    },
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- implements both overloads, calls neither
     event: async <P>(ref: string | TopicDef<P, unknown>, options: { where?: unknown; timeout?: Duration; after?: number } = {}) => {
       const topic = refName(ref);
@@ -29,22 +70,7 @@ export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
     signal: async <T>(ref: string | SignalDef<T>, options: { timeout?: Duration; schema?: z.ZodType<T> } = {}): Promise<WaitResult<T>> => {
       const name = refName(ref);
       const schema = typeof ref === "string" ? options.schema : ref.schema;
-      const spec = toJson({
-        topic: "routine.signal",
-        where: { routineId: record.id, name },
-        ...(schema ? { validated: true, schema: jsonSchemaOf(schema) } : {}),
-      });
-      const raw = timed<EventRecord>(
-        await park("event", `signal:${name}`, spec, {
-          topic: "routine.signal",
-          dueAt: timeoutAt(options.timeout),
-          ...(schema ? { validator: schema } : {}),
-        }),
-      );
-      if (raw.timedOut) return raw;
-      const payload = raw.value.payload;
-      const data = isRecord(payload) ? (payload["data"] ?? null) : null;
-      return { timedOut: false, value: schema ? schema.parse(data) : (data as T) };
+      return receiveSignal(signalKey(name), name, schema, options.timeout);
     },
     sleep: async (duration) => {
       await park("timer", "sleep", null, { dueAt: d.clock.now() + parseDuration(duration) });

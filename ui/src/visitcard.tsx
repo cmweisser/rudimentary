@@ -75,10 +75,10 @@ function summaryOf(v: Json | undefined): string | null {
 }
 
 function Agent({ a }: { a: AgentRun }) {
-  const r = asRecord(a.result ?? undefined);
-  const summary = summaryOf(r ?? undefined);
-  const rest = r ? Object.fromEntries(Object.entries(r).filter(([k]) => k !== "summary")) : null;
-  const verdict = verdictOf(r ?? undefined);
+  const { report } = a;
+  const result = report.status === "received" ? report.value : undefined;
+  const summary = summaryOf(result);
+  const verdict = verdictOf(result);
   const s = a.session;
   return (
     <li className="story-agent">
@@ -86,10 +86,10 @@ function Agent({ a }: { a: AgentRun }) {
         <strong>{a.role}</strong>
         {a.round && <span className="text-xs text-muted">round {a.round}</span>}
         {verdict && <span className="value-chip">{verdict}</span>}
-        {s.status !== "ended" && <Badge status={s.status} />}
-        {s.status === "ended" && a.result === null && (
-          <span className="text-xs text-warn">{s.exitCode !== null && s.exitCode !== 0 ? `exited ${String(s.exitCode)} ` : ""}without a result</span>
-        )}
+        <Badge status={s.status} />
+        {s.status === "ended" && s.exitCode !== null && s.exitCode !== 0 && <span className="text-xs text-warn">exited {s.exitCode}</span>}
+        {report.status === "missing" && <span className="text-xs text-warn">No report received</span>}
+        {report.status === "received" && <OpenButton what={{ kind: "report", signal: report.signal, value: report.value }} label="Report received" />}
         <span className="flex-1" />
         <OpenButton what={{ kind: "session", id: s.id, tab: "transcript" }} label="transcript" />
         <OpenButton what={{ kind: "session", id: s.id, tab: "prompt" }} label="prompt" />
@@ -102,12 +102,6 @@ function Agent({ a }: { a: AgentRun }) {
         <div className="text-sm">
           <Value v={summary} />
         </div>
-      )}
-      {rest && Object.keys(rest).length > (verdict ? 1 : 0) && (
-        <details className="text-sm">
-          <summary className="cursor-pointer text-xs text-muted">all it sent back</summary>
-          <Fields data={rest} depth={1} />
-        </details>
       )}
       {a.documents.length > 0 && (
         <div className="flex flex-wrap gap-1 text-xs">

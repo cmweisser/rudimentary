@@ -40,6 +40,7 @@ export function Modal({ title, onClose, children, wide = true }: { title: ReactN
 
 export type Inspect =
   | { kind: "artifact"; name: string; version: number }
+  | { kind: "report"; signal: string; value: Json }
   | { kind: "session"; id: string; tab?: "prompt" | "transcript" }
   | { kind: "move"; from: string; to: string; visit?: number | undefined };
 
@@ -64,6 +65,11 @@ export function InspectProvider({ routineId, sessions, stateTitle, children }: {
           <ArtifactView routineId={routineId} name={shown.name} version={shown.version} />
         </Modal>
       )}
+      {shown?.kind === "report" && (
+        <Modal title={`Report · ${shown.signal}`} onClose={close}>
+          <div className="p-4"><JsonCode value={shown.value} /></div>
+        </Modal>
+      )}
       {shown?.kind === "session" && (
         <SessionModal session={sessions.find((s) => s.id === shown.id)} id={shown.id} tab={shown.tab ?? "prompt"} onClose={close} open={setShown} />
       )}
@@ -85,7 +91,7 @@ export function OpenButton({ what, label }: { what: Inspect; label: string }) {
   const c = useInspect();
   if (!c) return null;
   return (
-    <button className="ghost !px-1.5 !py-0 text-xs" onClick={() => c.open(what)}>
+    <button className={what.kind === "report" ? "linkish text-xs" : "ghost !px-1.5 !py-0 text-xs"} onClick={() => c.open(what)}>
       {label}
     </button>
   );
