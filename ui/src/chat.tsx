@@ -297,15 +297,25 @@ function NewChat({ choices, initial, compact = false, onStarted }: { choices: Ch
   );
 }
 
+const CHAT_TABS = { active: "Active", closed: "Closed" } as const;
+type ChatTab = keyof typeof CHAT_TABS;
+const ACTIVE_CHAT_LIMIT = 500;
+
 /** The Chat page: a new chat (with the context it was opened with), the chats, and the asks from before chat. */
 export function ChatPage() {
   const choices = useChatChoices();
   const newChat = useRef<HTMLDivElement>(null);
   const [creating, setCreating] = useState(false);
+  const [tab, setTab] = useState<ChatTab>("active");
   const [filter, setFilter] = useState("");
   const [initial, setInitial] = useState<AskContext>(contextFromUrl);
-  const list = useLive<Routine[]>(`/api/routines?workflow=${CHAT}&limit=50${spaceParam("&")}`);
-  const asks = useLive<Routine[]>(`/api/routines?workflow=${ASK}&limit=50${spaceParam("&")}`);
+  const scope = spaceParam("&");
+  // Filter on the server before applying a limit, so closed chats never crowd out active ones.
+  const active = useLive<Routine[]>(`/api/routines?workflow=${CHAT}&status=active,failed&limit=${String(ACTIVE_CHAT_LIMIT)}${scope}`);
+  const closed = useLive<Routine[]>(`/api/routines?workflow=${CHAT}&status=done,cancelled&limit=50${scope}`);
+  const asks = useLive<Routine[]>(`/api/routines?workflow=${ASK}&limit=50${scope}`);
+  const list = tab === "active" ? active : closed;
+  const activeCount = active.data?.length;
   useEffect(() => {
     const follow = () => setInitial(contextFromUrl());
     addEventListener("hashchange", follow);
@@ -339,28 +349,50 @@ export function ChatPage() {
         </Card>
       )}
       {form}
-      <Card title="Recent chats" right={recent.length > 0 && <input className="chat-filter" type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by title or space" aria-label="Filter recent chats" />}>
-        {list.error && <p className="error pad">{list.error}</p>}
-        {!list.data && !list.error && <p className="muted pad">Loading chats…</p>}
-        {list.data && shown.length === 0 && <p className="muted pad">{recent.length ? "No recent chats match." : "No chats yet."}</p>}
-        <ul className="plain">
-          {shown.map((r) => {
-            const n = messagesOf(r.data).length;
-            return (
-              <li key={r.id}>
-                <a href={to(`/chat/${r.id}`)} className="chat-list-row">
-                  <Icon name="msg" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium [overflow-wrap:anywhere]">{r.title}</span>
-                    <span className="block text-xs text-muted">{r.space ? `${r.space} · ` : ""}{n > 1 ? `${String(n)} messages · ` : ""}{ago(r.updatedAt)}</span>
-                  </span>
-                  <Badge status={chatStatus(r)} />
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
+      <section className="card" aria-label="Chat list">
+        <header>
+          <div className="seg" role="tablist" aria-label="Chat status" onKeyDown={(e) => {
+            const next = e.key === "Home" ? "active" : e.key === "End" ? "closed"
+              : e.key === "ArrowLeft" || e.key === "ArrowRight" ? (tab === "active" ? "closed" : "active") : null;
+            if (!next) return;
+            e.preventDefault();
+            setTab(next);
+            e.currentTarget.querySelector<HTMLButtonElement>(`#chat-tab-${next}`)?.focus();
+          }}>
+            {(["active", "closed"] as const).map((id) => (
+              <button key={id} id={`chat-tab-${id}`} type="button" role="tab" aria-selected={tab === id}
+                aria-controls="chat-list-panel" tabIndex={tab === id ? 0 : -1} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+                {CHAT_TABS[id]} {id === "active" && activeCount !== undefined && (
+                  <span className="seg-n">{activeCount >= ACTIVE_CHAT_LIMIT ? `${String(activeCount)}+` : activeCount}</span>
+                )}
+              </button>
+            ))}
+          </div>
+          <input className="chat-filter" type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by title or space" aria-label="Filter chats" />
+        </header>
+        <div id="chat-list-panel" role="tabpanel" aria-labelledby={`chat-tab-${tab}`} tabIndex={0}>
+          {list.error && <p className="error pad">{list.error}</p>}
+          {!list.data && !list.error && <p className="muted pad">Loading chats…</p>}
+          {list.data && shown.length === 0 && <p className="muted pad">No {tab} chats{recent.length ? " match your filter" : ""}.</p>}
+          <ul className="plain">
+            {shown.map((r) => {
+              const n = messagesOf(r.data).length;
+              return (
+                <li key={r.id}>
+                  <a href={to(`/chat/${r.id}`)} className="chat-list-row">
+                    <Icon name="msg" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium [overflow-wrap:anywhere]">{r.title}</span>
+                      <span className="block text-xs text-muted">{r.space ? `${r.space} · ` : ""}{n > 1 ? `${String(n)} messages · ` : ""}{ago(r.updatedAt)}</span>
+                    </span>
+                    {tab === "active" && <Badge status={chatStatus(r)} />}
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </section>
       {creating && choices && (
         <Modal title="New chat" wide={false} onClose={() => setCreating(false)}>
           <NewChat choices={choices} initial={initial} compact onStarted={() => setCreating(false)} />

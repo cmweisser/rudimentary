@@ -18,6 +18,11 @@ turn (one headless run) ─replied/stopped/failed─► idle ─message─► tu
                                                     └─closed─► done
 ```
 
+The dashboard opens the chat list on **Active**, with a count of open chats
+(including any marked failed), most recently updated first. **Closed** shows
+recent finished and cancelled chats. The title and space filter applies to
+whichever tab is selected.
+
 ## One turn per message
 
 Each message is `ais run … --headless`: the first starts the conversation,
