@@ -412,7 +412,7 @@ says (cases with a world), and `merge` needs a case where GitHub refuses.
 
 ```
 rudimentary mutate --files PATH|GLOB… [--jobs N] [--max N] [--timeout 10m] [--list] [--json]
-                   [--fail-on-survivors] [--work DIR] -- TEST COMMAND…
+                   [--fail-on-survivors] [--all-tests] [--work DIR] -- TEST COMMAND…
 ```
 
 Plants one-line bugs in the files and runs the test command against each, in
@@ -444,6 +444,18 @@ all of them; `--json` is for scripts. Exit 0 unless the unmutated run fails
 (or `--fail-on-survivors` and one survived): it is a report, run it when you
 change a workflow, not on every commit. Point the test command at the suite
 of the workflow you mutate, so each mutant costs seconds.
+
+A mutant runs only the suite tests that can notice it. The unmutated run
+records, with V8's coverage, which lines each `workflowSuite` test runs; a
+mutant then runs the tests that ran its line, and stops at the first that
+fails. A test that never reaches a line behaves the same with it changed,
+and one failure is enough to kill a mutant, so the verdicts are those of
+running every test. A line that ran while no test was running (when the
+module loaded) runs every test. Tests that are not a `workflowSuite`'s
+(stories, plain tests) always run. `--all-tests` turns selection off, for
+when a verdict looks wrong; the report says when selection was off and why
+(say, two suite tests ran at once). Mutants run half the cores at a time
+(at most 6) unless `--jobs` says otherwise.
 
 
 ## What a good suite looks like

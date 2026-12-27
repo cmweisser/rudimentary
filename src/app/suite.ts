@@ -3,6 +3,7 @@ import type { Json } from "../core/json.ts";
 import type { ExecResult } from "../ports/system.ts";
 import { exitCoverage, type TransitionWitness } from "./coverage.ts";
 import { exploreState, formatReport, type ExploreOptions, type PathResult, type StateReport } from "./explore.ts";
+import { mutantAware } from "./mutant-run.ts";
 
 /**
  * Workflow suites (`rudimentary/testing/contracts`): one test per state, built from the contract explorer, a
@@ -291,7 +292,8 @@ export function workflowSuite(workflow: unknown, s: SuiteSpec = {}): WorkflowSui
         const skip = w.skip?.[state];
         out.push(skip !== undefined ? { name: `${flow.name} · ${state}`, skip, run: () => Promise.resolve() } : { name: `${flow.name} · ${state}`, run: (log) => runState(state, log ?? (() => undefined)) });
       }
-      return out;
+      // Under `rudimentary mutate`: coverage per test, and only the tests that run a mutated line (see mutant-run.ts).
+      return out.map((t) => ({ ...t, run: mutantAware(t.name, t.run) }));
     },
   };
 }

@@ -59,12 +59,14 @@ usage:
       DIR/<workflow>.suite.ts, a suite skeleton with every gap as a TODO
       (existing files are kept)
   rudimentary mutate --files PATH|GLOB… [--jobs N] [--max N] [--timeout 10m] [--list] [--json]
-                     [--fail-on-survivors] [--work DIR] -- TEST COMMAND…
+                     [--fail-on-survivors] [--all-tests] [--work DIR] -- TEST COMMAND…
       plant one-line bugs in the files (comparisons, && and ||, negations,
       early returns, exit names) and run the test command on a copy of the
-      project per mutant; survivors are lines no test pins down. --list only
-      prints the mutants. Exit 0 unless the unmutated run fails (or
-      --fail-on-survivors and one survived)
+      project per mutant; survivors are lines no test pins down. A mutant
+      runs only the workflowSuite tests that ran its line unmutated, up to
+      the first that fails (--all-tests: every test); --jobs defaults to
+      half the cores, at most 6. --list only prints the mutants. Exit 0
+      unless the unmutated run fails (or --fail-on-survivors and one survived)
   rudimentary inspect WHAT …
       read-only views for agents: routines, visits, transcripts, workflows,
       attention, source; see rudimentary inspect --help
@@ -272,10 +274,11 @@ async function mutate(args: string[]): Promise<number> {
       list: { type: "boolean" },
       json: { type: "boolean" },
       "fail-on-survivors": { type: "boolean" },
+      "all-tests": { type: "boolean" },
       work: { type: "string" },
     },
   });
-  const usage = "usage: rudimentary mutate --files PATH|GLOB… [--jobs N] [--max N] [--timeout 10m] [--list] [--json] [--fail-on-survivors] [--work DIR] -- TEST COMMAND…";
+  const usage = "usage: rudimentary mutate --files PATH|GLOB… [--jobs N] [--max N] [--timeout 10m] [--list] [--json] [--fail-on-survivors] [--all-tests] [--work DIR] -- TEST COMMAND…";
   // A shell-expanded glob arrives as one --files and then positionals: they are files too.
   const patterns = [...(values.files ?? []), ...positionals];
   if (!patterns.length) throw new Error(usage);
@@ -302,6 +305,7 @@ async function mutate(args: string[]): Promise<number> {
     command,
     generated: all.length,
     ...(values.jobs ? { jobs: count(values.jobs, "jobs") ?? 2 } : {}),
+    ...(values["all-tests"] ? { select: false } : {}),
     ...(values.timeout ? { timeoutMs: duration(values.timeout) } : {}),
     ...(values.work ? { workDir: resolve(values.work) } : {}),
     onResult: (r, done, total) => {

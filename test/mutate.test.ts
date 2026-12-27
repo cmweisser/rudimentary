@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { applyMutant, copyProject, expandFiles, generate, maskLine, mutantsOf, renderMutation, runMutants, spread } from "../src/app/mutate.ts";
+import { applyMutant, copyProject, defaultJobs, expandFiles, generate, linesRun, maskLine, mutantsOf, renderMutation, runMutants, spread } from "../src/app/mutate.ts";
 
 const mask = (line: string) => maskLine(line, { block: false, template: false });
 const changes = (src: string) => mutantsOf("f.ts", src).map((m) => `${String(m.line)} ${m.operator} ${m.change}`);
@@ -170,4 +170,93 @@ describe("a mutation run", () => {
     const report = await runMutants({ root, mutants, command: [process.execPath, "check.mjs"], timeoutMs: 1500 });
     expect(report.counts.timeout).toBe(1);
   }, 30_000);
+});
+
+describe("lines a test ran, from V8's block coverage", () => {
+  const src = ["function f(x) {", "  if (x > 1) {", '    return "big";', "  }", '  return "small";', "}", "f(0);", ""].join("\n");
+  const at = (text: string) => src.indexOf(text);
+
+  it("takes the innermost range for each character, and blank characters for nothing", () => {
+    // f ran once and the `{ return "big"; }` block never did: what V8 reports for f(0).
+    const functions = [{ ranges: [{ startOffset: at("function"), endOffset: at("f(0)") - 1, count: 1 }, { startOffset: at("{\n    return"), endOffset: at("  return \"small"), count: 0 }] }];
+    expect([...linesRun(src, functions)].sort()).toEqual([1, 2, 5, 6]);
+  });
+
+  it("finds nothing when nothing ran", () => {
+    expect(linesRun(src, [{ ranges: [{ startOffset: 0, endOffset: src.length, count: 0 }] }]).size).toBe(0);
+  });
+});
+
+describe("test selection by coverage", () => {
+  const mutantRun = join(import.meta.dirname, "..", "src", "app", "mutant-run.ts");
+  // Two functions, each pinned down by its own test; LIMIT is computed when the module loads, before any test.
+  const lib = [
+    "export const LIMIT = 2 > 1 ? 10 : 5;",
+    "export function high(n) {",
+    "  return n >= LIMIT;",
+    "}",
+    "export function low(n) {",
+    "  return n < 0;",
+    "}",
+    "",
+  ].join("\n");
+  // A tiny test runner: each test goes through mutantAware, as workflowSuite's do; RAN_LOG records what really ran.
+  const check = [
+    `import { mutantAware } from ${JSON.stringify(mutantRun)};`,
+    'import { appendFileSync } from "node:fs";',
+    'import { high, low } from "./lib.mjs";',
+    "const tests = [",
+    '  ["high", async () => { if (!high(10) || high(9)) throw new Error("high"); }],',
+    '  ["low", async () => { if (!low(-1) || low(0)) throw new Error("low"); }],',
+    '  ["both", async () => { if (high(-1) !== low(10)) throw new Error("both"); }],',
+    "];",
+    "let failed = false;",
+    "for (const [name, run] of tests) {",
+    "  try {",
+    "    await mutantAware(name, async () => { if (process.env.RAN_LOG) appendFileSync(process.env.RAN_LOG, `${process.env.RUDIMENTARY_MUTANT} ${name}\\n`); await run(); })();",
+    "  } catch { failed = true; }",
+    "}",
+    "process.exit(failed ? 1 : 0);",
+    "",
+  ].join("\n");
+
+  it("runs only the tests that reach a mutant's line, stops at the first failure, and judges as running them all would", async () => {
+    const root = project({ "lib.mjs": lib, "check.mjs": check });
+    const log = join(root, "..", `${String(process.pid)}-ran.log`);
+    roots.push(log);
+    const mutants = await generate(["lib.mjs"], root);
+    expect(mutants.map((m) => `${String(m.line)} ${m.change}`)).toEqual(["1 > → >=", "3 >= → >", "6 < → <="]);
+    process.env["RAN_LOG"] = log;
+    try {
+      const picked = await runMutants({ root, mutants, command: [process.execPath, "check.mjs"], timeoutMs: 30_000 });
+      const all = await runMutants({ root, mutants, command: [process.execPath, "check.mjs"], timeoutMs: 30_000, select: false });
+      expect(picked.selection).toBe("coverage");
+      expect(all.selection).toEqual({ off: "--all-tests" });
+      expect(picked.results.map((r) => r.status)).toEqual(all.results.map((r) => r.status));
+      expect(picked.results.map((r) => r.status)).toEqual(["survived", "killed", "killed"]);
+      // Line 1 ran when the module loaded: every test. Lines 3 and 6: the tests that call high, and low.
+      expect(picked.results.map((r) => r.tests ?? "all")).toEqual(["all", ["high", "both"], ["low", "both"]]);
+      const ran = readFileSync(log, "utf8").split("\n").filter((l) => /^\d/.test(l));
+      // Picked: line 3's mutant fails "high" and stops there; line 6's fails "low" and stops there. All: every test.
+      const [, three, six] = mutants;
+      const byMutant = (m: typeof three) => ran.filter((l) => l.startsWith(`${String(m?.id)} `)).map((l) => l.split(" ")[1]);
+      expect(byMutant(three)).toEqual(["high", "high", "low", "both"]);
+      expect(byMutant(six)).toEqual(["low", "high", "low", "both"]);
+    } finally {
+      delete process.env["RAN_LOG"];
+    }
+  }, 60_000);
+
+  it("runs every test when no suite test recorded its coverage", async () => {
+    const root = project({ "src/grade.mjs": "export const g = (n) => n >= 10;\n", "check.mjs": 'import { g } from "./src/grade.mjs";\nif (!g(10)) process.exit(1);\n' });
+    const mutants = await generate(["src/grade.mjs"], root);
+    const report = await runMutants({ root, mutants, command: [process.execPath, "check.mjs"], timeoutMs: 30_000 });
+    expect(report.selection).toEqual({ off: "no workflowSuite test recorded its coverage" });
+    expect(report.results[0]?.tests).toBeUndefined();
+    expect(renderMutation(report)).toContain("every mutant ran every test: no workflowSuite test recorded its coverage");
+  }, 30_000);
+
+  it("defaults to half the cores, at most 6", () => {
+    expect([1, 2, 4, 12, 32].map((n) => defaultJobs(n))).toEqual([1, 1, 2, 6, 6]);
+  });
 });

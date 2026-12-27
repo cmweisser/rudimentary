@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { cp, glob, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { MUTATE_ENV, TESTS_INDEX, UNUSABLE_MARK } from "./mutant-run.ts";
 
 /**
  * `rudimentary mutate`: mutation testing for workflow code. It plants one-line bugs (a flipped comparison, a
@@ -266,6 +268,107 @@ export async function generate(files: string[], root: string): Promise<Mutant[]>
   return out;
 }
 
+/* --------------------------------------------------------- test coverage */
+
+/** A V8 coverage range: `count` is how often the code in [startOffset, endOffset) ran. */
+interface V8Range {
+  startOffset: number;
+  endOffset: number;
+  count: number;
+}
+interface V8Script {
+  url: string;
+  functions: { ranges: V8Range[] }[];
+}
+
+/**
+ * The 1-based lines of `source` that ran, by V8's block coverage of one script. A range nested in another says
+ * more than it (V8 lists them outer first), so they are painted outermost first; a line ran when any of its
+ * non-blank characters did. Type stripping blanks types in place, so offsets in a .ts file's script are the file's.
+ */
+export function linesRun(source: string, functions: V8Script["functions"]): Set<number> {
+  const counts = new Uint32Array(source.length);
+  const ranges = functions.flatMap((f) => f.ranges).map((r, i) => ({ ...r, i }));
+  ranges.sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset || a.i - b.i);
+  for (const r of ranges) counts.fill(r.count, Math.max(0, r.startOffset), Math.min(source.length, r.endOffset));
+  const out = new Set<number>();
+  let line = 1;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source.charCodeAt(i);
+    if (ch === 10) line++;
+    else if (ch !== 32 && ch !== 9 && ch !== 13 && (counts[i] ?? 0) > 0) out.add(line);
+  }
+  return out;
+}
+
+/** Which lines of the mutated files each test ran on the unmutated copy, and which ran outside any test. */
+export interface TestCoverage {
+  /** Test name → file (relative, as mutants name it) → lines. */
+  tests: Map<string, Map<string, Set<number>>>;
+  /** Lines that ran while no test was running: loading the modules, between tests, other processes. */
+  outside: Map<string, Set<number>>;
+}
+
+/**
+ * Reads the coverage `mutantAware` tests left in `dir` after a run in `copy` (see mutant-run.ts); `off`, with why,
+ * when there is none to select by: no suite test recorded any, or two ran at once.
+ */
+export async function readTestCoverage(dir: string, copy: string, files: string[]): Promise<TestCoverage | { off: string }> {
+  const names = await readdir(dir).catch(() => [] as string[]);
+  if (names.includes(UNUSABLE_MARK)) return { off: (await readFile(join(dir, UNUSABLE_MARK), "utf8")).trim() };
+  if (!names.includes(TESTS_INDEX)) return { off: "no workflowSuite test recorded its coverage" };
+  const index = (await readFile(join(dir, TESTS_INDEX), "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l) as { name: string; file: string });
+  const roots = [copy, await realpath(copy)];
+  const sources = new Map<string, string>();
+  for (const f of files) sources.set(f, await readFile(join(copy, f), "utf8"));
+  const fileOf = (url: string): string | undefined => {
+    if (!url.startsWith("file:")) return undefined;
+    const path = fileURLToPath(url);
+    for (const r of roots) {
+      const rel = relative(r, path).split(sep).join("/");
+      if (sources.has(rel)) return rel;
+    }
+    return undefined;
+  };
+  const read = async (path: string): Promise<Map<string, Set<number>>> => {
+    const out = new Map<string, Set<number>>();
+    const { result } = JSON.parse(await readFile(path, "utf8")) as { result: V8Script[] };
+    for (const script of result) {
+      const f = fileOf(script.url);
+      const source = f === undefined ? undefined : sources.get(f);
+      if (f === undefined || source === undefined) continue;
+      const lines = out.get(f) ?? new Set<number>();
+      for (const l of linesRun(source, script.functions)) lines.add(l);
+      out.set(f, lines);
+    }
+    return out;
+  };
+  const merge = (into: Map<string, Set<number>>, from: Map<string, Set<number>>) => {
+    for (const [f, lines] of from) {
+      const have = into.get(f) ?? new Set<number>();
+      for (const l of lines) have.add(l);
+      into.set(f, have);
+    }
+  };
+  const tests = new Map<string, Map<string, Set<number>>>();
+  const claimed = new Set<string>();
+  for (const { name, file } of index) {
+    claimed.add(resolve(file));
+    const into = tests.get(name) ?? new Map<string, Set<number>>();
+    merge(into, await read(file));
+    tests.set(name, into);
+  }
+  const outside = new Map<string, Set<number>>();
+  for (const n of names) if (n.endsWith(".json") && !claimed.has(resolve(dir, n))) merge(outside, await read(join(dir, n)));
+  return { tests, outside };
+}
+
+/** The tests a mutant must run: those that ran its line. Null when every test must, because it ran outside them. */
+export function testsFor(c: TestCoverage, m: Mutant): string[] | null {
+  if (c.outside.get(m.file)?.has(m.line)) return null;
+  return [...c.tests].filter(([, files]) => files.get(m.file)?.has(m.line)).map(([name]) => name);
+}
+
 /* ----------------------------------------------------------------- runner */
 
 export type Status = "killed" | "survived" | "timeout" | "skipped";
@@ -273,6 +376,8 @@ export type Status = "killed" | "survived" | "timeout" | "skipped";
 export interface MutantResult extends Mutant {
   status: Status;
   ms: number;
+  /** The tests it ran, picked by coverage; absent when it ran them all. */
+  tests?: string[];
   /** Why it was skipped. */
   note?: string;
 }
@@ -284,6 +389,8 @@ export interface MutationReport {
   generated: number;
   results: MutantResult[];
   counts: Record<Status, number>;
+  /** How each mutant's tests were picked: by the coverage of the unmutated run, or all of them (and why). */
+  selection: "coverage" | { off: string };
 }
 
 export interface RunOptions {
@@ -293,6 +400,8 @@ export interface RunOptions {
   command: string[];
   jobs?: number;
   timeoutMs?: number;
+  /** Run each mutant's command with only the suite tests that ran its line (default true); see mutant-run.ts. */
+  select?: boolean;
   /** Where the copies go; default the system's temp directory. */
   workDir?: string;
   onResult?: (r: MutantResult, done: number, total: number) => void;
@@ -410,14 +519,25 @@ async function inCopy<T>(root: string, work: string, prefix: string, fn: (dir: s
   }
 }
 
+/** Default `jobs`: half the cores, at most 6. Each job is a test process; mutate is not meant to take the machine. */
+export function defaultJobs(cores = availableParallelism()): number {
+  return Math.max(1, Math.min(6, Math.floor(cores / 2)));
+}
+
 /**
  * Runs the command once on an unmutated copy (it must pass: a failing baseline makes every mutant look killed),
  * then once per mutant, `jobs` at a time, each in its own fresh copy.
+ *
+ * The unmutated run records which lines each workflowSuite test runs (mutant-run.ts). A mutant then runs only the
+ * tests that ran its line, and stops at its first failing test: a test that never reaches a line behaves the same
+ * with it changed, and one failure kills a mutant, so the verdicts are those of running everything. A line that
+ * also ran outside any test (when the module loaded) runs every test, up to the first failure. `select: false`
+ * runs every test of every mutant.
  */
 export async function runMutants(o: RunOptions): Promise<MutationReport> {
   const root = resolve(o.root);
   const timeoutMs = o.timeoutMs ?? 10 * 60_000;
-  const jobs = Math.max(1, o.jobs ?? 2);
+  const jobs = Math.max(1, o.jobs ?? defaultJobs());
   const work = await mkdtemp(join(o.workDir ?? tmpdir(), "rudimentary-mutate-"));
   // Interrupted (Ctrl-C, a kill): the test commands run detached in their own process groups, so they would outlive
   // this process, and the copies would stay. Kill them, remove the copies, and exit as interrupted.
@@ -430,7 +550,18 @@ export async function runMutants(o: RunOptions): Promise<MutationReport> {
   process.once("SIGTERM", interrupted);
   try {
     const started = Date.now();
-    const base = await inCopy(root, work, "baseline-", (dir) => runCommand(o.command, dir, timeoutMs));
+    const coverageDir = join(work, "coverage");
+    await mkdir(coverageDir);
+    const files = [...new Set(o.mutants.map((m) => m.file))];
+    const coverageEnv = { ...process.env, NODE_V8_COVERAGE: coverageDir, [MUTATE_ENV.coverage]: coverageDir };
+    let coverage: TestCoverage | { off: string } = { off: "--all-tests" };
+    const base = await inCopy(root, work, "baseline-", async (dir) => {
+      if (o.select === false) return runCommand(o.command, dir, timeoutMs);
+      const r = await runCommand(o.command, dir, timeoutMs, coverageEnv);
+      if (r.code === 0 && !r.timedOut) coverage = await readTestCoverage(coverageDir, dir, files);
+      return r;
+    });
+    await rm(coverageDir, { recursive: true, force: true });
     if (base.timedOut || base.code !== 0) {
       throw new Error(`the test command ${base.timedOut ? "timed out" : `fails (exit ${String(base.code)})`} on an unmutated copy of ${root}; fix it first (a copy lives in ${o.workDir ?? tmpdir()}: relative paths out of the project break there; --work picks another place)\n${base.output.trim()}`);
     }
@@ -446,9 +577,12 @@ export async function runMutants(o: RunOptions): Promise<MutationReport> {
         } catch (e) {
           return { ...m, status: "skipped" as const, ms: Date.now() - t, note: e instanceof Error ? e.message : String(e) };
         }
-        const r = await runCommand(o.command, dir, timeoutMs, { ...process.env, RUDIMENTARY_MUTANT: String(m.id) });
+        const tests = "off" in coverage ? null : testsFor(coverage, m);
+        const pick = o.select === false ? {} : { [MUTATE_ENV.tests]: tests ? JSON.stringify(tests) : "*" };
+        const env = { ...process.env, [MUTATE_ENV.mutant]: String(m.id), ...pick };
+        const r = await runCommand(o.command, dir, timeoutMs, env);
         const status: Status = r.timedOut ? "timeout" : r.code === 0 ? "survived" : "killed";
-        return { ...m, status, ms: Date.now() - t };
+        return { ...m, status, ms: Date.now() - t, ...(tests ? { tests } : {}) };
       });
     };
     const worker = async () => {
@@ -464,7 +598,8 @@ export async function runMutants(o: RunOptions): Promise<MutationReport> {
     results.sort((a, b) => a.id - b.id);
     const counts: Record<Status, number> = { killed: 0, survived: 0, timeout: 0, skipped: 0 };
     for (const r of results) counts[r.status]++;
-    return { command: o.command, baselineMs, generated: o.generated ?? o.mutants.length, results, counts };
+    const selection = "off" in coverage ? coverage : "coverage";
+    return { command: o.command, baselineMs, generated: o.generated ?? o.mutants.length, results, counts, selection };
   } finally {
     process.off("SIGINT", interrupted);
     process.off("SIGTERM", interrupted);
@@ -502,5 +637,6 @@ export function renderMutation(r: MutationReport): string {
   const score = judged ? Math.round(((c.killed + c.timeout) / judged) * 100) : 100;
   const capped = r.generated > r.results.length ? ` (of ${String(r.generated)} generated)` : "";
   lines.push(`${String(r.results.length)} mutants${capped}: ${String(c.killed)} killed, ${String(c.survived)} survived, ${String(c.timeout)} timed out, ${String(c.skipped)} skipped · score ${String(score)}% · baseline ${String(Math.round(r.baselineMs / 1000))}s`);
+  if (typeof r.selection !== "string") lines.push(`every mutant ran every test: ${r.selection.off}`);
   return lines.join("\n");
 }
