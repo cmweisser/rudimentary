@@ -35,6 +35,7 @@ export interface AgentManifest {
   does: string | null;
   /** Whose conversation it continues: it runs on that one's harness. */
   continues: string | null;
+  output?: { signal: string; outputSchema: Json };
 }
 
 /** A state's contract as data (`StateManifest` in src/core/define.ts), with JSON Schemas instead of zod. */

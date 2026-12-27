@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { agentManifest, emitNames, type AnyWorkflow } from "./define.ts";
+import { isRecord } from "./json.ts";
 import type { HistoryEntry, RoutineRecord } from "./model.ts";
+import { isTurnDecision, TURN_RESULT_PREFIX } from "./turn-result.ts";
 import type { RecordedVisit } from "./contractdiff.ts";
 import { agentsSeen, type AgentsSeen } from "./agentsseen.ts";
 import type { Registry } from "./registry.ts";
@@ -113,8 +115,21 @@ export class Queries {
     if (!r) return undefined;
     const history = this.store.history.list(id, 1_000_000).reverse();
     const entries = history.filter((h) => h.kind === "start" || h.kind === "transition");
-    const journal = this.store.journal.all(id).filter((j) => !j.key.startsWith("__"));
+    const allJournal = this.store.journal.all(id);
+    const journal = allJournal.filter((j) => !j.key.startsWith("__"));
     const waits = this.store.waits.ofRoutine(id);
+    const signalIds = new Map(waits.filter((w) => w.topic === "routine.signal").map((w) => [`${String(w.visit)}:${w.key}`, w.id]));
+    const agentResults = new Map<number, { session: string; waitId: string; received: boolean }[]>();
+    for (const j of allJournal) {
+      if (!j.key.startsWith(TURN_RESULT_PREFIX) || !isRecord(j.result)) continue;
+      const { session, waitKey, decision } = j.result;
+      if (typeof session !== "string" || typeof waitKey !== "string" || !isTurnDecision(decision) || decision === "retrying") continue;
+      const waitId = signalIds.get(`${String(j.visit)}:${waitKey}`);
+      if (!waitId) continue;
+      const results = agentResults.get(j.visit) ?? [];
+      results.push({ session, waitId, received: decision !== "ended" });
+      agentResults.set(j.visit, results);
+    }
     const sessions = this.store.sessions.list({ routineId: id });
     const documents = this.store.documents.list(id);
     const attention = this.store.attention.list({ routineId: id });
@@ -150,6 +165,8 @@ export class Queries {
         journal: journal.filter((j) => j.visit === visit),
         waits: waits.filter((w) => w.visit === visit),
         sessions: sessions.filter((x) => x.visit === visit),
+        /** Explicit turn decisions. Resolve waitId against waits for the accepted payload. No entry means unknown. */
+        agentResults: agentResults.get(visit) ?? [],
         documents: documents.filter((d) => d.visit === visit).map(({ body: _body, ...meta }) => meta),
         attention: attention.filter((a) => a.waitId !== null && waitVisit.get(a.waitId) === visit),
       };

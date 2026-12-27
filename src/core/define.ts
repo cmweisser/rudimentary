@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { Duration } from "./duration.ts";
 import type { SignalDef, TopicDef, WorkflowRef } from "./handles.ts";
 import type { Json } from "./json.ts";
+import { jsonSchemaOf } from "./schema.ts";
 import type { Where } from "./match.ts";
 import type { EventRecord } from "./model.ts";
 import type { StateContext, StartRequest, Transition } from "./context.ts";
@@ -102,6 +103,7 @@ export interface AgentDecl {
    * for another), whatever `profile` says.
    */
   continues?: string;
+  output?: SignalDef<unknown>; // Pass the same typed result signal to the turn.
 }
 
 /** An agent declaration as data, for the dashboard. */
@@ -116,12 +118,17 @@ export interface AgentManifest {
   templates: string[];
   does: string | null;
   continues: string | null;
+  output?: { signal: string; outputSchema: Json };
 }
 
 export function agentManifest(a: AgentDecl): AgentManifest {
   const model = a.model === undefined ? null : typeof a.model === "string" ? a.model : a.model.id;
   const fallback = a.model !== undefined && typeof a.model !== "string" ? [...(a.model.fallback ?? [])] : [];
-  return { role: a.role, label: a.label ?? null, profile: a.profile, model, fallback, templates: [...(a.templates ?? [])], does: a.does ?? null, continues: a.continues ?? null };
+  return {
+    role: a.role, label: a.label ?? null, profile: a.profile, model, fallback,
+    templates: [...(a.templates ?? [])], does: a.does ?? null, continues: a.continues ?? null,
+    ...(a.output ? { output: { signal: a.output.name, outputSchema: jsonSchemaOf(a.output.schema) } } : {}),
+  };
 }
 
 /** A state's contract as plain data: what the dashboard draws and the contract explorer reads. */
@@ -132,7 +139,7 @@ export interface StateManifest {
   /** JSON Schema of what the data must hold on entry, or null. */
   requires: Json;
   exits: { name: string; to: string; label: string; ensures: Json }[];
-  agent?: { role: string; output: Json };
+  agent?: { role: string; output: Json }; // Legacy agentStep contract; slot outputs live on AgentManifest.
   decision?: { title: string; options: { name: string; to: string; consequence: string }[]; commentTo: string | null };
   /** The decisions the state can put up (`wait.decision`), declared in its contract; a `decision` block's own one too. */
   decides?: { title: string; options: { name: string; label: string; consequence: string }[] }[];

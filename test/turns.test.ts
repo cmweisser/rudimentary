@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { agentTurn, agentTurns, defineConfig, defineModule, defineWorkflow, z } from "../src/sdk/index.ts";
+import { agentTurn, agentTurns, defineConfig, defineModule, defineSignal, defineWorkflow, z } from "../src/sdk/index.ts";
+import { agentRuns } from "../ui/src/story.ts";
 import { FakeRunner, runtime, tempDir, until } from "./helpers.ts";
 
 type Rt = ReturnType<typeof runtime>;
@@ -102,6 +103,15 @@ describe("agentTurn", () => {
     await until(() => get()?.status === "done", "done");
     expect(get()?.data).toMatchObject({ outcome: "done" });
     expect(rt.store.history.list(id).filter((h) => /exited 1 without its signal; trying again/.test(h.message))).toHaveLength(2);
+    const visit = rt.queries.visits(id)?.[0];
+    if (!visit) throw new Error("no visit");
+    const byRunnerId = Object.fromEntries(visit.sessions.map((session) => [(session.ref as { id: string }).id, session.id]));
+    const wait = visit.waits.find((w) => w.topic === "routine.signal");
+    expect(visit.agentResults).toEqual(expect.arrayContaining([
+      { session: byRunnerId["s1"], waitId: wait?.id, received: false },
+      { session: byRunnerId["s2"], waitId: wait?.id, received: false },
+      { session: byRunnerId["s3"], waitId: wait?.id, received: true },
+    ]));
   });
 
   it("gives up after max crashes", async () => {
@@ -158,7 +168,10 @@ describe("agentTurn's timeout, and running a state again from scratch", () => {
 });
 
 describe("agentTurns", () => {
-  const answer = z.object({ idea: z.string() });
+  const answer = z.object({ findings: z.array(z.string()) });
+  const reviewers = ["opus", "sonnet", "haiku"].map((role) => ({
+    role, signal: defineSignal({ name: `idea-${role}`, schema: answer }),
+  }));
   const fan = defineWorkflow({
     name: "fan",
     input: z.object({}),
@@ -167,13 +180,13 @@ describe("agentTurns", () => {
     states: {
       ask: {
         next: ["done"],
+        agents: reviewers.map(({ role, signal }) => ({ role, profile: "p", output: signal })),
         async run(ctx) {
-          const models = ["opus", "sonnet", "haiku"];
           const rs = await agentTurns(
             ctx,
-            models.map((m) => ({ profile: "p", model: m, mode: "batch" as const, description: `ask ${m}`, prompt: m, signal: `idea-${m}`, schema: answer, settle: "1s" })),
+            reviewers.map(({ role, signal }) => ({ profile: "p", mode: "batch" as const, description: "ask", slot: role, signal, settle: "1s" })),
           );
-          await ctx.patch({ ideas: rs.map((r, i) => `${models[i] ?? ""}:${r.value?.idea ?? "none"}`) });
+          await ctx.patch({ ideas: rs.map((r, i) => `${reviewers[i]?.role ?? ""}:${r.value?.findings.join(",") ?? "none"}`) });
           return "done";
         },
       },
@@ -193,18 +206,43 @@ describe("agentTurns", () => {
     const rt = boot();
     const { routine } = rt.engine.start("fan", { input: {} }, "test");
     await until(() => runner.started.length === 3, "all three started before any finished");
+    const visit = (runtime: Rt) => runtime.queries.visits(routine.id)?.[0];
+    const reports = (runtime: Rt) => {
+      const v = visit(runtime);
+      if (!v) throw new Error("no visit");
+      return Object.fromEntries(agentRuns(v, null).map((a) => [a.role, a.report]));
+    };
+    const manifest = rt.queries.workflows()[0]?.states[0]?.agents ?? [];
+    expect(manifest).toHaveLength(3);
+    for (const agent of manifest) {
+      const wait = visit(rt)?.waits.find((w) => w.key.endsWith(`:signal:idea-${agent.role}`));
+      expect(agent.output).toEqual({ signal: `idea-${agent.role}`, outputSchema: (wait?.spec as { schema: unknown }).schema });
+    }
+    expect(() => rt.engine.signal(routine.id, "idea-haiku", { wrong: [] }, "test")).toThrow();
     // They finish in reverse order, and the server restarts in between.
-    rt.engine.signal(routine.id, "idea-haiku", { idea: "small" }, "test");
-    runner.end("s3");
-    await new Promise((r) => setTimeout(r, 100));
+    rt.engine.signal(routine.id, "idea-haiku", { findings: [] }, "test");
+    runner.end("s3", 0);
+    runner.end("s2", 0); // successful exit, no report
+    await until(() => visit(rt)?.agentResults.length === 2, "out-of-order decisions");
+    const before = visit(rt)?.agentResults;
+    expect(reports(rt)).toEqual({
+      opus: { status: "unknown" }, sonnet: { status: "missing" },
+      haiku: { status: "received", signal: "idea-haiku", value: { findings: [] } },
+    });
+    // A late signal on the still-registered wait must not rewrite the turn on replay.
+    rt.engine.signal(routine.id, "idea-sonnet", { findings: ["too late"] }, "test");
     await rt.stop();
     const again = boot();
-    again.engine.signal(routine.id, "idea-sonnet", { idea: "medium" }, "test");
-    runner.end("s2");
-    runner.end("s1"); // ended without its signal
+    expect(visit(again)?.agentResults).toEqual(before);
+    again.engine.signal(routine.id, "idea-opus", { findings: ["large"] }, "test");
+    runner.end("s1", 0);
     await until(() => again.store.routines.get(routine.id)?.status === "done", "done");
     expect(runner.started).toHaveLength(3);
-    expect(again.store.routines.get(routine.id)?.data).toEqual({ ideas: ["opus:none", "sonnet:medium", "haiku:small"] });
+    expect(again.store.routines.get(routine.id)?.data).toEqual({ ideas: ["opus:large", "sonnet:none", "haiku:"] });
+    expect(reports(again)).toEqual({
+      opus: { status: "received", signal: "idea-opus", value: { findings: ["large"] } },
+      sonnet: { status: "missing" }, haiku: { status: "received", signal: "idea-haiku", value: { findings: [] } },
+    });
   });
 
   it("refuses two turns on one signal", async () => {

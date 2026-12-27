@@ -216,6 +216,8 @@ export interface Visit {
   journal: { key: string; result: Json; at: number }[];
   waits: { id: string; key: string; kind: string; topic: string | null; spec: Json; status: string; result: Json; progress: Json; createdAt: number; resolvedAt: number | null }[];
   sessions: Session[];
+  /** Explicit decisions; absent on legacy servers. A session with no decision has an unknown result. */
+  agentResults?: { session: string; waitId: string; received: boolean }[];
   documents: Omit<DocumentVersion, "body">[];
   attention: Attention[];
 }

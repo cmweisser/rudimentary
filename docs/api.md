@@ -116,11 +116,14 @@ says so in `agents`, a list of `AgentDecl`:
 | `templates` | `string[]?` | the prompt templates its prompts are made of, by the names their parts carry (`renderParts`) |
 | `does` | `string?` | what it does, in a few words |
 | `continues` | `string?` | whose conversation it continues or branches from, in words ("the coder"): it runs on that one's harness, whatever `profile` says |
+| `output` | `SignalDef?` | the typed result signal of this slot; pass the same handle to `agentTurn` or `agentTurns` |
 
 `GET /api/workflows` serves them on each state as `agents`
-(`AgentManifest`: the model as its id, its `fallback` apart, absent fields
-null), and `agentManifest(decl)` makes one. A session started for one says
-which with `AgentStart.slot` (its role), kept as the session's `slot` tag; a
+(`AgentManifest`: the model as its id, its `fallback` apart, optional output
+as `{ signal, outputSchema }`), and `agentManifest(decl)` makes one. The
+existing `agentStep` contract's `agent: { role, output }` is unchanged.
+A session started for one says which with `AgentStart.slot` (its role), kept
+as the session's `slot` tag; a
 state that declares a single agent needs not, its sessions are that one.
 `critiqueLoop` and `blocks().loop` declare `"maker"` and `"checker"` from
 roles given as plain objects (profile, model, and `roles` as the label) and
@@ -750,11 +753,25 @@ registers the signals, starts the sessions one after the other (each start
 returns at once) and collects the results in order.
 
 ```ts
-const rs = await agentTurns(ctx, ["opus", "gpt-6.2-sol"].map((m) => ({
-  profile: m === "opus" ? "claude" : "pi", model: m, mode: "batch", description: `learn ${m}`,
-  fork: makerSession, prompt: "…", signal: `learn-${m}`, schema,
+// Define once, and share between the state's `agents` and its turns.
+const reviewers = ["breaker", "operations"].map((role) => ({
+  role, output: defineSignal({ name: `lens-${role}`, schema }),
+}));
+// In the state definition:
+// agents: reviewers.map((r) => ({ ...r, profile: "pi" })),
+// In run(ctx):
+const rs = await agentTurns(ctx, reviewers.map(({ role, output }) => ({
+  profile: "pi", mode: "batch", slot: role, description: `Review · ${role}`,
+  signal: output, prompt: `… ${ctx.signalCommand(output.name)} --data '<json>'`,
 })));
 ```
+
+A `TurnSpec` takes either a typed `signal` handle as above, or a `schema`
+with an optional string signal name as in the `agentTurn` example. The visit
+API (`GET /api/routines/:id/visits`) exposes `agentResults` with each decided
+turn's `session`, `waitId`, and `received` flag. The report itself is in the
+original wait result, not copied onto the session. No entry means the result
+is unknown, for example on a legacy visit that did not record the link.
 
 The same call with `mode: "interactive"` and `resume` is a **take-over**:
 the conversation so far opens in a tmux window (ais), you talk to the agent,

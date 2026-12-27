@@ -70,54 +70,37 @@ export interface AgentRun {
   /** "checker", "researcher", or the description when nothing says. */
   role: string;
   round: string | null;
-  /** The value of the turn's signal, when this session sent it. */
-  result: Json | null;
+  report: { status: "received"; signal: string; value: Json } | { status: "missing" | "unknown" };
   /** Artifacts it wrote (by `meta.session`). */
   documents: Visit["documents"];
 }
 
 const record = (v: Json | undefined): Record<string, Json> => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 
-/**
- * The value a signal wait resolved with: `{ value: { payload: { data } } }`;
- * undefined when it did not resolve with one.
- */
+/** The accepted signal data (an omitted `data` is null, as in the engine). */
 function signalData(result: Json): Json | undefined {
-  const payload = record(record(record(result)["value"])["payload"]);
-  return "data" in payload ? payload["data"] : undefined;
+  const outcome = record(result);
+  if (outcome["timedOut"] !== false) return undefined;
+  return record(record(outcome["value"])["payload"])["data"] ?? null;
 }
 
-/**
- * The visit's agent sessions, oldest first. A turn waits for its signal first
- * and then starts its session (`agentTurn`), so a signal belongs to the last
- * session started after it and before the next one; retried sessions before
- * that one sent nothing.
- */
+/** The visit's agent sessions, oldest first. Only the engine's turn decision links a report to a session. */
 export function agentRuns(v: Visit, contract: StateContract | null): AgentRun[] {
-  const signals = v.waits.filter((w) => w.kind === "event" && w.topic === "routine.signal" && keyParts(w.key).name.startsWith("signal:"));
-  const started = new Map<string, number>();
-  for (const j of v.journal) {
-    const k = keyParts(j.key);
-    if (k.op === "step" && k.name.startsWith("agent:") && !/\/(id|slot)$/.test(k.name) && typeof j.result === "string") started.set(j.result, k.counter);
-  }
-  const owner = new Map<string, string>();
-  for (const w of signals) {
-    const at = keyParts(w.key).counter;
-    const next = Math.min(...signals.map((x) => keyParts(x.key).counter).filter((c) => c > at), Infinity);
-    const mine = [...started].filter(([, c]) => c > at && c < next).sort((a, b) => a[1] - b[1]);
-    const last = mine[mine.length - 1];
-    if (last) owner.set(last[0], w.id);
-  }
+  const waits = new Map(v.waits.map((w) => [w.id, w]));
+  const results = new Map(v.agentResults?.map((r) => [r.session, r]));
   return [...v.sessions]
     .sort((a, b) => a.startedAt - b.startedAt)
     .map((s) => {
-      const w = signals.find((x) => x.id === owner.get(s.id));
-      const data = w && w.status === "resolved" ? signalData(w.result) : undefined;
+      const result = results.get(s.id);
+      const w = result?.received ? waits.get(result.waitId) : undefined;
+      const data = w?.status === "resolved" ? signalData(w.result) : undefined;
+      const signal = record(record(w?.spec)["where"])["name"];
       return {
         session: s,
-        role: s.tags["role"] ?? contract?.agent?.role ?? s.description,
+        role: s.tags["role"] ?? s.tags["slot"] ?? contract?.agent?.role ?? s.description,
         round: s.tags["round"] ?? null,
-        result: data === undefined ? null : data,
+        report: data === undefined ? { status: result?.received === false ? "missing" : "unknown" }
+          : { status: "received", signal: typeof signal === "string" ? signal : "Agent report", value: data },
         documents: v.documents.filter((d) => d.meta["session"] === s.id),
       };
     });
