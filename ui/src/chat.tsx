@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { api, type Json, type Routine, type RoutineDetail, type Session, type Workflow } from "./api.ts";
 import { ASK, CHAT, type AskContext } from "./asklink.tsx";
@@ -485,8 +485,12 @@ function Steps({ items }: { items: Item[] }) {
   );
 }
 
-/** One agent turn: its text as Markdown, the steps between folded away. */
-function AgentTurn({ t }: { t: Turn }) {
+/**
+ * One agent turn: its text as Markdown, the steps between folded away.
+ * Each poll brings a fresh transcript, so it is memoized on what the turn holds,
+ * not on the object: only the turn at work renders again.
+ */
+const AgentTurn = memo(function AgentTurn({ t }: { t: Turn }) {
   const groups: ({ kind: "text"; text: string } | { kind: "steps"; items: Item[] })[] = [];
   for (const it of t.items) {
     const last = groups.at(-1);
@@ -505,6 +509,60 @@ function AgentTurn({ t }: { t: Turn }) {
           <Steps key={i} items={g.items} />
         ),
       )}
+    </div>
+  );
+}, (a, b) => a.t === b.t || JSON.stringify(a.t.items) === JSON.stringify(b.t.items));
+
+/**
+ * The box for the next message. It keeps the draft to itself, so a keystroke
+ * renders the box and not the conversation above it.
+ */
+function Composer({ open, busy, models, model, onModel, onSend, children }: {
+  open: boolean;
+  busy: boolean;
+  models: string[];
+  model: string;
+  onModel: (m: string) => void;
+  /** Send the text; `sent` runs once it is accepted. */
+  onSend: (text: string, sent: () => void) => void;
+  children?: ReactNode;
+}) {
+  const [text, setText] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || CSS.supports("field-sizing", "content")) return;
+    el.style.height = "auto";
+    el.style.height = `${String(el.scrollHeight + 2)}px`;
+  }, [text, open]);
+  const send = () => {
+    const t = text.trim();
+    if (!t || !open || busy) return;
+    onSend(t, () => setText((draft) => draft === text ? "" : draft));
+  };
+  return (
+    <div className="flex flex-col gap-2 px-3.5 py-2">
+      <textarea
+        ref={box}
+        value={text}
+        rows={1}
+        placeholder={open ? "Reply… (⌘Enter to send)" : "The agent is working; you can write your next message meanwhile"}
+        aria-label="your message"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && open) {
+            e.preventDefault();
+            send();
+          }
+        }}
+      />
+      <div className="chat-options">
+        <ModelSelect models={models} value={model} onChange={onModel} />
+        <button className="primary" disabled={busy || !open || !text.trim()} onClick={send}>
+          send
+        </button>
+        {children}
+      </div>
     </div>
   );
 }
@@ -526,9 +584,7 @@ export function ChatThread({ id }: { id: string }) {
   const changeEnabled = useChangeEnabled();
   const [proposing, setProposing] = useState(false);
   const [run, sendError, busy] = useAction();
-  const [text, setText] = useState("");
   const [model, setModel] = useState<string | null>(null);
-  const reply = useRef<HTMLTextAreaElement>(null);
   const { scrollRef, contentRef, isAtBottom, scrollToBottom, state: scrollState } = useStickToBottom({ initial: "instant", resize: "instant" });
   const ready = data?.routine.workflow === CHAT;
   useEffect(() => {
@@ -541,12 +597,6 @@ export function ChatThread({ id }: { id: string }) {
     observer.observe(pane);
     return () => observer.disconnect();
   }, [ready, scrollRef, scrollState, scrollToBottom]);
-  useLayoutEffect(() => {
-    const el = reply.current;
-    if (!el || CSS.supports("field-sizing", "content")) return;
-    el.style.height = "auto";
-    el.style.height = `${String(el.scrollHeight + 2)}px`;
-  }, [text, data?.routine.status]);
   const r = data?.routine;
   const sessions = [...(data?.sessions ?? [])].sort((a, b) => a.startedAt - b.startedAt);
   const working = sessions.filter((s) => s.status !== "ended").at(-1);
@@ -568,12 +618,10 @@ export function ChatThread({ id }: { id: string }) {
   const pendingShown = pending !== null && shownYou.at(-1) !== pending.trim();
   const last = messages.at(-1);
   const open = r.state === "idle" && r.status === "active";
-  const send = () => {
-    const t = text.trim();
-    if (!t || !open || busy) return;
+  const send = (t: string, sent: () => void) => {
     run(async () => {
       await api(`/api/routines/${id}/signal`, { name: "message", data: { text: t, ...(current === "default" ? {} : { model: current }) } });
-      setText((draft) => draft === text ? "" : draft);
+      sent();
       reload();
       void scrollToBottom("instant");
     });
@@ -650,33 +698,13 @@ export function ChatThread({ id }: { id: string }) {
       {error && <p className="error m-0">Couldn’t refresh the chat: {error}</p>}
       {r.status === "active" ? (
         <section className="card chat-composer" aria-label="Reply">
-          <div className="flex flex-col gap-2 px-3.5 py-2">
-            <textarea
-              ref={reply}
-              value={text}
-              rows={1}
-              placeholder={open ? "Reply… (⌘Enter to send)" : "The agent is working; you can write your next message meanwhile"}
-              aria-label="your message"
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && open) {
-                  e.preventDefault();
-                  send();
-                }
-              }}
-            />
-            <div className="chat-options">
-              <ModelSelect models={models} value={current} onChange={setModel} />
-              <button className="primary" disabled={busy || !open || !text.trim()} onClick={send}>
-                send
-              </button>
-              <span className="flex-1" />
-              <button type="button" className="ghost" disabled={busy || !open} onClick={() => signal("close")} title="End the conversation; its worktree stays">
-                close chat
-              </button>
-              {sendError && <span className="error">{sendError}</span>}
-            </div>
-          </div>
+          <Composer open={open} busy={busy} models={models} model={current} onModel={setModel} onSend={send}>
+          <span className="flex-1" />
+          <button type="button" className="ghost" disabled={busy || !open} onClick={() => signal("close")} title="End the conversation; its worktree stays">
+            close chat
+          </button>
+          {sendError && <span className="error">{sendError}</span>}
+          </Composer>
         </section>
       ) : r.status === "done" || r.status === "cancelled" ? (
         <p className="pad text-sm text-muted">

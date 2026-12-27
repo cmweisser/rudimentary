@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { kindOf, parseJson, type Kind } from "./sniff.ts";
@@ -10,10 +10,14 @@ import { kindOf, parseJson, type Kind } from "./sniff.ts";
  * workflow wrote: artifacts, data, journal results, transcripts, questions.
  */
 
-/** Markdown with GitHub's extensions (tables, task lists, strikethrough, autolinks). */
-export function Md({ children }: { children: string }) {
+/**
+ * Markdown with GitHub's extensions (tables, task lists, strikethrough, autolinks).
+ * Memoized on the text: parsing is the costly part, and a page that re-renders
+ * (a poll, a ticking clock, a keystroke) should not parse unchanged text again.
+ */
+export const Md = memo(function Md({ children }: { children: string }) {
   return <Markdown remarkPlugins={[remarkGfm]}>{children}</Markdown>;
-}
+});
 
 const TOKEN = /("(?:\\.|[^"\\])*"(\s*:)?|\btrue\b|\bfalse\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
 
