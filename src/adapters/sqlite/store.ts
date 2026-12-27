@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import type { Json } from "../../core/json.ts";
 import type {
   AttentionItem,
@@ -129,21 +129,44 @@ const sha256 = (text: string): string => createHash("sha256").update(text).diges
 /** Column names for camelCase record fields. */
 const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
+/** Creates the tables a database lacks, and the columns added since it was made. */
+function migrate(db: DatabaseSync): void {
+  db.exec(SCHEMA);
+  for (const [table, column, definition] of ADDED_COLUMNS) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => str(c["name"]));
+    if (cols.includes(column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    const backfill = BACKFILL[`${table}.${column}`];
+    if (backfill) db.exec(backfill);
+  }
+}
+
+let empty: Uint8Array | undefined;
+/**
+ * An empty, migrated database as bytes, made once per process: an in-memory store starts from a copy of it.
+ * Migrating costs milliseconds (two dozen ALTER TABLEs), and tests and the explorer open a store per run.
+ */
+function emptyDatabase(): Uint8Array {
+  if (!empty) {
+    const db = new DatabaseSync(":memory:");
+    migrate(db);
+    empty = db.serialize();
+    db.close();
+  }
+  return empty;
+}
+
 export class SqliteStore implements Store {
   private readonly db: DatabaseSync;
   private depth = 0;
+  /** Prepared statements by their SQL: preparing costs more than running one on a small table. */
+  private readonly statements = new Map<string, StatementSync>();
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    if (path === ":memory:") this.db.deserialize(emptyDatabase());
+    else migrate(this.db);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
-    this.db.exec(SCHEMA);
-    for (const [table, column, definition] of ADDED_COLUMNS) {
-      const cols = this.all(`PRAGMA table_info(${table})`).map((c) => str(c["name"]));
-      if (cols.includes(column)) continue;
-      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-      const backfill = BACKFILL[`${table}.${column}`];
-      if (backfill) this.db.exec(backfill);
-    }
   }
 
   close(): void {
@@ -166,16 +189,25 @@ export class SqliteStore implements Store {
     }
   }
 
+  private prepared(sql: string): StatementSync {
+    let st = this.statements.get(sql);
+    if (!st) {
+      st = this.db.prepare(sql);
+      this.statements.set(sql, st);
+    }
+    return st;
+  }
+
   private all(sql: string, ...params: SQLInputValue[]): Row[] {
-    return this.db.prepare(sql).all(...params);
+    return this.prepared(sql).all(...params);
   }
 
   private one(sql: string, ...params: SQLInputValue[]): Row | undefined {
-    return this.db.prepare(sql).get(...params);
+    return this.prepared(sql).get(...params);
   }
 
   private run(sql: string, ...params: SQLInputValue[]): void {
-    this.db.prepare(sql).run(...params);
+    this.prepared(sql).run(...params);
   }
 
   /** UPDATE table SET <patch> WHERE <idCol> = id, encoding JSON fields. */
@@ -334,12 +366,12 @@ export class SqliteStore implements Store {
       );
       return r && this.routine(r);
     },
-    adopt: (space) => Number(this.db.prepare(`UPDATE routines SET space = ? WHERE space IS NULL`).run(space).changes),
+    adopt: (space) => Number(this.prepared(`UPDATE routines SET space = ? WHERE space IS NULL`).run(space).changes),
   };
 
   history: Store["history"] = {
     append: (e, data) => {
-      const r = this.db.prepare(`INSERT INTO history (routine_id, at, kind, from_state, to_state, message, by, exit) VALUES (?,?,?,?,?,?,?,?)`)
+      const r = this.prepared(`INSERT INTO history (routine_id, at, kind, from_state, to_state, message, by, exit) VALUES (?,?,?,?,?,?,?,?)`)
         .run(e.routineId, e.at, e.kind, e.from, e.to, e.message, e.by, e.exit ?? null);
       if (data !== undefined) this.run(`INSERT INTO history_data (history_id, routine_id, data) VALUES (?,?,?)`, Number(r.lastInsertRowid), e.routineId, j(data));
     },
@@ -418,7 +450,7 @@ export class SqliteStore implements Store {
 
   events: Store["events"] = {
     append: (e) => {
-      const r = this.db.prepare(`INSERT INTO events (topic, payload, source, space, at) VALUES (?,?,?,?,?)`).run(e.topic, j(e.payload), e.source, e.space, e.at);
+      const r = this.prepared(`INSERT INTO events (topic, payload, source, space, at) VALUES (?,?,?,?,?)`).run(e.topic, j(e.payload), e.source, e.space, e.at);
       return { ...e, seq: Number(r.lastInsertRowid) };
     },
     lastSeq: () => num(this.one(`SELECT COALESCE(MAX(seq), 0) AS s FROM events`)?.["s"] ?? 0),
@@ -569,7 +601,7 @@ export class SqliteStore implements Store {
         where.push("visit < ?");
         params.push(f.beforeVisit);
       }
-      const r = this.db.prepare(`UPDATE leases SET released_at = ? WHERE ${where.join(" AND ")}`).run(at, ...params);
+      const r = this.prepared(`UPDATE leases SET released_at = ? WHERE ${where.join(" AND ")}`).run(at, ...params);
       return Number(r.changes);
     },
     acquiredSince: (pool, since) => num(this.one(`SELECT COUNT(*) AS n FROM leases WHERE pool = ? AND acquired_at >= ?`, pool, since)?.["n"] ?? 0),
