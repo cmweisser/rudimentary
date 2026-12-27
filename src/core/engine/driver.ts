@@ -251,7 +251,10 @@ export class RoutineDriver {
     const all = [...this.drivers.values()];
     for (const drv of all) drv.controller.abort();
     this.waits.rejectAll();
-    await Promise.race([Promise.allSettled(all.map((x) => x.done)), delay(3000)]);
+    // Cancel the delay when the coroutines finish first: a timer left behind would keep the process alive for 3s.
+    const late = new AbortController();
+    await Promise.race([Promise.allSettled(all.map((x) => x.done)), delay(3000, late.signal)]);
+    late.abort();
   }
 
   /** Resolves once no coroutine is running a step (tests use this). */

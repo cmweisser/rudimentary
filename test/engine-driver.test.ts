@@ -53,3 +53,19 @@ it.each([false, true])("drives a two-state workflow (handler cancels: %s)", asyn
     d.store.close();
   }
 });
+
+it("leaves no timer behind on shutdown once its coroutines are done, so a test process can exit", async () => {
+  const workflow = defineWorkflow({ name: "idle", input: z.object({}), initial: "done", states: { done: { terminal: true } } });
+  const d = engineFixture({ modules: [defineModule({ name: "t", workflows: [workflow] })] });
+  const waits = new WaitRegistry(d, () => undefined);
+  const sessions = new SessionManager(d, new Pools(d.store, d.registry, d.clock));
+  const lifecycle = { commit: vi.fn(), finish: vi.fn(), fail: vi.fn(), cancelNow: vi.fn() };
+  const driver = new RoutineDriver({ d, waits, sessions, commands: { start: () => { throw new Error("unexpected start"); }, cancel: () => Promise.reject(new Error("unexpected cancellation")) }, admission: { admit: () => undefined } }, lifecycle);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await driver.shutdown();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
