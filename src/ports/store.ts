@@ -29,6 +29,8 @@ export interface Store {
     update(id: string, patch: Partial<Omit<RoutineRecord, "id">>): void;
     /** `space: null` lists global routines only; leave it out for every space. */
     list(filter?: { status?: RoutineStatus[]; workflow?: string; parentId?: string; space?: string | null; limit?: number }): RoutineRecord[];
+    /** Where each routine is, in `list`'s order (latest update first), without reading their data: cheap to poll. */
+    positions(limit: number): Pick<RoutineRecord, "id" | "status" | "state" | "visit">[];
     findOpenByKey(space: string | null, workflow: string, key: string): RoutineRecord | undefined;
     /** Put every global routine into `space`; returns how many moved. */
     adopt(space: string): number;
@@ -53,6 +55,8 @@ export interface Store {
     byKey(routineId: string, visit: number, key: string): WaitRecord | undefined;
     update(id: string, patch: Partial<Pick<WaitRecord, "status" | "result" | "progress" | "resolvedAt">>): void;
     pending(filter?: { kind?: string; topic?: string; routineId?: string }): WaitRecord[];
+    /** The ids of `pending()`, in its order, without reading the waits: cheap to poll. */
+    pendingIds(): string[];
     dueBefore(at: number): WaitRecord[];
     /** A routine's waits of every visit and status, oldest first. */
     ofRoutine(routineId: string): WaitRecord[];
@@ -76,6 +80,8 @@ export interface Store {
     get(id: string): SessionRecord | undefined;
     update(id: string, patch: Partial<Omit<SessionRecord, "id" | "routineId">>): void;
     list(filter?: { routineId?: string; open?: boolean }): SessionRecord[];
+    /** The statuses of `list()`, in its order, without reading the sessions: cheap to poll. */
+    statuses(): SessionRecord["status"][];
     /** The prompt a session was started with, in parts (kept apart from the record: it can be long). */
     setPrompt(id: string, parts: PromptPart[]): void;
     prompt(id: string): PromptPart[] | null;

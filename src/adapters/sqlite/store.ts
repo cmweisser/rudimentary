@@ -359,6 +359,13 @@ export class SqliteStore implements Store {
       const sql = `SELECT * FROM routines ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_at DESC LIMIT ?`;
       return this.all(sql, ...params, f.limit ?? 500).map(this.routine);
     },
+    positions: (limit) =>
+      this.all(`SELECT id, status, state, visit FROM routines ORDER BY updated_at DESC LIMIT ?`, limit).map((r) => ({
+        id: str(r["id"]),
+        status: str(r["status"]) as RoutineRecord["status"],
+        state: str(r["state"]),
+        visit: num(r["visit"]),
+      })),
     findOpenByKey: (space, workflow, key) => {
       const r = this.one(
         `SELECT * FROM routines WHERE space IS ? AND workflow = ? AND key = ? AND status IN ('active','failed') LIMIT 1`,
@@ -444,6 +451,7 @@ export class SqliteStore implements Store {
       }
       return this.all(`SELECT * FROM waits WHERE ${where.join(" AND ")} ORDER BY created_at`, ...params).map(this.wait);
     },
+    pendingIds: () => this.all(`SELECT id FROM waits WHERE status = 'pending' ORDER BY created_at`).map((r) => str(r["id"])),
     dueBefore: (at) => this.all(`SELECT * FROM waits WHERE status = 'pending' AND due_at IS NOT NULL AND due_at <= ?`, at).map(this.wait),
     ofRoutine: (routineId) => this.all(`SELECT * FROM waits WHERE routine_id = ? ORDER BY visit, created_at`, routineId).map(this.wait),
   };
@@ -534,6 +542,7 @@ export class SqliteStore implements Store {
       const sql = `SELECT * FROM sessions ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY started_at DESC LIMIT 500`;
       return this.all(sql, ...params).map(this.session);
     },
+    statuses: () => this.all(`SELECT status FROM sessions ORDER BY started_at DESC LIMIT 500`).map((r) => str(r["status"]) as SessionRecord["status"]),
     setPrompt: (id, parts) => {
       this.run(`INSERT OR REPLACE INTO session_prompts (session_id, parts) VALUES (?,?)`, id, JSON.stringify(parts));
     },

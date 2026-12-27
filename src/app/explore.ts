@@ -423,12 +423,13 @@ async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: R
     seedSessions(rt, routineId, entry.data, o.sessions, now);
   }
 
+  // Polled twice a round: the narrow reads, not whole records (parsing their JSON was a third of the explorer's time).
   const snapshot = () =>
     JSON.stringify([
-      rt.store.waits.pending({}).map((w) => w.id),
-      rt.store.routines.list({ limit: 1000 }).map((r) => [r.id, r.status, r.state, r.visit]),
+      rt.store.waits.pendingIds(),
+      rt.store.routines.positions(1000).map((r) => [r.id, r.status, r.state, r.visit]),
       runner.started.length,
-      rt.store.sessions.list({}).map((s) => s.status),
+      rt.store.sessions.statuses(),
     ]);
   const resolveEndedSessions = () => {
     // The session provider polls on a timer; answer for it as soon as the store has the session ended, the same way.
