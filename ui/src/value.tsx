@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import type { Json } from "./api.ts";
 import { Rich } from "./rich.tsx";
 
@@ -58,7 +58,7 @@ export function Value({ v, depth = 0 }: { v: Json | undefined; depth?: number })
     const shown = all ? v : v.slice(0, LIST);
     return (
       <div>
-        <ol className="value-list">
+        <ol className="value-list" style={{ "--value-n": `${String(String(shown.length).length + 1)}ch` } as CSSProperties}>
           {shown.map((x, i) => (
             <li key={i}>
               <div className="min-w-0">

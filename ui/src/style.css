@@ -539,7 +539,7 @@ button.linkish { border: 0; background: none; padding: 0; color: var(--accent); 
 /* Numbered by hand in a column of its own, so a number never runs into what the item starts with (a record's ▸, a long word) at any width. */
 .value-list { margin: 0; padding: 0; list-style: none; counter-reset: value-item; display: flex; flex-direction: column; gap: 2px; }
 .value-list > li { counter-increment: value-item; display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 6px; align-items: baseline; }
-.value-list > li::before { content: counter(value-item) "."; min-width: 1.1em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.value-list > li::before { content: counter(value-item) "."; min-width: var(--value-n, 2ch); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .value-fields { margin: 0; display: flex; flex-direction: column; gap: 3px; }
 .value-fields > div { display: grid; grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr); gap: 8px; }
 .value-fields dt { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--muted); }
