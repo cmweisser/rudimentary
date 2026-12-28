@@ -230,7 +230,7 @@ routine ends; rate limits count leases acquired in the last hour or day.
 | Manual moves skip `onExit` | an abandoned visit may be mid-wait; running its exit hook could act on half-done work | exit hooks only run on workflow-chosen moves |
 | Pool slots belong to states, not to sessions | a routine waiting for a human holds nothing, so review time does not block other work | an implementation starts a fresh agent session instead of continuing the planning one; the plan and review travel as files |
 | Plans are documents on the routine, reviewed in the dashboard | comments on lines, versions and diffs without draft PRs and plan commits to clean up | the record lives in rudimentary; workflows post what matters (assessment, hand-off) to the ticket |
-| Waits see events from when they are registered | a second wait for the same signal does not fire on the first one's event | register a wait before causing what it waits for (documented in the API) |
+| Waits see events from when they are registered; signal waits from when the routine entered the state | a second wait for the same signal does not fire on the first one's event; a signal sent once the state shows is not lost before its code registers the wait | register a wait before causing what it waits for (documented in the API) |
 
 ## Not in v1
 

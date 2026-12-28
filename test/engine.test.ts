@@ -288,6 +288,60 @@ describe("events, triggers and signals", () => {
     expect(done.data).toEqual({ seen: ["review", "comment", "closed"] });
   });
 
+  it("a signal sent once the routine is in a state counts before the state registers its wait, but only for one wait", async () => {
+    // The state is visible (routine.state) before its run registers the wait:
+    // a sender that reacts to the state, like a follow-up to an idle chat, sends in that gap.
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const relay = defineWorkflow({
+      name: "relay",
+      input: z.object({}),
+      data: z.object({ got: z.array(z.number()).default([]) }),
+      initial: "first",
+      states: {
+        first: {
+          next: ["second"],
+          async run(ctx) {
+            const go = await ctx.wait.signal("go", { schema: z.object({ n: z.number() }) });
+            if (go.timedOut) throw new Error("no timeout set");
+            await ctx.patch({ got: [go.value.n] });
+            return "second";
+          },
+        },
+        second: {
+          next: ["done"],
+          async run(ctx) {
+            await ctx.step("hold", () => gate);
+            const got = [...ctx.data.got];
+            for (let i = 0; i < 2; i++) {
+              const go = await ctx.wait.signal("go", { schema: z.object({ n: z.number() }) });
+              if (go.timedOut) throw new Error("no timeout set");
+              got.push(go.value.n);
+              await ctx.patch({ got });
+            }
+            return "done";
+          },
+        },
+        done: { terminal: true },
+      },
+    });
+    const rt = track(runtime(config(relay)));
+    rt.start();
+    const { routine } = rt.engine.start("relay", { input: {} }, "test");
+    const get = () => rt.store.routines.get(routine.id);
+    rt.engine.signal(routine.id, "go", { n: 1 }, "test");
+    await until(() => get()?.state === "second", "second");
+    rt.engine.signal(routine.id, "go", { n: 2 }, "test"); // its wait is not registered yet
+    open();
+    // The first wait takes 2; the second does not fire on 2 again.
+    await until(() => (get()?.data as { got: number[] }).got.length === 2, "the early signal");
+    await until(() => rt.store.waits.pending({ routineId: routine.id }).length === 1, "the second wait");
+    expect((get()?.data as { got: number[] }).got).toEqual([1, 2]);
+    rt.engine.signal(routine.id, "go", { n: 3 }, "test");
+    await until(() => get()?.status === "done", "done");
+    expect((get()?.data as { got: number[] }).got).toEqual([1, 2, 3]);
+  });
+
   it("times out waits", async () => {
     const rt = track(runtime(cfg));
     rt.start();

@@ -308,8 +308,12 @@ An event published *after the wait was first registered* counts, even if the
 routine was not parked yet or the process was down: the wait records the bus
 sequence number when it is created and catches up from there. Events before
 that do not count, so **register a wait before you cause what it waits
-for**. Calling `ctx.wait.signal(…)` registers it right away; you can await
-the promise later:
+for**. A signal is the exception at the start of a state: a wait for a
+signal also counts one sent since the routine entered the state, before
+the state's code registered the wait (someone who sees the routine idle
+and sends a follow-up is not lost), except one that an earlier wait for
+the same signal in this visit already took. Calling `ctx.wait.signal(…)`
+registers it right away; you can await the promise later:
 
 ```ts
 const planSignal = defineSignal({ name: "plan", schema: z.object({ text: z.string() }) });
