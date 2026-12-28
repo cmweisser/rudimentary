@@ -1,52 +1,17 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { Json, JsonSchema } from "./api.ts";
 import { loadDraft, mergeDraft, saveDraft, type FormDraft } from "./drafts.ts";
+import { choices, convert, initialDraft, isStringArray, picked, toggle, type Choice } from "./formvalues.ts";
 
 /**
  * A form for a JSON schema as zod's toJSONSchema writes it: strings, numbers,
  * integers, booleans, enums, strings with suggestions (a menu, plus "other…"
- * to type one), arrays of strings (one per line), nested objects. Anything
- * else is edited as JSON. Labels come from `description`.
+ * to type one), arrays of fixed values (checkboxes), other arrays of strings
+ * (one per line), nested objects. Anything else is edited as JSON. Labels
+ * come from `description`.
  */
 
 type Draft = FormDraft;
-
-function initialDraft(schema: JsonSchema, initial: Json | undefined): Draft {
-  const out: Draft = {};
-  const init = initial && typeof initial === "object" && !Array.isArray(initial) ? initial : {};
-  for (const [k, p] of Object.entries(schema.properties ?? {})) {
-    const v = init[k] ?? p.default;
-    if (p.type === "object" && p.properties) out[k] = initialDraft(p, v);
-    else if (v === undefined) out[k] = "";
-    else if (typeof v === "string") out[k] = v;
-    else if (isStringArray(p) && Array.isArray(v)) out[k] = v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join("\n");
-    else out[k] = JSON.stringify(v);
-  }
-  return out;
-}
-
-function isStringArray(p: JsonSchema): boolean {
-  return p.type === "array" && (p.items?.type === "string" || p.items?.enum !== undefined);
-}
-
-function convert(schema: JsonSchema, draft: Draft): Record<string, Json> {
-  const out: Record<string, Json> = {};
-  for (const [k, p] of Object.entries(schema.properties ?? {})) {
-    const d = draft[k];
-    if (d === undefined) continue;
-    if (typeof d !== "string") {
-      out[k] = convert(p, d);
-      continue;
-    }
-    if (d === "") continue;
-    if (p.type === "number" || p.type === "integer") out[k] = Number(d);
-    else if (p.type === "boolean") out[k] = d === "true";
-    else if (p.type === "string" || p.enum) out[k] = d;
-    else if (isStringArray(p)) out[k] = d.split("\n").map((l) => l.trim()).filter(Boolean);
-    else out[k] = JSON.parse(d) as Json;
-  }
-  return out;
-}
 
 /** `code` spans in a label, as the schema's descriptions use them. */
 function Inline({ text }: { text: string }) {
@@ -112,6 +77,36 @@ function Suggest({ id, options, value, onChange }: { id: string; options: string
   );
 }
 
+/**
+ * A list of fixed values as checkboxes, one per value, in a fieldset named by
+ * the field's label (`legend`, read by screen readers; the visible heading is
+ * drawn with the other fields'). The draft stays one ticked value per line.
+ */
+function Checkboxes({ id, legend, options, value, onChange }: { id: string; legend: string; options: Choice[]; value: string; onChange: (v: string) => void }) {
+  const on = new Set(picked(value));
+  return (
+    <fieldset id={id} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend className="sr-only">{legend}</legend>
+      {options.map((o) => (
+        <label
+          key={o.value}
+          className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-line bg-panel px-3 py-2 text-[15px] leading-snug text-fg hover:border-accent has-checked:border-accent has-focus-visible:ring-3 has-focus-visible:ring-[color-mix(in_oklab,var(--accent)_22%,transparent)]"
+        >
+          <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-accent" value={o.value} checked={on.has(o.value)} onChange={(e) => onChange(toggle(value, options, o.value, e.target.checked))} />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span>{o.value}</span>
+            {o.description && (
+              <span className="text-sm text-muted">
+                <Inline text={o.description} />
+              </span>
+            )}
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function Fields({
   schema,
   draft,
@@ -143,8 +138,13 @@ function Fields({
         const text = typeof value === "string" ? value : "";
         const set = (v: string) => onChange({ ...draft, [k]: v });
         const id = `${prefix}${k}`;
+        const boxes = choices(p);
+        // A checkbox list is named by its fieldset's legend; the heading above it is only drawn.
+        const Head = boxes ? "div" : "label";
         let input;
-        if (p.type === "string" && p.suggestions?.length) {
+        if (boxes) {
+          input = <Checkboxes id={id} legend={`${p.description ?? k}${required ? "" : " (optional)"}`} options={boxes} value={text} onChange={set} />;
+        } else if (p.type === "string" && p.suggestions?.length) {
           const options = p.suggestions.map((o) => (typeof o === "string" ? o : JSON.stringify(o)));
           input = <Suggest id={id} options={options} value={text} onChange={set} />;
         } else if (p.enum || p.type === "boolean") {
@@ -207,14 +207,14 @@ function Fields({
                 {i + 1}
               </span>
             )}
-            <label htmlFor={id} className="flex min-w-0 flex-col gap-0.5">
+            <Head {...(boxes ? { "aria-hidden": true } : { htmlFor: id })} className="flex min-w-0 flex-col gap-0.5">
               <span className="text-[15px] leading-snug text-fg">
                 {numbered && <span className="mr-1.5 font-semibold text-accent sm:hidden">{i + 1}.</span>}
                 <Inline text={p.description ?? k} />
                 {!required && <span className="ml-2 rounded bg-chip px-1.5 py-px align-middle text-[11px] text-muted">optional</span>}
               </span>
               {p.description && <span className="font-mono text-[11px] text-muted opacity-70">{k}</span>}
-            </label>
+            </Head>
             <div className="min-w-0">{input}</div>
           </div>
         );

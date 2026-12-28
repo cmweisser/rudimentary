@@ -414,7 +414,13 @@ Both put an item in "Needs you" and park the routine until a human answers.
 **Forms.** `wait.input` takes a zod schema; the dashboard renders a form from
 its JSON schema (strings, numbers, booleans, enums, arrays of strings, nested
 objects) and the server validates the answer against the zod schema before
-the routine sees it, so the value is typed and checked.
+the routine sees it, so the value is typed and checked. An array of strings is
+a text box with one entry per line; an array of fixed values
+(`z.array(z.enum([…]))`) is a checkbox per value instead, labelled with the
+value, and `z.array(z.union([z.literal("lint").describe("Style only"), …]))`
+adds each literal's description under its box. Either way the answer is the
+array of entries, in the schema's order for checkboxes, and `initial` or the
+default pre-ticks them.
 
 ```ts
 const answers = await ctx.wait.input({
