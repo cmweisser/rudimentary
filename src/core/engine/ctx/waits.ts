@@ -5,10 +5,29 @@ import { refName, type ApprovalResponse, type ReviewResponse, type RoutineResult
 import { decisionMarkdown, decisionProblem, decisionSpec, type DecisionResponse } from "../../decision.ts";
 import { parseDuration, type Duration } from "../../duration.ts";
 import { field, isRecord, toJson, type Json } from "../../json.ts";
-import type { EventRecord } from "../../model.ts";
-import { jsonSchemaOf } from "../kit.ts";
+import type { EventRecord, RoutineRecord } from "../../model.ts";
+import { jsonSchemaOf, specWhere, type EngineDeps } from "../kit.ts";
 import type { ParkOptions, WaitRegistry } from "../waits.ts";
 import type { VisitEnv } from "./env.ts";
+
+/**
+ * Where a new wait for signal `name` starts counting: from when the routine
+ * entered this state, so a signal sent once the state shows (a follow-up to
+ * an idle conversation) is not lost before the state's code registers its
+ * wait; but after the signal an earlier wait for `name` in this visit took,
+ * so a second wait does not fire on the first one's signal.
+ */
+function signalSince(d: EngineDeps, record: RoutineRecord, name: string): { sinceSeq?: number } {
+  const start = d.store.journal.get(record.id, record.visit, "__seq")?.result;
+  if (typeof start !== "number") return {};
+  let since = start;
+  for (const w of d.store.waits.ofRoutine(record.id)) {
+    if (w.visit !== record.visit || w.status !== "resolved" || w.topic !== "routine.signal" || field(specWhere(w.spec), "name") !== name) continue;
+    const seq = isRecord(w.result) && isRecord(w.result["value"]) ? w.result["value"]["seq"] : undefined;
+    if (typeof seq === "number" && seq > since) since = seq;
+  }
+  return { sinceSeq: since };
+}
 
 export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
   const { d, record, journal } = env;
@@ -40,6 +59,7 @@ export function makeWaits(env: VisitEnv, waits: WaitRegistry): Waits {
         await park("event", `signal:${name}`, spec, {
           topic: "routine.signal",
           dueAt: timeoutAt(options.timeout),
+          ...signalSince(d, record, name),
           ...(schema ? { validator: schema } : {}),
         }),
       );

@@ -309,8 +309,12 @@ An event published *after the wait was first registered* counts, even if the
 routine was not parked yet or the process was down: the wait records the bus
 sequence number when it is created and catches up from there. Events before
 that do not count, so **register a wait before you cause what it waits
-for**. Calling `ctx.wait.signal(…)` registers it right away; you can await
-the promise later:
+for**. A signal is the exception at the start of a state: a wait for a
+signal also counts one sent since the routine entered the state, before
+the state's code registered the wait (someone who sees the routine idle
+and sends a follow-up is not lost), except one that an earlier wait for
+the same signal in this visit already took. Calling `ctx.wait.signal(…)`
+registers it right away; you can await the promise later:
 
 ```ts
 const planSignal = defineSignal({ name: "plan", schema: z.object({ text: z.string() }) });
@@ -422,6 +426,15 @@ value, and `z.array(z.union([z.literal("lint").describe("Style only"), …]))`
 adds each literal's description under its box. Either way the answer is the
 array of entries, in the schema's order for checkboxes, and `initial` or the
 default pre-ticks them.
+An object whose properties each pick one of a few strings
+(`z.object({ "1": z.enum(["fix now", "file as ticket", "ignore"]), "2":
+z.enum(["file as ticket", "ignore"]) })`) is a grid of radios: a row per
+property, labelled by its description (else its key), a column per value. A
+row that allows fewer values leaves those cells empty, so one choice per row
+is all an answer can say. A column is labelled by its value, or by a
+literal's description (`z.union([z.literal("fix").describe("Fix now"), …])`).
+`initial` or each property's default picks a row's starting value, and the
+answer is the object of picked values.
 
 ```ts
 const answers = await ctx.wait.input({
