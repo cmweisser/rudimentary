@@ -61,7 +61,9 @@ export function Value({ v, depth = 0 }: { v: Json | undefined; depth?: number })
         <ol className="value-list">
           {shown.map((x, i) => (
             <li key={i}>
-              <Value v={x} depth={depth + 1} />
+              <div className="min-w-0">
+                <Value v={x} depth={depth + 1} />
+              </div>
             </li>
           ))}
         </ol>
