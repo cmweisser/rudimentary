@@ -421,6 +421,15 @@ value, and `z.array(z.union([z.literal("lint").describe("Style only"), …]))`
 adds each literal's description under its box. Either way the answer is the
 array of entries, in the schema's order for checkboxes, and `initial` or the
 default pre-ticks them.
+An object whose properties each pick one of a few strings
+(`z.object({ "1": z.enum(["fix now", "file as ticket", "ignore"]), "2":
+z.enum(["file as ticket", "ignore"]) })`) is a grid of radios: a row per
+property, labelled by its description (else its key), a column per value. A
+row that allows fewer values leaves those cells empty, so one choice per row
+is all an answer can say. A column is labelled by its value, or by a
+literal's description (`z.union([z.literal("fix").describe("Fix now"), …])`).
+`initial` or each property's default picks a row's starting value, and the
+answer is the object of picked values.
 
 ```ts
 const answers = await ctx.wait.input({

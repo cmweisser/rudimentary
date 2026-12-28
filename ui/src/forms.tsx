@@ -1,13 +1,14 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import type { Json, JsonSchema } from "./api.ts";
 import { loadDraft, mergeDraft, saveDraft, type FormDraft } from "./drafts.ts";
-import { choices, convert, initialDraft, isStringArray, picked, toggle, type Choice } from "./formvalues.ts";
+import { choices, convert, initialDraft, isStringArray, picked, radioGrid, toggle, type Choice, type RadioGrid } from "./formvalues.ts";
 
 /**
  * A form for a JSON schema as zod's toJSONSchema writes it: strings, numbers,
  * integers, booleans, enums, strings with suggestions (a menu, plus "other…"
  * to type one), arrays of fixed values (checkboxes), other arrays of strings
- * (one per line), nested objects. Anything else is edited as JSON. Labels
+ * (one per line), objects of fixed-value properties (a radio grid), other
+ * nested objects. Anything else is edited as JSON. Labels
  * come from `description`.
  */
 
@@ -107,6 +108,69 @@ function Checkboxes({ id, legend, options, value, onChange }: { id: string; lege
   );
 }
 
+/**
+ * An object of fixed-value properties as a grid of radios: a row per property,
+ * a column per value. Each row is its own fieldset (named by its label, with
+ * native radios sharing a name, so arrow keys move within the row); a value
+ * the row does not allow leaves its cell empty. Wide, the values head the
+ * columns and the cells are bare radios named by them; narrow, each row
+ * stacks its label over its choices, each labelled.
+ */
+function Radios({ id, legend, grid, value, onChange }: { id: string; legend: string; grid: RadioGrid; value: Draft; onChange: (v: Draft) => void }) {
+  const cols = grid.columns.length;
+  return (
+    <fieldset
+      id={id}
+      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0 sm:grid sm:gap-x-1 sm:gap-y-0"
+      style={{ gridTemplateColumns: `minmax(0,1fr) repeat(${String(cols)}, minmax(4.5rem, max-content))` }}
+    >
+      <legend className="sr-only">{legend}</legend>
+      <div aria-hidden className="hidden text-xs font-medium text-muted sm:col-span-full sm:grid sm:grid-cols-subgrid sm:pb-1.5">
+        <span />
+        {grid.columns.map((c) => (
+          <span key={c.value} className="px-2 text-center">
+            <Inline text={c.label} />
+          </span>
+        ))}
+      </div>
+      {grid.rows.map((r) => {
+        const chosen = typeof value[r.key] === "string" ? value[r.key] : "";
+        const name = `${id}-${r.key}`;
+        return (
+          <fieldset
+            key={r.key}
+            className="m-0 flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-panel px-3 py-2.5 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:items-center sm:gap-y-0 sm:rounded-none sm:border-x-0 sm:border-b-0 sm:bg-transparent sm:px-0 sm:py-2"
+          >
+            <legend className="sr-only">{r.label}</legend>
+            <div aria-hidden className="min-w-0 text-[15px] leading-snug text-fg sm:pr-3">
+              <Inline text={r.label} />
+            </div>
+            <div className="flex flex-wrap gap-2 sm:contents">
+              {grid.columns.map((c) =>
+                r.allowed.includes(c.value) ? (
+                  <label
+                    key={c.value}
+                    className="flex cursor-pointer items-center gap-2 rounded-full border border-line px-3 py-1 text-sm text-fg hover:border-accent has-checked:border-accent has-focus-visible:ring-3 has-focus-visible:ring-[color-mix(in_oklab,var(--accent)_22%,transparent)] sm:justify-center sm:self-stretch sm:rounded-lg sm:border-transparent sm:px-2 sm:has-checked:border-transparent sm:has-checked:bg-[color-mix(in_oklab,var(--accent)_10%,transparent)]"
+                  >
+                    <input type="radio" className="size-4 shrink-0 accent-accent" name={name} value={c.value} checked={chosen === c.value} onChange={() => onChange({ ...value, [r.key]: c.value })} />
+                    <span className="sm:sr-only">
+                      <Inline text={c.label} />
+                    </span>
+                  </label>
+                ) : (
+                  <span key={c.value} aria-hidden className="hidden text-center text-muted/50 sm:block">
+                    –
+                  </span>
+                ),
+              )}
+            </div>
+          </fieldset>
+        );
+      })}
+    </fieldset>
+  );
+}
+
 function Fields({
   schema,
   draft,
@@ -125,7 +189,8 @@ function Fields({
       {Object.entries(schema.properties ?? {}).map(([k, p], i) => {
         const required = schema.required?.includes(k) && p.default === undefined;
         const value = draft[k];
-        if (p.type === "object" && p.properties && typeof value === "object") {
+        const grid = typeof value === "object" ? radioGrid(p) : undefined;
+        if (p.type === "object" && p.properties && typeof value === "object" && !grid) {
           return (
             <fieldset key={k} className="m-0 flex flex-col gap-5 rounded-lg border border-line p-4">
               <legend className="px-1 text-sm font-medium">
@@ -139,10 +204,12 @@ function Fields({
         const set = (v: string) => onChange({ ...draft, [k]: v });
         const id = `${prefix}${k}`;
         const boxes = choices(p);
-        // A checkbox list is named by its fieldset's legend; the heading above it is only drawn.
-        const Head = boxes ? "div" : "label";
+        // A checkbox list or radio grid is named by its fieldset's legend; the heading above it is only drawn.
+        const Head = boxes || grid ? "div" : "label";
         let input;
-        if (boxes) {
+        if (grid && typeof value === "object") {
+          input = <Radios id={id} legend={`${p.description ?? k}${required ? "" : " (optional)"}`} grid={grid} value={value} onChange={(v) => onChange({ ...draft, [k]: v })} />;
+        } else if (boxes) {
           input = <Checkboxes id={id} legend={`${p.description ?? k}${required ? "" : " (optional)"}`} options={boxes} value={text} onChange={set} />;
         } else if (p.type === "string" && p.suggestions?.length) {
           const options = p.suggestions.map((o) => (typeof o === "string" ? o : JSON.stringify(o)));
@@ -207,7 +274,7 @@ function Fields({
                 {i + 1}
               </span>
             )}
-            <Head {...(boxes ? { "aria-hidden": true } : { htmlFor: id })} className="flex min-w-0 flex-col gap-0.5">
+            <Head {...(boxes || grid ? { "aria-hidden": true } : { htmlFor: id })} className="flex min-w-0 flex-col gap-0.5">
               <span className="text-[15px] leading-snug text-fg">
                 {numbered && <span className="mr-1.5 font-semibold text-accent sm:hidden">{i + 1}.</span>}
                 <Inline text={p.description ?? k} />
