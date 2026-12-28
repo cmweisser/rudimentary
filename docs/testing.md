@@ -475,9 +475,11 @@ fails. A test that never reaches a line behaves the same with it changed,
 and one failure is enough to kill a mutant, so the verdicts are those of
 running every test. A line that ran while no test was running (when the
 module loaded) runs every test. Tests that are not a `workflowSuite`'s
-(stories, plain tests) always run. `--all-tests` turns selection off, for
-when a verdict looks wrong; the report says when selection was off and why
-(say, two suite tests ran at once). Mutants run half the cores at a time
+(stories, plain tests) always run. When the tests run transformed code
+(Vitest, tsx), lines are read through its source map: an inline one, or the
+one Vitest's module runner holds; without a map, selection is off.
+`--all-tests` turns selection off, for when a verdict looks wrong; the
+report says when selection was off and why (say, two suite tests ran at once). Mutants run half the cores at a time
 (at most 6) unless `--jobs` says otherwise.
 
 

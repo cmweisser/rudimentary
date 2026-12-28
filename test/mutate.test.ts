@@ -247,6 +247,51 @@ describe("test selection by coverage", () => {
     }
   }, 60_000);
 
+  // Tests that run transformed code (Vitest, tsx): V8's offsets are into that code, not the file. A tiny transform:
+  // a long first line and a wrapper shift every offset, so read against the file they land on the wrong lines.
+  const transformedCheck = (withMap: boolean) => [
+    `import { mutantAware } from ${JSON.stringify(mutantRun)};`,
+    'import { readFileSync } from "node:fs";',
+    'import { fileURLToPath, pathToFileURL } from "node:url";',
+    'import { runInThisContext } from "node:vm";',
+    'const path = fileURLToPath(new URL("./lib.js", import.meta.url));',
+    'const map = Buffer.from(JSON.stringify({ version: 3, sources: ["lib.js"], names: [], mappings: ";;AAAA;AACA;AACA;AACA;AACA;AACA" })).toString("base64");',
+    `const tail = ${withMap ? '`//# sourceMappingURL=data:application/json;base64,${map}\\n`' : '""'};`,
+    'const code = `// ${"x".repeat(120)}\\n(function () {\\n${readFileSync(path, "utf8")}return { high, low };\\n})\\n${tail}`;',
+    "const { high, low } = runInThisContext(code, { filename: pathToFileURL(path).href })();",
+    "const tests = [",
+    '  ["high", async () => { if (!high(10) || high(9)) throw new Error("high"); }],',
+    '  ["low", async () => { if (!low(-1) || low(0)) throw new Error("low"); }],',
+    '  ["both", async () => { if (high(-1) !== low(10)) throw new Error("both"); }],',
+    "];",
+    "let failed = false;",
+    "for (const [name, run] of tests) {",
+    "  try { await mutantAware(name, run)(); } catch { failed = true; }",
+    "}",
+    "process.exit(failed ? 1 : 0);",
+    "",
+  ].join("\n");
+  const plainLib = ["function high(n) {", "  return n >= 10;", "}", "function low(n) {", "  return n < 0;", "}", ""].join("\n");
+
+  it("maps coverage of transformed code back to the file's lines through its source map", async () => {
+    const root = project({ "lib.js": plainLib, "check.mjs": transformedCheck(true) });
+    const mutants = await generate(["lib.js"], root);
+    expect(mutants.map((m) => `${String(m.line)} ${m.change}`)).toEqual(["2 >= → >", "5 < → <="]);
+    const picked = await runMutants({ root, mutants, command: [process.execPath, "check.mjs"], timeoutMs: 30_000 });
+    const all = await runMutants({ root, mutants, command: [process.execPath, "check.mjs"], timeoutMs: 30_000, select: false });
+    expect(picked.selection).toBe("coverage");
+    // Read against the file, the shifted offsets put high's body on low's lines: each mutant ran the wrong tests.
+    expect(picked.results.map((r) => r.tests)).toEqual([["high", "both"], ["low", "both"]]);
+    expect(picked.results.map((r) => r.status)).toEqual(all.results.map((r) => r.status));
+  }, 60_000);
+
+  it("runs every test when transformed code has no source map to read lines by", async () => {
+    const root = project({ "lib.js": plainLib, "check.mjs": transformedCheck(false) });
+    const report = await runMutants({ root, mutants: await generate(["lib.js"], root), command: [process.execPath, "check.mjs"], timeoutMs: 30_000 });
+    expect(report.selection).toEqual({ off: "lib.js ran transformed, without an inline source map naming it" });
+    expect(report.results.map((r) => r.status)).toEqual(["killed", "killed"]);
+  }, 60_000);
+
   it("runs every test when no suite test recorded its coverage", async () => {
     const root = project({ "src/grade.mjs": "export const g = (n) => n >= 10;\n", "check.mjs": 'import { g } from "./src/grade.mjs";\nif (!g(10)) process.exit(1);\n' });
     const mutants = await generate(["src/grade.mjs"], root);

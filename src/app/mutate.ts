@@ -6,7 +6,7 @@ import { cp, glob, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, wri
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MUTATE_ENV, TESTS_INDEX, UNUSABLE_MARK } from "./mutant-run.ts";
+import { MUTATE_ENV, SOURCES_INDEX, TESTS_INDEX, UNUSABLE_MARK } from "./mutant-run.ts";
 
 /**
  * `rudimentary mutate`: mutation testing for workflow code. It plants one-line bugs (a flipped comparison, a
@@ -283,23 +283,112 @@ interface V8Script {
   functions: { ranges: V8Range[] }[];
 }
 
-/**
- * The 1-based lines of `source` that ran, by V8's block coverage of one script. A range nested in another says
- * more than it (V8 lists them outer first), so they are painted outermost first; a line ran when any of its
- * non-blank characters did. Type stripping blanks types in place, so offsets in a .ts file's script are the file's.
- */
-export function linesRun(source: string, functions: V8Script["functions"]): Set<number> {
-  const counts = new Uint32Array(source.length);
+/** How often each character of `code` ran: V8 lists nested ranges after the ones they are in, so later ones win. */
+function paint(length: number, functions: V8Script["functions"]): Uint32Array {
+  const counts = new Uint32Array(length);
   const ranges = functions.flatMap((f) => f.ranges).map((r, i) => ({ ...r, i }));
   ranges.sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset || a.i - b.i);
-  for (const r of ranges) counts.fill(r.count, Math.max(0, r.startOffset), Math.min(source.length, r.endOffset));
-  const out = new Set<number>();
-  let line = 1;
-  for (let i = 0; i < source.length; i++) {
-    const ch = source.charCodeAt(i);
-    if (ch === 10) line++;
-    else if (ch !== 32 && ch !== 9 && ch !== 13 && (counts[i] ?? 0) > 0) out.add(line);
+  for (const r of ranges) counts.fill(r.count, Math.max(0, r.startOffset), Math.min(length, r.endOffset));
+  return counts;
+}
+
+/** Calls `ran(line, column)` (0-based) for each non-blank character of `code` that ran. */
+function eachRun(code: string, counts: Uint32Array, ran: (line: number, col: number) => void): void {
+  let line = 0;
+  let start = 0;
+  for (let i = 0; i < code.length; i++) {
+    const ch = code.charCodeAt(i);
+    if (ch === 10) {
+      line++;
+      start = i + 1;
+    } else if (ch !== 32 && ch !== 9 && ch !== 13 && (counts[i] ?? 0) > 0) ran(line, i - start);
   }
+}
+
+/**
+ * The 1-based lines of `source` that ran, by V8's block coverage of one script whose code is the file's own (plain
+ * JavaScript, or TypeScript whose types were blanked in place); a line ran when any of its non-blank characters did.
+ */
+export function linesRun(source: string, functions: V8Script["functions"]): Set<number> {
+  const out = new Set<number>();
+  eachRun(source, paint(source.length, functions), (line) => out.add(line + 1));
+  return out;
+}
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** A source map's `mappings`: per generated line, its segments as [column, source index, original line]. */
+export function decodeMappings(mappings: string): [number, number, number][][] {
+  const lines: [number, number, number][][] = [];
+  let src = 0;
+  let orig = 0;
+  for (const text of mappings.split(";")) {
+    const segs: [number, number, number][] = [];
+    let col = 0;
+    for (const seg of text.split(",")) {
+      if (!seg) continue;
+      const v: number[] = [];
+      let n = 0;
+      let shift = 0;
+      for (const c of seg) {
+        const d = B64.indexOf(c);
+        n += (d & 31) << shift;
+        if (d & 32) shift += 5;
+        else {
+          v.push(n & 1 ? -(n >>> 1) : n >>> 1);
+          n = 0;
+          shift = 0;
+        }
+      }
+      col += v[0] ?? 0;
+      if (v.length < 4) continue;
+      src += v[1] ?? 0;
+      orig += v[2] ?? 0;
+      segs.push([col, src, orig]);
+    }
+    lines.push(segs);
+  }
+  return lines;
+}
+
+/** A source map, as far as mapping lines needs it. */
+export interface LineMap {
+  sources?: string[];
+  mappings?: string;
+}
+
+/** The last inline source map in `code`, if any. */
+function inlineMap(code: string): LineMap | undefined {
+  const all = [...code.matchAll(/\/\/[#@] sourceMappingURL=data:application\/json[^,\n]*;base64,([A-Za-z0-9+/=]+)/g)];
+  const b64 = all.at(-1)?.[1];
+  return b64 === undefined ? undefined : (JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as LineMap);
+}
+
+/**
+ * The 1-based lines of `file` that ran, when the script V8 covered is `code`, a transform of it: each character that
+ * ran counts for the original line its source map segment points to. The map is `given`, else inline in `code`; null
+ * when neither names the file.
+ */
+export function mappedLinesRun(code: string, file: string, functions: V8Script["functions"], given?: LineMap): Set<number> | null {
+  const map = given ?? inlineMap(code);
+  if (!map) return null;
+  const sources = map.sources ?? [];
+  const want = sources.length === 1 ? 0 : sources.findIndex((s) => s === file || s.endsWith(`/${file}`));
+  if (want < 0 || map.mappings === undefined) return null;
+  const segments = decodeMappings(map.mappings);
+  const out = new Set<number>();
+  let at = -1;
+  let k = 0;
+  eachRun(code, paint(code.length, functions), (line, col) => {
+    const segs = segments[line] ?? [];
+    if (line !== at) {
+      at = line;
+      k = 0;
+    }
+    while (k + 1 < segs.length && (segs[k + 1]?.[0] ?? Infinity) <= col) k++;
+    const seg = segs[k];
+    if (seg && seg[0] <= col && seg[1] === want) out.add(seg[2] + 1);
+  });
   return out;
 }
 
@@ -332,6 +421,15 @@ export async function readTestCoverage(dir: string, copy: string, files: string[
     }
     return undefined;
   };
+  // The transformed code that ran, by url (mutant-run.ts): V8's offsets are into it, not into the file.
+  const ran = new Map<string, { code: string; map?: LineMap }>();
+  if (names.includes(SOURCES_INDEX)) {
+    for (const l of (await readFile(join(dir, SOURCES_INDEX), "utf8")).split("\n").filter(Boolean)) {
+      const { url, file, map } = JSON.parse(l) as { url: string; file: string; map?: LineMap };
+      if (!ran.has(url)) ran.set(url, { code: await readFile(file, "utf8"), ...(map ? { map } : {}) });
+    }
+  }
+  let unmapped: string | undefined;
   const read = async (path: string): Promise<Map<string, Set<number>>> => {
     const out = new Map<string, Set<number>>();
     const { result } = JSON.parse(await readFile(path, "utf8")) as { result: V8Script[] };
@@ -340,7 +438,10 @@ export async function readTestCoverage(dir: string, copy: string, files: string[
       const source = f === undefined ? undefined : sources.get(f);
       if (f === undefined || source === undefined) continue;
       const lines = out.get(f) ?? new Set<number>();
-      for (const l of linesRun(source, script.functions)) lines.add(l);
+      const t = ran.get(script.url);
+      const run = t === undefined ? linesRun(source, script.functions) : mappedLinesRun(t.code, f, script.functions, t.map);
+      if (run === null) unmapped ??= `${f} ran transformed, without an inline source map naming it`;
+      for (const l of run ?? []) lines.add(l);
       out.set(f, lines);
     }
     return out;
@@ -362,6 +463,7 @@ export async function readTestCoverage(dir: string, copy: string, files: string[
   }
   const outside = new Map<string, Set<number>>();
   for (const n of names) if (n.endsWith(".json") && !claimed.has(resolve(dir, n))) merge(outside, await read(join(dir, n)));
+  if (unmapped !== undefined) return { off: unmapped };
   return { tests, outside };
 }
 
