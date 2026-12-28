@@ -75,7 +75,7 @@ and transcripts name real paths.
 | `/home/agent` | the session's private home: the profile's instructions and skills, a git config (your identity, `gh` for GitHub, ssh remotes rewritten to https) |
 | the session's worktrees: `~/.rudimentary/worktrees/<key>/<repo>`, several side by side | read-write |
 | each repository's git directory | read-write (commits land), but `hooks` and `config` read-only, so nothing planted runs later on the host |
-| `read` paths | read-only |
+| `read` paths | read-only, except the paths above inside them: a clone read for reference still takes the commits of its worktree here |
 | the routine's work directory | read-write |
 | the CLI's checkout and token files | read-only, so agents can signal and inspect |
 | the network | open |

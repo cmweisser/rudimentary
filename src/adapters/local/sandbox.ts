@@ -12,7 +12,11 @@ export const SANDBOX_ENV = "/run/rudimentary/env";
 export interface Mounts {
   /** Read-write, at the same path. */
   rw: string[];
-  /** Read-only, at the same path; also used to re-cover parts of a read-write mount (`.git/hooks`). Mounted after `rw`. */
+  /**
+   * Read-only, at the same path; also used to re-cover parts of a read-write mount (`.git/hooks`). Mounted after `rw`
+   * at the same path, and after every mount that contains it: a read-only clone never covers its git directory when
+   * a worktree of it commits there.
+   */
   ro: string[];
 }
 
@@ -35,8 +39,10 @@ export function bwrapArgs(s: SandboxSpec): string[][] {
   a.push(["--proc", "/proc"], ["--dev", "/dev"], ["--tmpfs", "/tmp"], ["--tmpfs", "/home"], ["--tmpfs", "/run"]);
   for (const p of s.optional) a.push(["--ro-bind", p, p]);
   a.push(["--bind", s.home, SANDBOX_HOME]);
-  for (const p of s.mounts.rw) a.push(["--bind", p, p]);
-  for (const p of s.mounts.ro) a.push(["--ro-bind", p, p]);
+  // Outer paths first, so a later mount is never covered by one that contains it; at one depth, read-write first.
+  const depth = (p: string) => p.split("/").filter(Boolean).length;
+  const mounts = [...s.mounts.rw.map((p) => ["--bind", p, p]), ...s.mounts.ro.map((p) => ["--ro-bind", p, p])];
+  a.push(...mounts.sort((x, y) => depth(x[1] ?? "") - depth(y[1] ?? "")));
   a.push(["--ro-bind", s.envFile, SANDBOX_ENV]);
   // Its own pid, ipc, uts and user namespaces; the network stays (the model's API, GitHub, rudimentary).
   a.push(["--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--clearenv"]);

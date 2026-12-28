@@ -78,6 +78,16 @@ describe("sandbox", () => {
     expect(flat.join(" ")).toContain("--clearenv");
   });
 
+  it("mounts a read-only path before a read-write one inside it, and that one's hooks after it", () => {
+    const g = bwrapArgs({ home: "/d/home", envFile: "/d/env", cwd: "/wt/s", mounts: { rw: ["/wt/s", "/g/r/.git"], ro: ["/g/r/.git/hooks", "/g/r", "/wt/s"] }, optional: [] });
+    const flat = g.map((x) => x.join(" "));
+    const at = (s: string) => flat.indexOf(s);
+    expect(at("--ro-bind /g/r /g/r")).toBeLessThan(at("--bind /g/r/.git /g/r/.git"));
+    expect(at("--bind /g/r/.git /g/r/.git")).toBeLessThan(at("--ro-bind /g/r/.git/hooks /g/r/.git/hooks"));
+    // The same path asked both ways stays read-only, as before.
+    expect(at("--bind /wt/s /wt/s")).toBeLessThan(at("--ro-bind /wt/s /wt/s"));
+  });
+
   it("writes secrets to an env file, not the script", () => {
     expect(envFileText({ A: "x y", "B-C": "no", D: "it's" })).toBe("A='x y'\nD='it'\\''s'\n");
     const s = runScript({ command: [["claude", "-p"]], exitFile: "/t/exit", secrets: "/t/env", envFile: "/t/env", cwd: "/w" });
@@ -191,9 +201,17 @@ git -C beta show HEAD:README.md
 printf 'source' > ${writable}/page.md
 test ! -e ${archive}/unrelated.md
 `, { mode: 0o755 });
+    // Commits in the worktree of a clone it is also given to read: the clone, mounted read-only, must not cover the
+    // git directory the worktree commits to; that directory's hooks stay read-only.
+    const committer = join(root, "bin", "commit");
+    writeFileSync(committer, `#!/bin/sh
+set -eu
+if echo x > ${repos[0]}/.git/hooks/pre-commit 2>/dev/null; then exit 3; fi
+echo c > alpha/C.txt && git -C alpha add C.txt && git -C alpha -c user.name=a -c user.email=a@a commit -qm checker
+`, { mode: 0o755 });
     const checkerRunner = new LocalRunner({
       exec: nodeExec, clock: systemClock, dir: join(root, "data"),
-      config: { profiles: { checker: { harness: "pi", command: checker } } },
+      config: { profiles: { checker: { harness: "pi", command: checker }, committer: { harness: "pi", command: committer } } },
     });
     const spec = { profile: "checker", description: "fresh checker", mode: "batch" as const, cwd: s.cwd ?? "", worktree: false, prompt: "check" };
     const fresh = await checkerRunner.start({ ...spec, write: [writable] });
@@ -202,5 +220,8 @@ test ! -e ${archive}/unrelated.md
     const readOnly = await checkerRunner.start({ ...spec, read: [writable] });
     expect((await wait(readOnly)).exitCode).not.toBe(0);
     expect(readFileSync(join(writable, "page.md"), "utf8")).toBe("source");
+    const reading = await checkerRunner.start({ ...spec, profile: "committer", read: [repos[0] ?? ""] });
+    expect((await wait(reading)).exitCode).toBe(0);
+    expect(execFileSync("git", ["-C", repos[0] ?? "", "log", "--oneline", key]).toString()).toContain("checker");
   }, 30_000);
 });
