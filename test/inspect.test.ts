@@ -93,7 +93,8 @@ describe("rudimentary inspect", () => {
   });
 
   it("shows what changed between two commits, for a change's review", async () => {
-    const base = execFileSync("git", ["rev-parse", "HEAD~1"], { encoding: "utf8" }).trim();
+    // Git's empty tree: a base every clone has, shallow or with a single commit.
+    const base = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     const res = await fetch(`${process.env["RUDIMENTARY_URL"] ?? ""}/api/source/diff?repo=rudimentary&from=${base}&to=${head}`, { headers: { authorization: "Bearer read" } });
     const d = (await res.json()) as { files: { path: string; additions: number }[]; patch: string; clipped: boolean };
