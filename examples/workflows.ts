@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Constantin Michael Weisser
 import { defineModule, defineSignal, defineWorkflow, renderReview, threadRepliesSchema, z } from "../src/sdk/index.ts";
 import { codeCritique } from "./critique.ts";
+import { prGate } from "./pr-gate.ts";
+import { refineTicket } from "./refine-ticket.ts";
+import { reviewPanel } from "./review-panel.ts";
 
 /**
  * A workflow with no agents, to see the engine and dashboard work:
@@ -178,4 +181,4 @@ export const planImplement = defineWorkflow({
   },
 });
 
-export default defineModule({ name: "examples", workflows: [demo, planImplement, codeCritique] });
+export default defineModule({ name: "examples", workflows: [demo, planImplement, codeCritique, prGate, refineTicket, reviewPanel] });
