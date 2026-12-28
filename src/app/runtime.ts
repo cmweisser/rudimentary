@@ -54,6 +54,11 @@ export type Runtime = ReturnType<typeof createRuntime>;
 /** The local runner's profiles when the config names none: each harness as it is, sandboxed. */
 const defaultLocal: LocalRunnerConfig = { profiles: { claude: { harness: "claude" }, pi: { harness: "pi" } } };
 
+/** Notifications go through `ais notify` when the config has `ais`; otherwise, and with RUDIMENTARY_NOTIFY=0, nowhere. */
+export function defaultNotifier(config: Config, exec: Exec, env: NodeJS.ProcessEnv = process.env): Notifier {
+  return config.ais === undefined || env["RUDIMENTARY_NOTIFY"] === "0" ? silentNotifier : aisNotifier(exec);
+}
+
 /** The composition root: the only place that picks concrete adapters. */
 export function createRuntime(o: RuntimeOptions) {
   const a = o.adapters ?? {};
@@ -63,7 +68,7 @@ export function createRuntime(o: RuntimeOptions) {
   const exec = a.exec ?? nodeExec;
   const fs = a.fs ?? nodeFs;
   const logger = a.logger ?? consoleLogger;
-  const notifier = a.notifier ?? (process.env["RUDIMENTARY_NOTIFY"] === "0" ? silentNotifier : aisNotifier(exec));
+  const notifier = a.notifier ?? defaultNotifier(o.config, exec);
   const store = a.store ?? new SqliteStore(memory ? ":memory:" : join(o.dataDir, "rudimentary.db"));
   const runners = a.runners ?? [
     new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts"), ...o.config.ais }),

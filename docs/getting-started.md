@@ -96,7 +96,8 @@ agent harnesses with named profiles, in tmux or headless, and can resume and
 take over their conversations. Optional: a workflow uses it with
 `runner: "ais"` (or the config with `defaultRunner: "ais"`), and it is the
 one for interactive sessions and take-overs. Notifications go through `ais
-notify`; `RUDIMENTARY_NOTIFY=0` turns them off.
+notify` when the config has `ais` (`ais: {}` is enough); without it there
+are none. `RUDIMENTARY_NOTIFY=0` turns them off either way.
 
 Agents talk back with `rudimentary signal <routine> <name> --data JSON`;
 `ctx.signalCommand(...)` gives the exact command to put in a prompt.

@@ -210,7 +210,7 @@ reason in the routine's history.
 | `step(name, fn)` | yes | runs `fn` once per visit and records its JSON result; on replay returns the record without calling `fn` |
 | `patch(partial)` | yes | merges into `data`, validates against the `data` schema, saves it |
 | `publish(topic, payload)` | yes | publishes in the routine's space. Pass a topic definition to check the payload against the schema's input type |
-| `notify(message)` | yes | a desktop notification (through `ais notify`; `RUDIMENTARY_NOTIFY=0` turns them off) |
+| `notify(message)` | yes | a desktop notification through `ais notify` when the config has `ais` (`ais: {}` is enough), none otherwise; `RUDIMENTARY_NOTIFY=0` turns them off |
 | `log(message)` | yes | a line in the routine's history in the UI |
 | `progress(value)` | no | where the state is, for the dashboard: on the routine page and under the state's node, until the routine moves. `{ label, round, of, phase }` reads "label · round 2/3 · phase"; anything else shows as JSON. Call it whenever it changes; a replay just says it again |
 | `wait.*` | yes | see [Waits](#waits) |

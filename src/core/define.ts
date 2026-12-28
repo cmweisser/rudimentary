@@ -439,8 +439,10 @@ export interface Config {
   defaultRunner?: string;
   server?: { host?: string; port?: number };
   /**
-   * The ais runner. `interactiveArgs`: extra harness arguments for interactive
-   * sessions (and take-overs), by ais profile, e.g. `{ claude: ["--remote-control"] }`.
+   * The ais runner. Present (`ais: {}` is enough): notifications go through
+   * `ais notify`; absent, there are none. `interactiveArgs`: extra harness
+   * arguments for interactive sessions (and take-overs), by ais profile, e.g.
+   * `{ claude: ["--remote-control"] }`.
    */
   ais?: { interactiveArgs?: Record<string, string[]> };
   /**

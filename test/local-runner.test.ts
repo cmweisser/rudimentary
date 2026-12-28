@@ -6,7 +6,7 @@ import { harnessArgs, readEvents } from "../src/adapters/local/harness.ts";
 import { LocalRunner, sessionKey } from "../src/adapters/local/runner.ts";
 import { bwrapArgs, envFileText, runScript } from "../src/adapters/local/sandbox.ts";
 import { nodeExec, systemClock } from "../src/adapters/system/index.ts";
-import { createRuntime } from "../src/app/runtime.ts";
+import { createRuntime, defaultNotifier } from "../src/app/runtime.ts";
 import type { Json } from "../src/core/json.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -239,5 +239,19 @@ describe("the default runner", () => {
     } finally {
       rt.store.close();
     }
+  });
+});
+
+describe("the default notifier", () => {
+  const calls: string[][] = [];
+  const exec = { run: (cmd: string, args: string[]) => { calls.push([cmd, ...args]); return Promise.resolve({ code: 0, stdout: "", stderr: "" }); } } as unknown as Parameters<typeof defaultNotifier>[1];
+
+  it("is silent unless the config has ais, and RUDIMENTARY_NOTIFY=0 silences ais too", async () => {
+    calls.length = 0;
+    await defaultNotifier({ modules: [] }, exec, {}).notify("none");
+    await defaultNotifier({ modules: [], ais: {} }, exec, { RUDIMENTARY_NOTIFY: "0" }).notify("off");
+    expect(calls).toEqual([]);
+    await defaultNotifier({ modules: [], ais: {} }, exec, {}).notify("hello");
+    expect(calls).toEqual([["ais", "notify", "hello"]]);
   });
 });
