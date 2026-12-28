@@ -5,7 +5,7 @@ import { blocks, defineWorkflow, z } from "../src/sdk/index.ts";
 /**
  * A small research flow written only with the building blocks, so every
  * state declares its contract and the contract explorer can test it without
- * a hand-written test. Same shape as the purchase-research lanes:
+ * a hand-written test. A question is scoped, researched in parallel lanes, and reported:
  *
  *   intake ─► scope (agent) ─ready─► lanes (child routines) ─approved─► report (agent) ─► done
  *               │ unclear              │ shortfall                        │ missing
