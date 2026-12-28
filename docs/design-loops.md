@@ -1,8 +1,7 @@
 # Design: models, artifacts, forks and critique loops
 
-Status: implemented on branch `rudimentary-harness-model` (rudimentary,
-ais). 2026-12-07. Where the build differs from the first draft, this note
-says what was built; the API is in [api.md](api.md).
+Why critique loops, models per session, artifacts and forks look the way
+they do. The API is in [api.md](api.md#critique-loops).
 
 ## Problem
 
@@ -119,7 +118,7 @@ const t  = await ctx.sessions.transcript(ss[0].id)                // text, journ
 - The session record also keeps the profile and the directory it ran in
   (`cwd`, from `ais state`): a checker runs in the maker's worktree.
 
-**Prompt templates** move from flows into the SDK:
+**Prompt templates** are in the SDK:
 `renderPrompt(template, vars)` fills `{{name}}` and keeps
 `{{#name}}…{{/name}}` when `name` is truthy (`{{^name}}` when not); an
 unknown placeholder is an error, so a typo shows at once. Reading template
@@ -231,13 +230,3 @@ state map, and cleared when the state is left. The loop reports
   retrospective prompt (forks leave the originals as they were), read the PR
   review events, and fan the same prompt out to several models or prompt
   variants in parallel. Each answer is an artifact; a last turn merges them.
-
-## Order of work
-
-1. ais: `--model`, `--model-fallback`, model on the record, fork headless with a prompt.
-2. rudimentary: `model` on `AgentSpec`, ais runner passes it, session keeps profile/model/cwd, `ModelUnavailable` fails without retry.
-3. Artifacts.
-4. Sessions: tags, list, transcript, fork; `renderPrompt`.
-5. `ctx.progress` and the dashboard.
-6. `critiqueLoop`, `loopRecord`.
-7. Example workflow (escalation, learn with fan-out) and the API docs.

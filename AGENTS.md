@@ -17,6 +17,11 @@ public API), `ui/` (dashboard). `docs/architecture.md` explains the layers;
   what the docs say.
 - The other `docs/design-*.md` cover their area (loops, turns, executors,
   spaces, ask, chat).
+- The CLI, config or runners: `docs/getting-started.md`. The README stays a
+  one-page overview; its workflow is `examples/plan-issue.ts`, tested in
+  `test/example-plan.test.ts`.
+- `examples/refine-ticket.ts` and `examples/review-panel.ts` have suites and
+  stories in `test/example-*.test.ts`: keep them passing.
 
 ## Rules
 

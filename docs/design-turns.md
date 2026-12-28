@@ -1,7 +1,9 @@
 # Design: agents in turns, the PR loop on GitHub
 
-Status: accepted, implemented on branch `agent-harness-interaction`
-(rudimentary, flows, ais). 2026-12-01.
+Why agents work in turns over one resumed conversation, and how a PR loop
+runs on GitHub instead of in a terminal. The examples name the ais runner;
+the `local` runner does the same with its own process model
+([design-executors.md](design-executors.md)).
 
 ## Problem
 
@@ -154,6 +156,3 @@ on your own PR. Hence:
   with `ais restart <id>` in a terminal is not recorded with the routine, so
   nothing waits for it: CI or GitHub feedback can start a turn on the same
   conversation meanwhile. Prefer the button.
-- The Claude login on this machine says it can expire before 2026-12-04, and
-  suggests `claude setup-token` for unattended jobs. Headless turns hit
-  that too.

@@ -1,6 +1,6 @@
 # Chat: a conversation with an agent, from the dashboard
 
-Status: built on branch `interactive-claude-sessions-all`. The API is in
+The API is in
 [api.md](api.md#chat-conversations-with-an-agent). Supersedes
 [Ask](design-ask.md).
 
@@ -8,7 +8,7 @@ Status: built on branch `interactive-claude-sessions-all`. The API is in
 
 Rudimentary drives agents through workflows. Some work is not a workflow
 yet: planning a feature, breaking it into tickets, deciding what to do next,
-changing the flows themselves. Before chat, that meant a terminal. Chat
+changing the workflows themselves. Before chat, that meant a terminal. Chat
 brings the conversation to the dashboard, without becoming a harness: the
 agent is claude, pi or any ais profile, with everything it has in a terminal
 (skills, `gh`, the repos), and rudimentary only carries the messages.

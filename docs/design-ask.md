@@ -1,6 +1,6 @@
 # Ask: an agent that answers questions about the installation
 
-Status: built on branch `ask-agent`. The API is in
+The API is in
 [api.md](api.md#ask-questions-about-the-installation). Superseded by
 [chat](design-chat.md) where that is loaded: the dashboard's Ask entry points
 start chats, and asks from before stay readable.
@@ -68,7 +68,7 @@ ending with the command for the next level of detail:
 (`GET /api/builds`, in the store, so it survives restarts). `inspect visit`
 names the start before the visit and any restart during it. The agent then
 reads the file at that commit through the server
-(`inspect source PATH --repo flows --at SHA`, `--grep TEXT`), which runs
+(`inspect source PATH --repo my-workflows --at SHA`, `--grep TEXT`), which runs
 `git show` and `git grep` in the builds' own checkouts and nowhere else, or
 with `git -C <checkout> show SHA:PATH` itself. Visits older than the first
 remembered start get the last commit before them (`/api/source/before`), an
@@ -87,7 +87,7 @@ What is enforced:
    with a commit and a path checked for shape (no `..`, no options); they
    cannot reach other files or change anything.
 3. **The working directory** is the routine's own work directory, not the
-   flows checkout; no worktree is made.
+   workflows checkout; no worktree is made.
 
 What is not, and why: the agent is a coding harness with a shell, running
 as the same user as the server. Nothing stops it from reading
@@ -111,9 +111,11 @@ The answer itself cannot change anything: the workflow only stores it.
 
 ## Flow-change proposals
 
-Built as the `change` workflow (`rudimentary/modules/change`; API in
-[api.md](api.md#change-flow-changes-from-the-dashboard)). What follows is the
-design it came from; where the build differs, it says so.
+The `change` workflow (`rudimentary/modules/change`; API in
+[api.md](api.md#change-flow-changes-from-the-dashboard)) is the write side,
+kept apart so that ask stays read-only. A change is always asked for by a
+person, runs in a worktree, and ends in a pull request reviewed as the
+contract diff and the code diff.
 
 - **Not a fork of the ask's session.** A fork runs in its source's directory,
   and the change needs a worktree; the change agent starts fresh in its
@@ -123,22 +125,3 @@ design it came from; where the build differs, it says so.
   live database, replayed with the changed config).
 - **A round with no commits** gets its own card without approve (the contract
   explorer found approving nothing was possible).
-
-The original sketch:
-
-- **Read** is this: the agent already finds the state, its contract and its
-  code at the commit that ran.
-- **Write** is a second workflow, not a mode of this one, so ask stays
-  read-only: `propose` takes an ask's conversation (its routine and last
-  session) and starts a worktree session on the flows repo (`worktree: true`,
-  `fork:` the ask's session so it keeps what it read), a turn that ends with
-  a PR. The person starts it from an answer ("propose a fix"), so a write is
-  always asked for.
-- **Review** is the contract diff: load both commits' workflows (the explorer
-  already loads a workflow outside the server), compare their manifests
-  (states, exits, reads, writes, ensures), and run the contract explorer on
-  the changed states of the proposed version. The dashboard shows the
-  manifest diff and the explorer's report beside the PR's diff, as a
-  decision card whose evidence links both.
-- `EvidenceRef`'s source-file ref already names a file at a commit; a
-  proposal's card adds the PR as a `url` ref.

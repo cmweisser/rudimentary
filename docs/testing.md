@@ -1,13 +1,22 @@
 # Testing workflows
 
-How to test a workflow, what the tooling does for you, and what a good suite
-looks like. The API reference is [api.md](api.md#testing-workflows); why it
-works this way is [design-testing.md](design-testing.md).
+A workflow runs for days, talks to agents that answer anything, and waits on
+people and GitHub. Testing it end to end by hand is slow, and a test that
+scripts one path through it says little about the others. rudimentary
+therefore tests workflows **state by state, from what each state declares**:
+the platform drives every branch it can find, and you add the one line per
+behaviour that only you know.
 
-Every example here is from [`examples/pr-gate.ts`](../examples/pr-gate.ts), a
-small flow that waits for green CI on a pull request (an agent fixes red CI at
-most twice), asks you, and merges. Its whole suite is
-[`test/workflow-suite.test.ts`](../test/workflow-suite.test.ts).
+The API reference is [api.md](api.md#testing-workflows); why it works this
+way is [design-testing.md](design-testing.md). Every example here is from
+[`examples/pr-gate.ts`](../examples/pr-gate.ts), a small flow that waits for
+green CI on a pull request (an agent fixes red CI at most twice), asks you,
+and merges. Its whole suite is
+[`test/workflow-suite.test.ts`](../test/workflow-suite.test.ts). Two larger
+suites, with a story each:
+[`refine-ticket`](../test/example-refine.test.ts) (an agent's questions
+become a form) and [`review-panel`](../test/example-review-panel.test.ts)
+(three agents at once, a decision, a stale-head guard).
 
 ## The model: four layers
 
@@ -23,12 +32,26 @@ that green checks on an older commit are not green, or that the limit is two
 fixes and not three. **A case is the one line that says so.** Write many
 cases, few stories.
 
+## The tools at a glance
+
+| tool | what it is for |
+|---|---|
+| contracts (`blocks()`: `reads`, `writes`, `requires`, `exits` with `ensures`) | say what a state may do, so the platform can check, draw and test it. Production runs them in warn mode (`rudimentary start --contracts enforce` to fail instead) |
+| `workflowSuite(flow, { cases, sampled, waive })` | a workflow's tests: one per state, explored from samples and from each case |
+| `commands()`, `json()`, `githubWorld()` | the world a case runs in: what commands and GitHub answer, and what was posted |
+| `scenario(rt, name)` with `testRuntime`, `FakeRunner`, `FakeExec` | stories: a routine through the real engine, driven like a person and agents would |
+| `exploreState`, `exploreWorkflow`, `exploreFromStart` | the explorer underneath, for your own assertions |
+| `exitCoverage`, `suiteCoverage` | which exits stories witnessed; which installed workflows lack a suite |
+| `rudimentary test` | what the explorer sees in an installation, before you write anything; `--scaffold` writes the suites' skeletons |
+| `rudimentary mutate` | plants one-line bugs: which lines no test pins down |
+| `rudimentary replay-check`, the contract diff | before deploying a change: do the parked routines still replay, and which visits would route differently ([api.md](api.md#comparing-two-versions-the-contract-diff)) |
+
 ## A suite in one page
 
 ```ts
 import { test } from "node:test";                      // or vitest's `it`, or any runner
 import { commands, json, workflowSuite } from "rudimentary/testing/contracts";
-import { MAX_FIXES, prGate } from "../workflows/pr-gate.ts";
+import { MAX_FIXES, prGate } from "../workflows/pr-gate.ts";   // examples/pr-gate.ts in this repo
 
 // The world, declared: what `gh pr view` says (open, head h1, one passing check), unless told otherwise.
 const pr = (over = {}) => json({ state: "OPEN", headRefOid: "h1", statusCheckRollup: [{ name: "tests", conclusion: "SUCCESS" }], ...over });
@@ -432,11 +455,11 @@ missing (a limit tested far from its boundary, an effect never checked).
 
 ```
 $ rudimentary mutate --files examples/pr-gate.ts --max 10 --jobs 4 -- npx vitest run test/workflow-suite.test.ts
-[2/10] killed   examples/pr-gate.ts:79 ctx.exit("merged" → ctx.exit("closed"
-[4/10] killed   examples/pr-gate.ts:88 >= → >
-[8/10] killed   examples/pr-gate.ts:113 line removed
+[2/10] killed   examples/pr-gate.ts:81 ctx.exit("merged" → ctx.exit("closed"
+[4/10] killed   examples/pr-gate.ts:90 >= → >
+[7/10] killed   examples/pr-gate.ts:115 line removed
 …
-10 mutants (of 33 generated): 10 killed, 0 survived, 0 timed out, 0 skipped · score 100% · baseline 2s
+10 mutants (of 33 generated): 10 killed, 0 survived, 0 timed out, 0 skipped · score 100% · baseline 4s
 ```
 
 `--list` prints the mutants without running them; `--max` picks evenly across

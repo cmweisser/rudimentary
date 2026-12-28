@@ -1,7 +1,7 @@
 # Design: agent executors, and the local runner
 
-Status: first version built on branch `chat-time-rethink-how` (rudimentary,
-flows). 2026-12-20. API: [api.md](api.md#the-local-runner).
+Why the `local` runner exists and how its sandbox works. API:
+[api.md](api.md#the-local-runner).
 
 ## Problem
 
@@ -13,7 +13,7 @@ Every agent rudimentary runs went through ais, with Claude Code or pi:
   program: polling a file for a session id, matching tmux pane ids (which
   are reused), a grace period for sessions ais marks dead at birth, claude's
   private session files for transcripts (pi had none), a paid request to
-  check a model, and turns that died with `flows.service`.
+  check a model, and turns that died when the service restarted.
 - **Your setup leaks in.** Headless claude loaded `~/.claude/CLAUDE.md`,
   your skills, ais's hooks: whatever was there for your own sessions. Skills
   kicked in that no flow asked for.
@@ -24,7 +24,7 @@ The `AgentRunner` port already made runners pluggable. This adds a second
 runner, `local`, and separates two questions:
 
 - **What the agent is**: a *profile* in the config (versioned with the
-  flows): harness, instructions, skills, environment (tokens), extra mounts,
+  workflows): harness, instructions, skills, environment (tokens), extra mounts,
   limits. Nothing else reaches the agent.
 - **Where it runs**: `sandbox: true` (default) in bubblewrap, or `false` on
   the host with the whole machine (the profile's config still replaces
