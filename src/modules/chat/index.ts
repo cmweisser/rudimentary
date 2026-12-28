@@ -137,7 +137,7 @@ Link what you mention so the person can open it: a routine \`[title](#/routines/
 
 ## How to reply
 
-Markdown. Lead with the answer; be as short as the question allows. If you need a decision from the person, ask it plainly and end your turn: they answer in their next message. Do not send \`ais notify\`: the dashboard shows your reply.
+Markdown. Lead with the answer; be as short as the question allows. If you need a decision from the person, ask it plainly and end your turn: they answer in their next message.
 
 {{context}}
 

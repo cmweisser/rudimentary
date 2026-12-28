@@ -165,7 +165,7 @@ A source's \`ref\` is exactly one of:
 - \`{ "repo": "<repo, e.g. flows>", "sha": "<commit, 7 to 40 hex>", "path": "<file>", "line": <n> }\`
 - \`{ "url": "<https://…>" }\`
 
-Then send it with \`{{signal}} --data-file {{file}}\` (that command, not \`--data\`), once. If it is refused, fix what the error says and send it again. Do not notify anyone (no \`ais notify\`): the dashboard shows your answer.`;
+Then send it with \`{{signal}} --data-file {{file}}\` (that command, not \`--data\`), once. If it is refused, fix what the error says and send it again.`;
 
 const NEXT = `A follow-up question in the same conversation:
 
@@ -173,7 +173,7 @@ const NEXT = `A follow-up question in the same conversation:
 
 {{context}}
 
-The same rules hold: read-only, sources as refs. Write the new answer to a new file, \`{{file}}\` (not an earlier one), and send it once with \`{{signal}} --data-file {{file}}\`. No \`ais notify\`.`;
+The same rules hold: read-only, sources as refs. Write the new answer to a new file, \`{{file}}\` (not an earlier one), and send it once with \`{{signal}} --data-file {{file}}\`.`;
 
 /** The `ask` workflow. */
 export function askWorkflow(o: AskOptions = {}) {

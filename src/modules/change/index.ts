@@ -171,7 +171,7 @@ Write JSON to a new file, \`{{file}}\`, in the worktree's root, and do not commi
 { "summary": "<one line: what changes, for the PR title>", "description": "<Markdown: what changed and why, what it means for routines that are running, what you checked>", "states": [{ "workflow": "<name>", "state": "<state>" }] }
 \`\`\`
 
-\`states\`: every state you changed, added or removed. Then send it with \`{{signal}} --data-file {{file}}\`, once. If it is refused, fix what the error says and send it again. No \`ais notify\`: the dashboard shows your result.`;
+\`states\`: every state you changed, added or removed. Then send it with \`{{signal}} --data-file {{file}}\`, once. If it is refused, fix what the error says and send it again.`;
 
 const NEXT = `The person reviewed your change and sent it back:
 
@@ -179,7 +179,7 @@ const NEXT = `The person reviewed your change and sent it back:
 
 {{checks}}
 
-Change it accordingly, on the same branch (new commits; do not rewrite the earlier ones), run \`npm run check\`, then write a new file, \`{{file}}\`, with the same shape as before (summary, description, states: all states the change touches so far), and send it once with \`{{signal}} --data-file {{file}}\`. No \`ais notify\`.`;
+Change it accordingly, on the same branch (new commits; do not rewrite the earlier ones), run \`npm run check\`, then write a new file, \`{{file}}\`, with the same shape as before (summary, description, states: all states the change touches so far), and send it once with \`{{signal}} --data-file {{file}}\`.`;
 
 function contextText(c: ChangeContext): string {
   const lines = [
