@@ -7,7 +7,8 @@ import { defineWorkflow, defineModule, z, type StateContext } from "rudimentary/
 ```
 
 `src/sdk/index.ts` is the whole public surface. dependency-cruiser fails the
-build if a module or an example imports anything else from `src/`, so what is
+build if a module or an example imports anything else from `src/` (other
+modules aside), so what is
 on this page is what you can rely on; the engine behind it can change.
 `test/docs.test.ts` fails if something is exported from the sdk and not
 described here.
@@ -32,7 +33,7 @@ Contents: [Building blocks](#building-blocks) ·
 | trigger | "start workflow W when …" | `eventTrigger`, `scheduleTrigger` | the config |
 | job | scheduled background work with state on disk (pollers) | `defineJob`, configured with `job()` | kind: a module; instance: the config |
 | wait provider | a custom kind of thing a routine can wait for | a `WaitProvider` object | a module |
-| runner | something that runs agent sessions | an `AgentRunner` object | a module (built in: `ais`) |
+| runner | something that runs agent sessions | an `AgentRunner` object | a module (built in: `local`, `ais`) |
 | module | a bundle of the above | `defineModule` | the config |
 | pool | a limit on how many routines hold a slot at once, or start per hour/day | `pool` | the config |
 | config | what one installation loads | `defineConfig` | the file `rudimentary start` finds |
@@ -209,7 +210,7 @@ reason in the routine's history.
 | `step(name, fn)` | yes | runs `fn` once per visit and records its JSON result; on replay returns the record without calling `fn` |
 | `patch(partial)` | yes | merges into `data`, validates against the `data` schema, saves it |
 | `publish(topic, payload)` | yes | publishes in the routine's space. Pass a topic definition to check the payload against the schema's input type |
-| `notify(message)` | yes | a desktop notification (`ais notify`) |
+| `notify(message)` | yes | a desktop notification (through `ais notify`; `RUDIMENTARY_NOTIFY=0` turns them off) |
 | `log(message)` | yes | a line in the routine's history in the UI |
 | `progress(value)` | no | where the state is, for the dashboard: on the routine page and under the state's node, until the routine moves. `{ label, round, of, phase }` reads "label · round 2/3 · phase"; anything else shows as JSON. Call it whenever it changes; a replay just says it again |
 | `wait.*` | yes | see [Waits](#waits) |
@@ -443,7 +444,7 @@ server accepts any string the field's own schema accepts.
 
 ```ts
 schema: z.object({
-  category: suggest(["expenses:Food", "expenses:Leisure"]).default("expenses:Food").describe("Which category is **Ataj**?"),
+  category: suggest(["bug", "feature", "chore"]).default("bug").describe("What kind of ticket is **#12**?"),
 }),
 ```
 
@@ -537,7 +538,7 @@ your `gh` does.
 
 ```ts
 const sessionId = await ctx.agent.start({
-  profile: "claude",          // an ais profile
+  profile: "claude",          // a profile of the runner: one of `local.profiles`, or an ais profile
   mode: "interactive",        // or "batch": runs the prompt to its end and exits
   description: "implement",   // the session's name; also the journal key, so keep it stable
   prompt: "…",
@@ -573,7 +574,8 @@ model: { id: "fable", fallback: ["opus", "default"] }   // the first available; 
 
 The ais runner passes it as `ais run --model … --model-fallback …`; ais
 checks availability with the profile's `model.check` before it starts
-anything (see ais's README). When nothing allowed is available the runner
+anything (the local runner does not check: an unknown model fails the
+turn). When nothing allowed is available the runner
 throws `ModelUnavailableError`, and the engine fails the routine **without
 retrying**, whatever the retry policy: it shows in "Needs you" with the
 models tried, and Retry once the model is back. A resume or fork keeps its
@@ -1068,7 +1070,7 @@ changed state.
 
 **Over HTTP.** `GET /api/contracts/diff?from=<rev>&to=<rev>[&workflow=W][&repo=R][&limit=N]`
 (read-only, so the read token may call it). A rev is a commit sha (or a
-branch or tag) of the installation's repo (the config's checkout, `flows`;
+branch or tag) of the installation's repo (the config's checkout, e.g. `my-workflows`;
 `repo` defaults to it), or `running`: the workflows the server has loaded.
 The commit is resolved in that checkout, so an unpushed commit on a branch of
 another worktree of the same repository works. Its tree is unpacked into a
@@ -1126,7 +1128,7 @@ this person's attention; workflows refer to them by name:
 // config
 pools: [
   pool("agents", { limit: 4, perHour: 4, perDay: 16, description: "agent sessions at once" }),
-  pool("agents/*", { limit: 3 }),   // a family: agents/soi, agents/whatnow, … each get limit 3
+  pool("agents/*", { limit: 3 }),   // a family: agents/shop, agents/docs, … each get limit 3
   pool("refine", { limit: 1, perHour: 6 }),
 ],
 
@@ -1422,13 +1424,13 @@ however the routines got out of step with the board.
 ```ts
 import github, { board, githubProject, type TicketEvent } from "rudimentary/modules/github";
 
-const whatnow = board({ owner: "cmweisser", number: 1 });          // ownerType "user" by default
-jobs: [job("whatnow-board", githubProject, { config: whatnow.config, schedule: { every: "10m" } })], // each poll is a GraphQL query per 100 items
+const shop = board({ owner: "acme", number: 1 });                  // ownerType "user" by default
+jobs: [job("shop-board", githubProject, { config: shop.config, schedule: { every: "10m" } })], // each poll is a GraphQL query per 100 items
 
 // in a state: writes, each one `gh` call, wrapped in steps
-await ctx.step("in progress", () => whatnow.setStatus(ctx, ctx.input.itemId, "In Progress"));
-await ctx.step("hand-off", () => whatnow.comment(ctx, ctx.input.url, summary));
-const ticket = await ctx.step("read", () => whatnow.read(ctx, ctx.input.url)); // title, body, state, comments
+await ctx.step("in progress", () => shop.setStatus(ctx, ctx.input.itemId, "In Progress"));
+await ctx.step("hand-off", () => shop.comment(ctx, ctx.input.url, summary));
+const ticket = await ctx.step("read", () => shop.read(ctx, ctx.input.url)); // title, body, state, comments
 ```
 
 ### Pull requests
@@ -1482,15 +1484,15 @@ environment).
 import jiraModule, { jira, jiraIssues, renderIssue, type JiraIssueEvent } from "rudimentary/modules/jira";
 
 const j = jira({ site: "acme.atlassian.net" });
-const issue = await ctx.step("read", () => j.issue("QT-7"));   // description, parent, subtasks, links (with status), comments
+const issue = await ctx.step("read", () => j.issue("SHOP-7"));   // description, parent, subtasks, links (with status), comments
 const prompt = renderIssue(issue);                              // the same as Markdown, for an agent
-await ctx.step("start", () => j.transition("QT-7", "In Progress")); // a transition's name or its target status
-await ctx.step("hand-off", () => j.comment("QT-7", markdown));  // converted to wiki markup
-const key = await ctx.step("follow-up", () => j.create({ project: "QT", type: "Task", summary, description }));
-await ctx.step("link", () => j.link("Relates", key, "QT-7"));
-await ctx.step("label", () => j.labels("QT-7", { add: ["auto"], remove: ["later"] })); // the other labels stay
+await ctx.step("start", () => j.transition("SHOP-7", "In Progress")); // a transition's name or its target status
+await ctx.step("hand-off", () => j.comment("SHOP-7", markdown));  // converted to wiki markup
+const key = await ctx.step("follow-up", () => j.create({ project: "SHOP", type: "Task", summary, description }));
+await ctx.step("link", () => j.link("Relates", key, "SHOP-7"));
+await ctx.step("label", () => j.labels("SHOP-7", { add: ["auto"], remove: ["later"] })); // the other labels stay
 
-const hits = await ctx.step("search", () => j.search("parent = QT-1", 50)); // key, status, assignee, updated, parent, links (with status)
+const hits = await ctx.step("search", () => j.search("parent = SHOP-1", 50)); // key, status, assignee, updated, parent, links (with status)
 
 // a poller: one JQL, jira.issue events (appeared, status, updated, gone)
 jobs: [job("my-tickets", jiraIssues, { config: { site: "acme.atlassian.net", jql: "assignee = currentUser() AND updated >= -30d" }, schedule: { every: "5m" } })],
@@ -1516,7 +1518,7 @@ modules: [chat({
     { profile: "pi", label: "pi", models: ["gpt-6-luna"] },
     { profile: "claude-sandbox", label: "claude (sandbox)", runner: "local", models: ["default"] }, // a local profile
   ],
-  repos: { soi: { backend: "/home/me/git/backend" } },  // each space's repos by short name
+  repos: { shop: { backend: "/home/me/git/backend" } },  // each space's repos by short name
   pool: "agents", timeout: "2h", idle: "30d",
 })],
 ```
@@ -1589,7 +1591,7 @@ commit, by build name: nothing else on disk).
 ### Change: flow changes from the dashboard
 
 `rudimentary/modules/change` adds the `change` workflow: a change to the
-installation's flows, asked for from the dashboard (under an Ask answer:
+installation's workflows, asked for from the dashboard (under an Ask answer:
 "propose a change"), made by an agent in its own worktree, checked by the
 platform, reviewed by a person as the contracts before and after plus the
 code diff, and opened as a pull request. Nothing is merged or restarted for
@@ -1598,7 +1600,7 @@ you. It is a separate workflow so `ask` stays read-only.
 ```ts
 import { change } from "rudimentary/modules/change";
 
-modules: [change({ checkout: `${home}/git/flows`, repo: "owner/flows", pool: "agents" })],
+modules: [change({ checkout: `${home}/git/my-workflows`, repo: "acme/my-workflows", pool: "agents" })],
 ```
 
 | state | block | what it does | exits |
@@ -1624,8 +1626,8 @@ read-only (`VACUUM INTO`), starts the config on the copy with fake runners
 and a fake `exec`, writes kept in memory and no jobs or triggers, lets
 every active and failed routine replay its journal, and lists any that
 would fail, move or wait on something else (exit 1 if one would).
-`replayCheck(config, dataDir)` in `rudimentary/src/app/replaycheck.ts` is
-the same as a function.
+(`replayCheck(config, dataDir)` in `src/app/replaycheck.ts` is the same as
+a function; it is not part of the package's exports.)
 
 `GET /api/source/diff?repo&from&to` is the code diff between two commits of
 a build's checkout: `{ files: [{ path, additions, deletions }], patch,
@@ -1756,9 +1758,9 @@ overview.
 
 ```ts
 spaces: [
-  space("whatnow", {
-    title: "whatnow", color: "teal",
-    settings: { repos: { backend: "~/git/whatnow" } },   // ctx.space.settings
+  space("shop", {
+    title: "shop", color: "teal",
+    settings: { repos: { backend: "~/git/shop" } },   // ctx.space.settings
     jobs: [job("board", githubProject, { config: { owner: "me", number: 1 }, schedule: { every: "10m" } })],
     triggers: [eventTrigger({ name: "ready", workflow: "work-ticket", /* … */ })],
     pools: [pool("agents", { limit: 2 })],
@@ -1775,7 +1777,7 @@ The rules:
 | who sees what | a space's triggers, waits and event handlers see its own events and global ones, never another space's. Global triggers and global routines see global events only |
 | triggers | a space's trigger starts routines in its space; a global trigger picks one with `start(…).space` |
 | pools | a name means the global pool and the space's pool of that name; a slot needs room in each |
-| names | jobs, triggers and pools in a space get its name in front: `whatnow:board`. Space names are lowercase letters, digits and dashes; `global` is reserved |
+| names | jobs, triggers and pools in a space get its name in front: `shop:board`. Space names are lowercase letters, digits and dashes; `global` is reserved |
 
 Spaces are for keeping work apart, not a security boundary: every space runs
 as the same user, with the same files, credentials and API token. Use a
@@ -1785,7 +1787,7 @@ separate instance (its own `--data` directory, port and token) for that.
 `ctx.space.waitingOnYou()` counts the items open in "Needs you" for the
 space's routines right now (e.g. to hold back new work while the review queue
 is full); wrap it in `ctx.step` so a replay decides the same way.
-`legacySpace: "whatnow"` in the config moves routines started before spaces
+`legacySpace: "shop"` in the config moves routines started before spaces
 existed into that space, once.
 
 ## Config

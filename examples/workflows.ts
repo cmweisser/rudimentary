@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Constantin Michael Weisser
 import { defineModule, defineSignal, defineWorkflow, renderReview, threadRepliesSchema, z } from "../src/sdk/index.ts";
 import { codeCritique } from "./critique.ts";
+import { planIssue } from "./plan-issue.ts";
 import { prGate } from "./pr-gate.ts";
 import { refineTicket } from "./refine-ticket.ts";
 import { reviewPanel } from "./review-panel.ts";
@@ -181,4 +182,4 @@ export const planImplement = defineWorkflow({
   },
 });
 
-export default defineModule({ name: "examples", workflows: [demo, planImplement, codeCritique, prGate, refineTicket, reviewPanel] });
+export default defineModule({ name: "examples", workflows: [demo, planImplement, codeCritique, planIssue, prGate, refineTicket, reviewPanel] });

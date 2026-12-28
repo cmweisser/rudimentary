@@ -6,7 +6,7 @@
               driving adapters                     driven adapters (ports)
         ┌────────────────────────┐          ┌──────────────────────────────┐
  UI ───►│ http (Fastify, SSE)    │          │ Store      ← sqlite          │
- CLI ──►│                        │          │ AgentRunner← ais (tmux)      │
+ CLI ──►│                        │          │ AgentRunner← local, ais      │
         └──────────┬─────────────┘          │ Exec, FileSystem, Clock,     │
                    ▼                        │ Notifier   ← system, ais     │
         ┌──────────────────────────────┐    └──────────────▲───────────────┘
@@ -39,17 +39,19 @@ to an installation, and they live outside it:
 | engine, store, scheduler, HTTP API, dashboard, CLI | this repo, `src/core`, `src/adapters`, `src/app`, `ui/` | the same everywhere |
 | the public API (`rudimentary/sdk`) | this repo, `src/sdk` | the only thing your code may import |
 | generic modules: the GitHub pollers and client, the ais runner | this repo, `src/modules/*` (`rudimentary/modules/<name>`) | reusable, with nothing personal in them |
-| your workflows, their prompts, your own topics, jobs and wait providers | a repo of your own, for example `~/git/flows` | your process, not the platform's |
+| your workflows, their prompts, your own topics, jobs and wait providers | a repo of your own, for example `~/git/my-workflows` | your process, not the platform's |
 | the config: which modules, which repos to poll, triggers, pool limits, paths | that same repo (`config.ts`), or `~/.rudimentary/config.ts` | one per installation |
 | state: routines, journal, events, approvals | `~/.rudimentary/rudimentary.db` | per machine, never in git |
 
-A work machine is the same platform with a different config and a different
-flows repo. Nothing in this repo needs to change for it.
+A second machine is the same platform with a different config and a
+different workflows repo. Nothing in this repo needs to change for it.
+See [getting-started.md](getting-started.md).
 
 The boundary is enforced twice. Inside this repo, dependency-cruiser
 (`npm run deps`) fails if a module imports anything but `src/sdk`. Outside
-it, the package's `exports` map only lists `rudimentary/sdk` and
-`rudimentary/modules/*`, so Node refuses any deeper import from your repo.
+it, the package's `exports` map only lists `rudimentary/sdk`,
+`rudimentary/modules/*` and the testing entry points, so Node refuses any
+deeper import from your repo.
 
 ## Engine seams
 
@@ -150,7 +152,7 @@ isolation is enforced in two places in `core`, and nowhere else:
 Everything that publishes knows its space: jobs from where they are
 declared, routines from their row, the engine's own events from the routine
 they are about. The bus stores what it is told. Names declared in a space are
-qualified (`whatnow:board`), so job state, schedules and pool leases need no
+qualified (`shop:board`), so job state, schedules and pool leases need no
 extra column. A pool name used in a space resolves to the global pool and
 the space's pool of that name, and a routine takes a slot in each in the
 same all-or-nothing admission as before. See
@@ -160,20 +162,17 @@ same all-or-nothing admission as before. See
 
 `ctx.agent.start(spec)` calls the runner port and records a session row. The
 scheduler refreshes all open sessions with one `runner.status(refs)` call per
-runner (one `ais state` for every session), and stores status, exit code and
-the latest unseen ais notification. That last one is what puts an
-interactive session on the dashboard: the agent called `ais notify` and you
-have not looked yet. Switching to it is `ais select <id>`, shown with a
-copy button.
+runner, and stores status, exit code, usage and (for ais) the latest unseen
+notification, which puts an interactive session on the dashboard.
 
-Batch sessions run headless: the ais runner starts `ais run --headless` in
-the background (it outlives the server) and reads the session id it prints.
-`spec.resume` names an earlier session; the engine hands its handle to the
-runner, which runs `ais run --resume <ais id>`, a new run of the same
-conversation in the same directory. That makes turns: a workflow parks
-between them on a form or a review, and no process waits with it. The
-dashboard reads transcripts through `runner.transcript(ref)` (`ais log
---full`). See [design-turns.md](design-turns.md).
+Batch sessions run headless and outlive the server: the `local` runner
+starts each turn as a transient systemd unit, the ais runner as a detached
+`ais run --headless`. `spec.resume` names an earlier session; the engine
+hands its handle to the runner, which continues the same conversation in the
+same directory. That makes turns: a workflow parks between them on a form or
+a review, and no process waits with it. The dashboard reads transcripts
+through `runner.transcript(ref)`. See [design-turns.md](design-turns.md) and
+[design-executors.md](design-executors.md).
 
 Topic, workflow and signal handles resolve to their names at the context
 edge. The bus and engine still look up registered definitions by name, and
@@ -224,24 +223,22 @@ routine ends; rate limits count leases acquired in the last hour or day.
 |---|---|---|
 | Node ≥ 24 running `.ts` directly | no build step for the server; one process, one command | `erasableSyntaxOnly` (no enums or parameter properties); types are not stripped under `node_modules`, so installing as a dependency needs a link for now |
 | `node:sqlite`, synchronous `Store` port | atomic read-modify-write without locks; zero native deps | a networked store would need an async port |
-| Replay-based durable coroutines | workflows are plain async code, not a DSL | determinism rules for `run` (documented in the README) |
-| ais as the first runner | reuses profiles, worktrees, notifications, resume flags and transcripts | an interactive session's identity comes from matching the pane id in `ais state` |
+| Replay-based durable coroutines | workflows are plain async code, not a DSL | determinism rules for `run` ([api.md](api.md#durability-rules)) |
+| ais as the first runner (optional; `local` needs no ais) | reuses profiles, worktrees, notifications, resume flags and transcripts | an interactive session's identity comes from matching the pane id in `ais state` |
 | Agents work in turns over a resumed conversation, not as live processes | a routine waiting for you holds no process and no slot, and survives restarts; works with any harness ais can resume | no live permission prompts or mid-turn steering; a take-over is `ais restart` in a terminal |
 | Manual moves skip `onExit` | an abandoned visit may be mid-wait; running its exit hook could act on half-done work | exit hooks only run on workflow-chosen moves |
 | Pool slots belong to states, not to sessions | a routine waiting for a human holds nothing, so review time does not block other work | an implementation starts a fresh agent session instead of continuing the planning one; the plan and review travel as files |
 | Plans are documents on the routine, reviewed in the dashboard | comments on lines, versions and diffs without draft PRs and plan commits to clean up | the record lives in rudimentary; workflows post what matters (assessment, hand-off) to the ticket |
 | Waits see events from when they are registered | a second wait for the same signal does not fire on the first one's event | register a wait before causing what it waits for (documented in the API) |
 
-## Not in v1
+## Not yet
 
 - Webhook triggers (the topic and trigger model already fits: a webhook
   adapter publishes on an external topic).
 - Editing trigger and job configuration from the UI (they are code in the
-  config today). Adding them as data, validated by the job's schema, is the
-  natural next step.
-- Diagram layout for state machines (the UI shows states and their `next`).
-- The local runner (systemd units, bubblewrap, agent profiles) is built in:
-  [design-executors.md](design-executors.md). Container or macOS runners:
-  implement `AgentRunner` in a module and register it under `runners`.
+  config today).
+- Runners beyond `local` (Linux) and `ais`: implement `AgentRunner` in a
+  module and register it under `runners`.
 - Durable job runs (a job interrupted by a restart simply runs again at its
   next slot).
+- A networked store: the `Store` port is synchronous, made for SQLite.

@@ -1,199 +1,185 @@
 # rudimentary
 
-Durable workflow state machines for AI agent routines, in one process.
+A durable workflow engine for AI agent routines. You write a workflow as a
+TypeScript state machine; rudimentary runs it as long as it takes, through
+agent sessions, waits on GitHub and on you, crashes and restarts, in one
+process with one SQLite file and a dashboard.
 
-A **workflow** is a template: a finite state machine written in TypeScript,
-with a typed input schema. A **routine** is a running instance of one. Each
-state can act when it is entered, while it is current, and when it is left;
-it decides where to go next, and the engine checks that move against the
-states it declared. Routines survive restarts. A routine whose agent session
-died, or whose step failed, is retried or put in front of you; it is never
-silently lost.
+## Why
 
-Agents run through [ais](../ais). Batch runs are headless; a workflow
-works with an agent in turns, each turn resuming the same conversation, and
-asks you what it needs through the dashboard in between. The dashboard shows
-each session's transcript. Interactive sessions open in tmux
-(`ais run --tmux-session`), and any conversation can be taken over in a
-terminal with `ais restart <id>`, the fallback when something unexpected
-happens. See [docs/design-turns.md](docs/design-turns.md).
-The runner sits behind a port, so containers, systemd units or a macOS
-runner can replace it without touching workflows.
+A coding agent can do much of a ticket's work. The routine around it is the
+hard part: plan, have it checked, ask you, implement, wait for CI, fix, ask
+you again, merge. That routine runs for hours or days, waits on people and
+other systems, and must not lose its place when the machine restarts or an
+agent dies. Writing it as a shell script loses state; a workflow cluster
+(Temporal and the like) is a lot to run for one person's agents.
 
-```
-npm install
-npm run build                     # the dashboard
-node src/app/cli.ts start --config examples/rudimentary.config.ts
-open http://127.0.0.1:7317
-```
+rudimentary is the small version: plain async TypeScript made durable by
+replay, agents run in turns that hold no process while they wait, and every
+question for you lands in one "Needs you" queue. Because each state declares
+a contract, the platform can also **test your workflows for you**.
 
-## What you get in v1
-
-| | |
-|---|---|
-| one process | [engine](docs/architecture.md#engine-seams), scheduler, event bus, HTTP API and dashboard; `rudimentary start` |
-| durable state | SQLite (`~/.rudimentary/rudimentary.db`); routines, waits, approvals, events and job state reload on start |
-| state machines | `onEnter` / `run` / `onExit` per state, declared `next` moves, entry `guard`s, retry policies, manual moves from the UI |
-| durable coroutines | `run` is plain `async` code; durable calls replay without redoing completed work. If the recorded sequence diverges, the visit fails rather than running the wrong operation. See the [in-flight policy](docs/api.md#changing-a-workflow-with-routines-in-flight). |
-| waits | `event`, `signal`, `sleep`, `until`, `file`, `process`, agent `session`, human `approval`, and custom kinds contributed by modules; all with timeouts |
-| pub/sub | every event is validated against its topic's schema and stored; triggers consume it from a durable cursor |
-| triggers | events (`eventTrigger`), schedules (`scheduleTrigger`, cron or interval), API/UI and CLI; deduplicated by key |
-| jobs | scheduled background work with state kept on disk, e.g. the GitHub issues poller that turns issue changes into `github.issue` events |
-| agent turns | `ctx.agent.start({ resume })` continues a session's conversation; batch runs are headless; transcripts in the dashboard; `agentTurn` runs one turn, batch or as an interactive take-over in tmux |
-| models | each agent session names its harness (ais profile) and model; strict, or with fallbacks (`"default"`: the harness's own). ais checks availability before it starts anything; a missing strict model fails the routine at once. The dashboard shows what ran |
-| critique loops | `critiqueLoop`: a maker and a checker, each its own harness, model and conversation, in rounds; the checker's critique is the maker's next prompt; the final round must approve or reject; the workflow routes `approve`, `reject` and `stalled`. Round and phase show on the dashboard |
-| artifacts | `ctx.artifacts`: immutable, versioned outputs (critiques, summaries, loop records) kept with the routine, with who wrote them |
-| looking back | `ctx.sessions` lists a routine's sessions by tag and reads their transcripts; `fork` branches a conversation without touching it; `agentTurns` runs several turns side by side, replay-safe; `renderPrompt` fills templates. See [docs/design-loops.md](docs/design-loops.md) and `examples/critique.ts` |
-| Jira | `rudimentary/modules/jira`: a REST client (read, transition, comment, create, link) and a `jira-issues` poller |
-| "Needs you" | one queue for documents to review (comments on lines, approve / rework), forms to fill in, failed routines (retry / cancel) and agent sessions that sent an unseen notification |
-| pools | concurrency and rate limits (`limit`, `perHour`, `perDay`, per-workspace families) that states hold while they run; queued routines show why they wait |
-| inspecting a routine | click a state for what happened inside it, one visit at a time (‹ ›), as a timeline with each session's prompt and transcript and each artifact a click away; click a move or an arrow for the data it handed on. A prompt made with `renderParts` shows the template's text apart from each value filled in (its variable, and where it came from) |
-| spaces | several projects in one instance: each space has its own routines, events, triggers and pool limits, sees global events but never another space's, and gets its own view in the dashboard next to an overview of all of them ([docs/design-spaces.md](docs/design-spaces.md)) |
-| security | code is loaded only from disk (config and modules); the API accepts data (inputs, decisions, events on topics marked `external`), binds to localhost, and takes `RUDIMENTARY_TOKEN` for a bearer token |
-
-## Writing a workflow
+## A workflow
 
 ```ts
-import { defineWorkflow, z } from "rudimentary/sdk";
+import { blocks, defineWorkflow, RetryableError, z } from "rudimentary/sdk";
 
-export const planImplement = defineWorkflow({
-  name: "plan-implement",
-  input: z.object({ repo: z.string(), task: z.string() }),
-  data: z.object({ plan: z.string().optional(), feedback: z.array(z.string()).default([]) }),
+const Input = z.object({ issue: z.string() });
+const Data = z.object({ plan: z.string().default("") });
+const hasPlan = z.object({ plan: z.string().min(1) });
+const b = blocks<"plan" | "review" | "done" | "dropped", z.infer<typeof Input>, z.infer<typeof Data>>();
+
+export const planIssue = defineWorkflow({
+  name: "plan-issue",
+  input: Input,
+  data: Data,
   initial: "plan",
-  retry: { max: 2, backoff: "30s" },
   states: {
-    plan: {
-      next: ["review"],
-      async run(ctx) {
-        await ctx.agent.run({ profile: "claude", mode: "batch", cwd: ctx.input.repo,
-          description: "plan", prompt: `Write a plan for ${ctx.input.task} to plan.md` });
-        await ctx.patch({ plan: await ctx.step("read", () => ctx.readFile(`${ctx.input.repo}/plan.md`)) });
-        return "review";
+    plan: b.agentStep({                          // one agent turn with a typed result
+      role: "planner",
+      output: z.object({ plan: z.string().min(1) }),
+      retry: { max: 2, backoff: "5m" },
+      contract: { reads: ["input.issue"], writes: ["plan"], exits: { planned: { to: "review", label: "a plan", ensures: hasPlan } } },
+      agent: (ctx) => ({ profile: "claude", mode: "batch", prompt: `Plan the work for ${ctx.input.issue}.` }),
+      then: (out) => {
+        if (!out) throw new RetryableError("the planner sent no plan");
+        return { exit: "planned", patch: { plan: out.plan } };
       },
-    },
-    review: {
-      next: ["implement", "plan"],
-      async run(ctx) {
-        const a = await ctx.wait.approval({ title: "Plan", body: ctx.data.plan, options: ["approve", "rework"] });
-        if (a.comment) await ctx.patch({ feedback: [...ctx.data.feedback, a.comment] });
-        return a.decision === "approve" ? "implement" : "plan";
-      },
-    },
-    implement: {
-      next: ["done"],
-      guard: (ctx) => (ctx.data.plan ? true : "no approved plan"),
-      async run(ctx) {
-        await ctx.agent.start({ profile: "claude", mode: "interactive", worktree: true, cwd: ctx.input.repo,
-          description: "implement", prompt: `${ctx.data.plan}\n\nWhen done run: ${ctx.signalCommand("done")}` });
-        await ctx.wait.signal("done"); // a name alone is enough when there is no payload to parse
-        return "done";
-      },
-    },
+    }),
+    review: b.decision({                         // a card in "Needs you"; the routine waits, durably
+      title: "Plan ready",
+      contract: { reads: ["data.plan"], requires: hasPlan },
+      reason: (ctx) => ctx.data.plan,
+      options: { go: { to: "done", consequence: "accepts the plan" }, drop: { to: "dropped", consequence: "stops here" } },
+    }),
     done: { terminal: true },
+    dropped: { terminal: true },
   },
 });
 ```
 
-Pass topic and workflow definitions to `ctx.publish`, `ctx.wait.event` and
-`ctx.routines.start` to check payloads, filters and inputs. For a signal that
-carries data, pass a `defineSignal({ name, schema })` handle to both
-`ctx.signalCommand` and `ctx.wait.signal` to share its name and schema. See
-[Typed handles](docs/api.md#typed-handles).
-
-Rules for `run`, the price of durability:
-
-- Anything with an effect goes through `ctx` (`step`, `patch`, `publish`,
-  `agent.start`, `notify`, `log`). Those run once per visit; on replay they
-  return their recorded result.
-- Between those calls, code must be deterministic: same input, same calls in
-  the same order. Read `ctx.data` and `ctx.input`; don't read the clock or
-  random numbers outside a `step`.
-- Steps are at-least-once: a crash between the effect and its journal entry
-  repeats it. Make them idempotent where it matters.
-- A state without `run` waits for a human (or the API) to move it.
-
-`examples/workflows.ts` has a complete demo (no agents) and the plan →
-review → implement workflow; `examples/critique.ts` codes and critiques in a
-cheap loop, escalates to a stronger one, and learns from both after the merge.
-
-## Configuration
-
-The config is a TypeScript module, found at `--config`,
-`$RUDIMENTARY_CONFIG`, `./rudimentary.config.ts` or
-`~/.rudimentary/config.ts`:
+And its whole test:
 
 ```ts
-import github, { githubIssues, issueTopic } from "rudimentary/modules/github";
-import { defineConfig, eventTrigger, job } from "rudimentary/sdk";
-import mine from "./my-workflows.ts";
+import { workflowSuite } from "rudimentary/testing/contracts";
 
-export default defineConfig({
-  modules: [github, mine],
-  jobs: [job("gh-backend", githubIssues, { config: { repo: "me/backend", search: "label:ready" }, schedule: { every: "2m" } })],
-  triggers: [
-    eventTrigger({
-      name: "ready-issue",
-      workflow: "plan-implement",
-      on: { event: issueTopic, where: { change: "labeled", added: ["ready"] } },
-      start: (e) => ({ key: `${e.payload.repo}#${e.payload.number}`, input: { repo: "/home/me/git/backend", task: e.payload.url } }),
-    }),
-  ],
+const suite = workflowSuite(planIssue, {
+  cases: { plan: [{ name: "a plan goes to review", answers: { turn: { plan: "1. Add an index" } }, expect: { exit: "planned", patched: { plan: "1. Add an index" } } }] },
 });
+for (const t of suite.tests()) test(t.name, () => t.run());
 ```
 
-Keep your workflows and config in a repo of your own and depend on
-rudimentary with `"rudimentary": "file:../rudimentary"`. npm links the
-directory, so Node sees the sources outside `node_modules` and strips their
-types; a copied install does not work yet. The package exports
-`rudimentary/sdk`, `rudimentary/modules/*` and `rudimentary/testing`, and
-nothing else.
+The suite explores every state on every branch of every wait: each answer
+the agent could send, each option of the card. Leave out `requires` on
+`review` and it fails: a path enters `review` with no plan and puts up a card
+with nothing to decide on. This file is [`examples/plan-issue.ts`](examples/plan-issue.ts).
 
-A **module** (`defineModule`) bundles topics, workflows, jobs, wait providers
-and runners. Built-in modules live in `src/modules/`; your own can live
-anywhere on disk. Modules import only `src/sdk` (enforced).
+## Concepts
 
-Several projects share one instance as **spaces**. Top-level jobs, triggers
-and pools are global; a space declares its own:
+- **Workflow, routine, state.** A workflow is a template with an input
+  schema; a routine is one running instance, keyed by what it is about (an
+  issue URL) so a trigger never starts two. Each state's `run` is ordinary
+  async code that leaves through a declared exit.
+- **Durability by replay.** Effects go through `ctx` (`step`, `patch`,
+  `wait.*`, `agent.*`) and are journaled. After a restart the current state
+  runs again from the top; journaled calls return their recorded results, so
+  the routine arrives back where it was. If changed code would take another
+  path, the visit fails instead of doing the wrong thing.
+- **Waits.** Events, signals, timers, files, agent sessions, child routines,
+  and people: decision cards, forms, line-by-line reviews of documents and
+  diffs. Every wait is a row; a waiting routine holds no process.
+- **Agents in turns.** A turn is one headless run of a harness (Claude Code,
+  pi); the agent ends it with a typed signal. The next turn resumes the same
+  conversation, so a routine can ask you something between turns without
+  keeping a process alive. `critiqueLoop` pairs a maker and a checker on
+  different models; `agentTurns` runs several agents side by side.
+- **Blocks and contracts.** `agentStep`, `decision`, `loop`, `fanOut` and
+  `state` build states that declare what they read, write, require, and
+  where they can leave with what guarantee. The contract is checked while the
+  state runs, drawn on the dashboard, diffed between versions, and tested.
+- **Testing.** Four layers: contracts (in the workflow), explored paths (the
+  platform drives every branch), cases (your decision table of what must
+  happen), stories (a routine across states). `rudimentary test` shows what
+  the explorer sees before you write anything, `rudimentary mutate` plants
+  bugs to show what your suite misses, and `githubWorld` fakes GitHub for all
+  of it. See [docs/testing.md](docs/testing.md).
+- **Events, triggers, jobs.** Pollers (GitHub issues, PRs, project boards,
+  Jira) are jobs that publish typed events; triggers start routines from
+  events or schedules.
+- **Pools and spaces.** Pools limit how many agents run at once or per hour;
+  a routine waiting for you holds no slot. Spaces keep several projects apart
+  in one instance.
 
-```ts
-spaces: [
-  space("backend", {
-    color: "teal",
-    jobs: [job("issues", githubIssues, { config: { repo: "me/backend" }, schedule: { every: "2m" } })],
-    triggers: [/* start routines in this space on its own (and global) events */],
-    pools: [pool("agents", { limit: 2 })], // at most 2 of the global agents for this project
-  }),
-],
+```mermaid
+flowchart LR
+  subgraph you[your repo]
+    W[workflows, prompts] --> C[config.ts]
+  end
+  C -->|loads| E
+  subgraph one[one process]
+    E[engine: routines, journal, waits] --- B[event bus] --- S[scheduler: jobs, triggers, pools]
+    H[HTTP API + dashboard]
+  end
+  E --> DB[(SQLite)]
+  E -->|runner port| R[agent runners: local sandbox, ais]
+  H --- E
+  CLI[CLI and agents' signals] --> H
 ```
 
-A space's routines and triggers see its own events and global ones, never
-another space's. See [docs/design-spaces.md](docs/design-spaces.md).
+## Quickstart
 
-## CLI
-
-```
-rudimentary start [--config FILE] [--data DIR] [--host H] [--port N]
-rudimentary status [--space S]             # what needs you, what is running, by space
-rudimentary run WORKFLOW --input JSON [--key KEY] [--space S]
-rudimentary show ROUTINE                   # state, what it waits for, documents, sessions
-rudimentary signal ROUTINE NAME [--data JSON | --data-file F|-]   # agents call this
-rudimentary doc ROUTINE NAME [--version N] # e.g. the plan under review
-rudimentary limit [POOL limit=N perHour=N --for 3h | POOL --clear]
-rudimentary priority ROUTINE N
-rudimentary emit TOPIC JSON [--space S]    # external topics only
-```
-
-`RUDIMENTARY_URL`, `RUDIMENTARY_TOKEN` (or `RUDIMENTARY_TOKEN_FILE`), `RUDIMENTARY_HOME` (data dir),
-`RUDIMENTARY_NOTIFY=0` (no `ais notify` banners), `RUDIMENTARY_SPACE` (default `--space`).
-
-## Development
+Node 24 or later. Developed and run on Linux.
 
 ```
-npm run check      # tsc (server + ui), eslint (strict-type-checked), dependency-cruiser, vitest
-npm run dev:ui     # vite dev server proxying /api to :7317
+npm install
+npm run build                    # the dashboard
+node src/app/cli.ts start --config examples/rudimentary.config.ts
+open http://127.0.0.1:7317       # start the "demo" workflow: it needs no agents
 ```
 
-Node ≥ 24 runs the TypeScript sources directly (type stripping), so the
-server has no build step; `erasableSyntaxOnly` keeps the code compatible.
-See [docs/architecture.md](docs/architecture.md) for the design.
+See what the explorer makes of the examples, and run their suites:
+
+```
+node src/app/cli.ts test --config examples/rudimentary.config.ts --workflow pr-gate
+npx vitest run test/workflow-suite.test.ts
+```
+
+To run agents, configure a runner: the built-in `local` runner (Linux:
+systemd and bubblewrap, sandboxed) or the `ais` runner. Your own workflows
+live in a repository of your own. Both are in
+[docs/getting-started.md](docs/getting-started.md).
+
+## Examples
+
+| file | what it shows |
+|---|---|
+| [`plan-issue.ts`](examples/plan-issue.ts) | the minimal workflow above |
+| [`workflows.ts`](examples/workflows.ts) | `demo`, without agents: a form, a pool, a line-by-line review; and plan → review → implement with plain states |
+| [`pr-gate.ts`](examples/pr-gate.ts) | the testing reference: wait for green CI, an agent fixes red CI at most twice, you approve, merge |
+| [`refine-ticket.ts`](examples/refine-ticket.ts) | an agent assesses an issue, its questions become a form, bounded rounds, an event handler |
+| [`review-panel.ts`](examples/review-panel.ts) | three reviewers side by side, a verifier, your decision, a guard against new commits |
+| [`critique.ts`](examples/critique.ts) | critique loops on two models, escalation, learning from the sessions afterwards |
+| [`contract-research.ts`](examples/contract-research.ts) | built only from blocks, with child routines (`fanOut`) |
+
+Each has a test in `test/` (`workflow-suite`, `example-*`, `contract-explore`).
+
+## Documentation
+
+- [Getting started](docs/getting-started.md): your workflows repo, config, runners, CLI.
+- [The workflow API](docs/api.md): everything `rudimentary/sdk` exports.
+- [Testing workflows](docs/testing.md): contracts, the explorer, cases, stories, `rudimentary test`, `rudimentary mutate`.
+- [Architecture](docs/architecture.md): layers, durability model, events, sessions, pools.
+- Design notes, the why behind each area: [testing and contracts](docs/design-testing.md),
+  [agents in turns](docs/design-turns.md), [critique loops](docs/design-loops.md),
+  [executors and the sandbox](docs/design-executors.md), [spaces](docs/design-spaces.md),
+  [chat](docs/design-chat.md), [ask](docs/design-ask.md).
+
+## Status
+
+Early, and built for one person running their own agents on their own
+machine. The API still changes. The package is not on npm: depend on a
+checkout (`"rudimentary": "file:../rudimentary"`).
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
