@@ -42,7 +42,7 @@ export interface ChatOptions {
   harnesses?: ChatHarness[];
   /** Old input profile names, still accepted but not offered in the picker. */
   profileAliases?: Record<string, string>;
-  /** Each space's repositories by short name (`{ soi: { backend: "/home/me/git/backend" } }`): a chat works in the ones picked. */
+  /** Each space's repositories by short name (`{ acme: { backend: "/home/me/git/backend" } }`): a chat works in the ones picked. */
   repos?: Record<string, Record<string, string>>;
   /** Pools each turn takes a slot of, e.g. "agents". Default none. */
   pool?: string | string[];

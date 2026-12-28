@@ -287,7 +287,7 @@ export interface JobInstance {
   runOnStart?: boolean;
   /**
    * The full name of a job whose state this one takes over on its first run,
-   * e.g. after it was renamed or moved into a space (`"whatnow-board"`), so a
+   * e.g. after it was renamed or moved into a space (`"storefront-board"`), so a
    * poller does not see everything as new.
    */
   stateFrom?: string;

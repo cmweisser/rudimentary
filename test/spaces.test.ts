@@ -288,11 +288,11 @@ describe("spaces", () => {
     before.start();
     const id = before.engine.start("work", { input: {} }, "test").routine.id;
     await until(() => before.store.leases.held({ routineId: id }).length === 1, "admitted");
-    before.store.leases.insert({ id: "old", pool: "agents/whatnow", routineId: id, visit: 1, scope: "visit", acquiredAt: Date.now(), releasedAt: null });
+    before.store.leases.insert({ id: "old", pool: "agents/storefront", routineId: id, visit: 1, scope: "visit", acquiredAt: Date.now(), releasedAt: null });
     await before.stop();
     const rt = track(runtime(cfg(), { dataDir }));
     rt.start();
-    const old = rt.engine.pools.usage().find((p) => p.name === "agents/whatnow");
+    const old = rt.engine.pools.usage().find((p) => p.name === "agents/storefront");
     expect(old).toMatchObject({ configured: { limit: null }, held: [expect.objectContaining({ routineId: id })] });
     expect(old?.description).toMatch(/no longer declared/);
   });

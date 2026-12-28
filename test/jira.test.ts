@@ -96,10 +96,10 @@ describe("jira client", () => {
   it("adds and removes labels in one edit, and skips an empty one", async () => {
     const f = fakeFetch(() => null);
     const j = jira({ ...auth, fetch: f.fetch });
-    await j.labels("QT-7", { add: ["auto", "repo:nubank/mstctl"], remove: ["later"] });
+    await j.labels("QT-7", { add: ["auto", "repo:acme/shop"], remove: ["later"] });
     expect(f.calls[0]?.method).toBe("PUT");
     expect(f.calls[0]?.url).toBe("https://acme.atlassian.net/rest/api/2/issue/QT-7");
-    expect(f.calls[0]?.body).toEqual({ update: { labels: [{ add: "auto" }, { add: "repo:nubank/mstctl" }, { remove: "later" }] } });
+    expect(f.calls[0]?.body).toEqual({ update: { labels: [{ add: "auto" }, { add: "repo:acme/shop" }, { remove: "later" }] } });
     await j.labels("QT-7", {});
     expect(f.calls).toHaveLength(1);
   });

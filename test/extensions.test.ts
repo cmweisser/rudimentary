@@ -38,7 +38,7 @@ describe("pools", () => {
   it("queues routines beyond a pool's limit and admits them as slots free up", async () => {
     const rt = track(runtime(cfg([pool("agents", { limit: 2 }), pool("agents/*", { limit: 5 })])));
     rt.start();
-    const ids = ["a", "b", "c"].map((k) => rt.engine.start("work", { input: { ws: "soi" }, key: k }, "test").routine.id);
+    const ids = ["a", "b", "c"].map((k) => rt.engine.start("work", { input: { ws: "acme" }, key: k }, "test").routine.id);
     const [a, b, c] = ids as [string, string, string];
     await until(() => holds(rt, a).length === 2 && holds(rt, b).length === 2, "two admitted");
     const queued = await until(() => rt.store.waits.pending({ routineId: c, kind: "slot" })[0]?.progress ?? undefined, "third queued with a reason");
@@ -54,13 +54,13 @@ describe("pools", () => {
   it("limits each member of a family separately", async () => {
     const rt = track(runtime(cfg([pool("agents", { limit: 10 }), pool("agents/*", { limit: 1 })])));
     rt.start();
-    const soi1 = rt.engine.start("work", { input: { ws: "soi" }, key: "1" }, "test").routine.id;
-    const soi2 = rt.engine.start("work", { input: { ws: "soi" }, key: "2" }, "test").routine.id;
-    const other = rt.engine.start("work", { input: { ws: "whatnow" }, key: "3" }, "test").routine.id;
+    const soi1 = rt.engine.start("work", { input: { ws: "acme" }, key: "1" }, "test").routine.id;
+    const soi2 = rt.engine.start("work", { input: { ws: "acme" }, key: "2" }, "test").routine.id;
+    const other = rt.engine.start("work", { input: { ws: "storefront" }, key: "3" }, "test").routine.id;
     await until(() => holds(rt, soi1).length === 2 && holds(rt, other).length === 2, "one per workspace");
     await new Promise((r) => setTimeout(r, 100));
     expect(holds(rt, soi2)).toEqual([]);
-    expect(rt.engine.pools.usage().find((p) => p.name === "agents/soi")?.queued).toEqual([soi2]);
+    expect(rt.engine.pools.usage().find((p) => p.name === "agents/acme")?.queued).toEqual([soi2]);
   });
 
   it("applies rate limits, priorities and temporary overrides", async () => {

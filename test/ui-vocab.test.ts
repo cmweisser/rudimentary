@@ -42,14 +42,14 @@ describe("the dashboard's vocabulary", () => {
   });
 
   it("shortens GitHub links to repo and number", () => {
-    expect(shortLink("https://github.com/gpwsoi/backend/pull/69")).toBe("backend #69");
-    expect(shortLink("https://github.com/cmweisser/whatnow/issues/76")).toBe("whatnow #76");
+    expect(shortLink("https://github.com/acme/backend/pull/69")).toBe("backend #69");
+    expect(shortLink("https://github.com/acme/storefront/issues/76")).toBe("storefront #76");
     expect(shortLink("https://example.com/a")).toBe("example.com/a");
   });
 
   it("reads a body's first line as a link and a sentence", () => {
-    expect(leadOf("[https://github.com/gpwsoi/backend/pull/69](https://github.com/gpwsoi/backend/pull/69) · The tests do not cover what the PR is for.\n\nmore")).toEqual({
-      link: { href: "https://github.com/gpwsoi/backend/pull/69", label: "backend #69" },
+    expect(leadOf("[https://github.com/acme/backend/pull/69](https://github.com/acme/backend/pull/69) · The tests do not cover what the PR is for.\n\nmore")).toEqual({
+      link: { href: "https://github.com/acme/backend/pull/69", label: "backend #69" },
       text: "The tests do not cover what the PR is for.",
     });
     expect(leadOf("## Heading\n\nJust **text** here")).toEqual({ link: null, text: "Just text here" });

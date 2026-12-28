@@ -6,7 +6,7 @@ const H = 3_600_000;
 describe("the System pages' data", () => {
   it("groups jobs that are the same poll on different targets", () => {
     const job = (name: string, job = "github-pulls", space: string | null = null) => ({ name, job, description: "poll PRs", schedule: { every: "10m" }, space });
-    const groups = groupJobs([job("a"), job("board", "github-project", "soi"), job("b"), job("c"), job("d", "github-pulls", "soi")]);
+    const groups = groupJobs([job("a"), job("board", "github-project", "acme"), job("b"), job("c"), job("d", "github-pulls", "acme")]);
     expect(groups.map((g) => g.map((j) => j.name))).toEqual([["a", "b", "c"], ["board"], ["d"]]);
   });
 
@@ -31,12 +31,12 @@ describe("the System pages' data", () => {
       ["prs-a", "github-pulls"],
       ["prs-b", "github-pulls"],
       ["prs-c", "github-pulls"],
-      ["soi:board", "github-project"],
+      ["acme:board", "github-project"],
     ]);
     const f = topicFlow(
       [
         { name: "github.pr", emittedBy: ["prs-a", "prs-b", "prs-c"].map((name) => ({ kind: "job", name })), consumedBy: [{ kind: "workflow", name: "review-pr" }] },
-        { name: "github.ticket", emittedBy: [{ kind: "job", name: "soi:board" }], consumedBy: [{ kind: "workflow", name: "work-ticket" }] },
+        { name: "github.ticket", emittedBy: [{ kind: "job", name: "acme:board" }], consumedBy: [{ kind: "workflow", name: "work-ticket" }] },
         { name: "github.issue", emittedBy: [], consumedBy: [] },
         { name: "job.failed", emittedBy: [{ kind: "job", name: "prs-a" }], consumedBy: [] },
       ],
@@ -44,7 +44,7 @@ describe("the System pages' data", () => {
     );
     expect(f.sources).toEqual([
       { key: "jobs:github-pulls", label: "github-pulls", count: 3 },
-      { key: "job:soi:board", label: "soi:board", count: 1 },
+      { key: "job:acme:board", label: "acme:board", count: 1 },
     ]);
     expect(f.topics).toEqual(["github.pr", "github.ticket"]);
     expect(f.sinks.map((s) => s.label)).toEqual(["review-pr", "work-ticket"]);

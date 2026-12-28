@@ -273,16 +273,16 @@ describe("ais runner", () => {
       },
     };
     const runner = new AisRunner({ exec, fs, clock: { now: () => 0 }, promptDir: "/p" });
-    const turn = await runner.start({ profile: "claude", mode: "batch", group: "soi", description: "implement", cwd: "/repo" });
-    expect(turn).toMatchObject({ id: "h1", headless: true, group: "soi" });
+    const turn = await runner.start({ profile: "claude", mode: "batch", group: "acme", description: "implement", cwd: "/repo" });
+    expect(turn).toMatchObject({ id: "h1", headless: true, group: "acme" });
 
     const next = await runner.start({ profile: "claude", mode: "batch", description: "implement, turn 2", resume: turn });
-    expect(next).toMatchObject({ group: "soi" }); // a resumed turn that names no group keeps it
+    expect(next).toMatchObject({ group: "acme" }); // a resumed turn that names no group keeps it
 
     const taken = await runner.start({ profile: "", mode: "interactive", description: "take over", resume: next });
     const run = calls.find((a) => a[0] === "run") ?? [];
-    expect(run[run.indexOf("--tmux-session") + 1]).toBe("soi");
-    expect(taken).toMatchObject({ pane: "%9", group: "soi" });
+    expect(run[run.indexOf("--tmux-session") + 1]).toBe("acme");
+    expect(taken).toMatchObject({ pane: "%9", group: "acme" });
 
     await runner.start({ profile: "", mode: "interactive", description: "take over", resume: { pane: null, startedAt: 0, id: "old", headless: true } });
     const old = calls.filter((a) => a[0] === "run")[1] ?? [];

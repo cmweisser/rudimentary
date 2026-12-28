@@ -20,7 +20,7 @@ export type RegisteredPool = PoolDef & Placed;
 
 const SPACE_NAME = /^[a-z][a-z0-9-]*$/;
 
-/** The full name of something declared in a space: `whatnow:board`. Global names stay as they are. */
+/** The full name of something declared in a space: `storefront:board`. Global names stay as they are. */
 export function qualify(space: string | null, name: string): string {
   return space === null ? name : `${space}:${name}`;
 }

@@ -17,12 +17,12 @@ const options: ChatOptions = {
     { profile: "claude", models: ["default", "opus", "sonnet"] },
     { profile: "pi", models: ["gpt-6-luna"] },
   ],
-  repos: { soi: { backend: "/git/backend", org: "/git/org" } },
+  repos: { acme: { backend: "/git/backend", org: "/git/org" } },
 };
 
-function start(input: Record<string, unknown> = {}, o: ChatOptions = options, inSpace: string | undefined = "soi") {
+function start(input: Record<string, unknown> = {}, o: ChatOptions = options, inSpace: string | undefined = "acme") {
   const runner = new FakeRunner();
-  const rt = runtime(defineConfig({ modules: [chat(o)], defaultRunner: "fake", spaces: [space("soi")] }), { adapters: { runners: [runner] }, cliCommand: "CLI" });
+  const rt = runtime(defineConfig({ modules: [chat(o)], defaultRunner: "fake", spaces: [space("acme")] }), { adapters: { runners: [runner] }, cliCommand: "CLI" });
   open.push(rt);
   rt.start();
   const { routine } = rt.engine.start("chat", { input: { message: "Plan the export feature", ...input }, ...(inSpace ? { space: inSpace } : {}) }, "test");
@@ -41,7 +41,7 @@ describe("the chat workflow", () => {
     expect(spec?.cwd).toMatch(/\/chat$/);
     expect(spec?.model).toBeUndefined();
     expect(spec?.prompt).toContain("`CLI inspect --help`");
-    expect(spec?.prompt).toContain("--space soi");
+    expect(spec?.prompt).toContain("--space acme");
     expect(spec?.prompt).toContain("`CLI inspect routine r1`");
     // The message comes last, after the marker the dashboard cuts at.
     expect(spec?.prompt?.trimEnd().endsWith(`${MESSAGE_MARKER}\n\nPlan the export feature`)).toBe(true);
@@ -109,7 +109,7 @@ describe("the chat workflow", () => {
   it("fails on a repo its space does not have, saying which it has", async () => {
     const { get } = start({ repos: ["nope"] });
     await until(() => get()?.status === "failed", "failed");
-    expect(get()?.error).toContain("unknown repo nope in space soi; it has backend, org");
+    expect(get()?.error).toContain("unknown repo nope in space acme; it has backend, org");
   });
 
   it("starts only harnesses it offers", () => {

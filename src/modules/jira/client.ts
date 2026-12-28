@@ -10,7 +10,7 @@ import { z } from "../../sdk/index.ts";
  */
 
 export type JiraAuth = {
-  /** "nubank.atlassian.net" or "https://nubank.atlassian.net". */
+  /** "acme.atlassian.net" or "https://acme.atlassian.net". */
   site: string;
   /** Default: $JIRA_EMAIL. */
   email?: string;

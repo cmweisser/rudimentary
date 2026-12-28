@@ -69,9 +69,9 @@ describe("wait.decision", () => {
       expect(item.body).toBe(decisionMarkdown(decisionSpec(card)));
       expect(item.body).toContain("- [the board](https://example.com/board)");
       expect(item.body).toContain("- **retry the lane**: runs the lane again");
-      rt.engine.answer(item.id, { decision: "continue", comment: "fine" }, "cmw");
+      rt.engine.answer(item.id, { decision: "continue", comment: "fine" }, "alice");
       await until(() => rt.store.routines.get(id)?.status === "done", "done");
-      expect((rt.store.routines.get(id)?.data as { picked: string }).picked).toBe("continue/continue/fine/cmw");
+      expect((rt.store.routines.get(id)?.data as { picked: string }).picked).toBe("continue/continue/fine/alice");
     } finally {
       await rt.stop();
     }
@@ -149,9 +149,9 @@ describe("wait.decision", () => {
       // The same item: the new code re-attached to the old wait instead of putting up a second card.
       expect(open.map((a) => [a.title, a.body])).toEqual([[card.title, "old body"]]);
       expect(rt.store.routines.get(id)?.error ?? null).toBeNull();
-      rt.engine.answer(open[0]?.id ?? "", { decision: "retry", comment: "again" }, "cmw");
+      rt.engine.answer(open[0]?.id ?? "", { decision: "retry", comment: "again" }, "alice");
       await until(() => rt.store.routines.get(id)?.status === "done", "done on the new code");
-      expect((rt.store.routines.get(id)?.data as { picked: string }).picked).toBe("retry:again:cmw");
+      expect((rt.store.routines.get(id)?.data as { picked: string }).picked).toBe("retry:again:alice");
     } finally {
       await rt.stop();
       rmSync(dataDir, { recursive: true, force: true });
@@ -216,7 +216,7 @@ describe("StateDef.retired", () => {
     try {
       rt.start();
       const item = await until(() => rt.store.attention.list({ routineId: id, status: "open" })[0], "the approval");
-      rt.engine.answer(item.id, { decision: "continue", comment: "" }, "cmw");
+      rt.engine.answer(item.id, { decision: "continue", comment: "" }, "alice");
       await until(() => rt.store.routines.get(id)?.status === "done", "done");
       expect((rt.store.routines.get(id)?.data as { picked: string }).picked).toBe("continue");
       // The operations after the retired one keep the positions they would have had: nothing else shifted.

@@ -25,10 +25,10 @@ describe("the routines list, folded", () => {
   });
 
   it("matches every word of a search against title, workflow, key and id", () => {
-    const r = { id: "fff4589a635f", title: "review: Wake-up", workflow: "review-pr", key: "https://github.com/gpwsoi/backend/pull/65" };
-    expect(matches(r, "wake backend")).toBe(true);
+    const r = { id: "fff4589a635f", title: "review: fix login", workflow: "review-pr", key: "https://github.com/acme/backend/pull/65" };
+    expect(matches(r, "login backend")).toBe(true);
     expect(matches(r, "fff45")).toBe(true);
-    expect(matches(r, "wake frontend")).toBe(false);
+    expect(matches(r, "login frontend")).toBe(false);
     expect(matches(r, "  ")).toBe(true);
   });
 });
