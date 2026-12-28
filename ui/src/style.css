@@ -464,6 +464,15 @@ button.fold { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 
 .j-str { color: var(--ok); }
 .j-num { color: var(--warn); }
 .j-bool, .j-null { color: var(--bad); font-weight: 500; }
+/*
+ * Markdown is often rendered inside pre-wrap text (a transcript's .tx-text, a
+ * thread): the newlines react-markdown leaves between block tags would become
+ * line breaks, and a list's marker would sit alone above its item.
+ */
+.markdown { white-space: normal; }
+.markdown li > :first-child { margin-top: 0; }
+.markdown li > pre { margin: 4px 0; }
+.markdown li + li { margin-top: 2px; }
 .markdown table { border-collapse: collapse; margin: 8px 0; font-size: 13px; display: block; overflow-x: auto; max-width: 100%; }
 .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 .markdown th { background: var(--chip); font-weight: 600; }
