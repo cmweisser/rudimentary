@@ -31,7 +31,7 @@ export function installedWorkflows(config: Pick<Config, "modules">): AnyWorkflow
 }
 
 const errorReport = (state: string, message: string): StateReport => {
-  const failure: PathResult = { steps: [], transitions: [], calls: [], patched: {}, outcome: { kind: "error", message } };
+  const failure: PathResult = { steps: [], transitions: [], calls: [], patched: {}, agents: [], outcome: { kind: "error", message } };
   return { state, contracted: true, paths: [failure], taken: {}, unreached: [], failures: [failure], truncated: 0, incomplete: false, pruned: 0 };
 };
 

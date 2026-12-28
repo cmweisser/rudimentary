@@ -223,6 +223,19 @@ describe("explorer: where it starts, where it stops, what the world answers", ()
     expect(messages(refused)).toContain("refused by its requires");
   }, 30_000);
 
+  it("each path names the agents it started, with what they may read: a case can pin a sandbox", async () => {
+    const st = sb.state({
+      contract: { reads: ["input.repo"], exits: { ok: { to: "next", label: "ok" } } },
+      async run(ctx) {
+        await agentTurn(ctx, { profile: "claude", mode: "batch", description: "fixer", cwd: "/work", read: ["/git/other"], prompt: "p", signal: "done", schema: z.object({}) });
+        return ctx.exit("ok");
+      },
+    });
+    const r = await exploreState(make(st), "check");
+    expect(r.paths.length).toBeGreaterThan(0);
+    for (const p of r.paths) expect(p.agents.map((a) => [a.description, a.cwd, a.read])).toEqual([["fixer", "/work", ["/git/other"]]]);
+  }, 30_000);
+
   it("agentTurn takes a contracted context", () => {
     sb.state({
       contract: { exits: { ok: { to: "next", label: "ok" } } },

@@ -112,7 +112,7 @@ and the agents say, and what must happen.
 | `events` | `eventExample(topic, payload)` offered to the state's event waits: new commits while a form is open |
 | `files` | what `ctx.readFile` finds |
 | `expect` | what must happen on every path (below) |
-| `check` | your own check, `(paths) => string[]`, for effects that do not go through commands, such as writes to a fake the workflow closes over |
+| `check` | your own check, `(paths) => string[]`, for effects that do not go through commands, such as writes to a fake the workflow closes over, or what an agent may read and write (`p.agents`: each session's spec) |
 | `setup` | run before the case: reset that fake |
 | `workflow` | the same workflow built with other settings (a workspace with a feature on) |
 | `options` | anything else the explorer takes (`maxPaths`, `faults`, `targetGuards`…) |

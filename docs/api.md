@@ -1995,7 +1995,8 @@ A path's outcome is an `exit`, `finished`, `violation`, `error`, `stuck`,
 `truncated`, `pruned` (a sampled answer the workflow's own schema refused: not a
 path the workflow can see) or `retried` (a `RetryableError` in a state with a
 retry policy). Each `PathResult` has its `steps`, `transitions`, `calls` (the
-commands it ran) and `patched` (the data it changed); a `StateReport` counts
+commands it ran), `patched` (the data it changed) and `agents` (the `AgentSpec`
+of each session it started: its `cwd`, `read`, `write`); a `StateReport` counts
 `pruned` paths.
 
 Use `events: [eventExample(topic, payload, { label?, space? })]` to offer typed

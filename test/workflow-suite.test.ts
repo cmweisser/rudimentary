@@ -74,7 +74,7 @@ describe("cases catch what exploration alone cannot", () => {
 
   it("a forbidden command is reported", () => {
     const lines = checkExpect({ exit: "merged", never: ["gh pr merge"] }, [
-      { steps: [], outcome: { kind: "exit", exit: "merged", to: "done" }, transitions: [], calls: ["gh pr merge x --merge"], patched: {} },
+      { steps: [], outcome: { kind: "exit", exit: "merged", to: "done" }, transitions: [], calls: ["gh pr merge x --merge"], patched: {}, agents: [] },
     ]);
     expect(lines.join("\n")).toContain("which it must never");
   });

@@ -10,6 +10,7 @@ import type { WaitRecord } from "../core/model.ts";
 import { visibleIn } from "../core/registry.ts";
 import { versionOf, VERSION_KEY } from "../core/replay.ts";
 import { RetryableError } from "../core/contract.ts";
+import type { AgentSpec } from "../ports/runner.ts";
 import type { ExecResult, FileSystem } from "../ports/system.ts";
 import { exitCoverage, transitionWitnesses, type TransitionWitness } from "./coverage.ts";
 import { samples } from "./sample.ts";
@@ -125,6 +126,8 @@ export interface PathResult {
   calls: string[];
   /** Data fields the path changed, compared with its entry. */
   patched: Record<string, Json>;
+  /** The agent sessions the path started, as the workflow asked for them: what each may read and write, where it runs. */
+  agents: AgentSpec[];
 }
 
 export interface StateReport {
@@ -617,7 +620,7 @@ async function runPath(def: AnyWorkflow, start: RunStart, prefix: number[], o: R
   }
   if (exec.unanswered.length) outcome = { kind: "error", message: exec.unanswered.join("\n") };
   const calls = exec.calls.map((c) => [c.command, ...c.args].join(" ") + (c.input === undefined ? "" : `⏎${c.input}`));
-  return { steps, outcome, transitions, choices, calls, patched };
+  return { steps, outcome, transitions, choices, calls, patched, agents: [...runner.started] };
 }
 
 /** A fake ended session under each session id the entry data names, so the state can resume or fork it. */
@@ -662,11 +665,11 @@ export async function exploreState(def: AnyWorkflow, state: string, opts: Explor
   try {
     ways = await entries(def, state, opts.entries?.[state], opts.entriesFrom ?? "requires");
   } catch (e) {
-    const failure: PathResult = { steps: [], transitions: [], calls: [], patched: {}, outcome: { kind: "error", message: e instanceof Error ? e.message : String(e) } };
+    const failure: PathResult = { steps: [], transitions: [], calls: [], patched: {}, agents: [], outcome: { kind: "error", message: e instanceof Error ? e.message : String(e) } };
     return { state, contracted: Boolean(st.contract) || !st.run, paths: [failure], taken: {}, unreached: [], failures: [failure], truncated: 0, incomplete: false, pruned: 0 };
   }
   if (!ways.length) {
-    const failure: PathResult = { steps: [], transitions: [], calls: [], patched: {}, outcome: { kind: "error", message: "no way in: no sampled input and data satisfy the schemas and this state's requires" } };
+    const failure: PathResult = { steps: [], transitions: [], calls: [], patched: {}, agents: [], outcome: { kind: "error", message: "no way in: no sampled input and data satisfy the schemas and this state's requires" } };
     return { state, contracted: Boolean(st.contract) || !st.run, paths: [failure], taken: {}, unreached: [], failures: [failure], truncated: 0, incomplete: false, pruned: 0 };
   }
   const result = await walkPaths(def, { state, entries: ways }, o);
