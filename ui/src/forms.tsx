@@ -117,18 +117,15 @@ function Checkboxes({ id, legend, options, value, onChange }: { id: string; lege
  * stacks its label over its choices, each labelled.
  */
 function Radios({ id, legend, grid, value, onChange }: { id: string; legend: string; grid: RadioGrid; value: Draft; onChange: (v: Draft) => void }) {
-  const cols = grid.columns.length;
+  // Every row lays out its own grid with the same columns, so the cells line up under the heads (fieldsets do not take subgrid).
+  const columns = { gridTemplateColumns: `minmax(0,1fr) repeat(${String(grid.columns.length)}, 6.5rem)` };
   return (
-    <fieldset
-      id={id}
-      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0 sm:grid sm:gap-x-1 sm:gap-y-0"
-      style={{ gridTemplateColumns: `minmax(0,1fr) repeat(${String(cols)}, minmax(4.5rem, max-content))` }}
-    >
+    <fieldset id={id} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0 sm:gap-0">
       <legend className="sr-only">{legend}</legend>
-      <div aria-hidden className="hidden text-xs font-medium text-muted sm:col-span-full sm:grid sm:grid-cols-subgrid sm:pb-1.5">
+      <div aria-hidden className="hidden items-end gap-x-1 pb-1.5 text-xs font-medium text-muted sm:grid" style={columns}>
         <span />
         {grid.columns.map((c) => (
-          <span key={c.value} className="px-2 text-center">
+          <span key={c.value} className="px-1 text-center leading-tight">
             <Inline text={c.label} />
           </span>
         ))}
@@ -137,32 +134,31 @@ function Radios({ id, legend, grid, value, onChange }: { id: string; legend: str
         const chosen = typeof value[r.key] === "string" ? value[r.key] : "";
         const name = `${id}-${r.key}`;
         return (
-          <fieldset
-            key={r.key}
-            className="m-0 flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-panel px-3 py-2.5 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:items-center sm:gap-y-0 sm:rounded-none sm:border-x-0 sm:border-b-0 sm:bg-transparent sm:px-0 sm:py-2"
-          >
+          <fieldset key={r.key} className="m-0 min-w-0 rounded-lg border border-line bg-panel px-3 py-2.5 sm:rounded-none sm:border-x-0 sm:border-b-0 sm:bg-transparent sm:px-0 sm:py-1.5">
             <legend className="sr-only">{r.label}</legend>
-            <div aria-hidden className="min-w-0 text-[15px] leading-snug text-fg sm:pr-3">
-              <Inline text={r.label} />
-            </div>
-            <div className="flex flex-wrap gap-2 sm:contents">
-              {grid.columns.map((c) =>
-                r.allowed.includes(c.value) ? (
-                  <label
-                    key={c.value}
-                    className="flex cursor-pointer items-center gap-2 rounded-full border border-line px-3 py-1 text-sm text-fg hover:border-accent has-checked:border-accent has-focus-visible:ring-3 has-focus-visible:ring-[color-mix(in_oklab,var(--accent)_22%,transparent)] sm:justify-center sm:self-stretch sm:rounded-lg sm:border-transparent sm:px-2 sm:has-checked:border-transparent sm:has-checked:bg-[color-mix(in_oklab,var(--accent)_10%,transparent)]"
-                  >
-                    <input type="radio" className="size-4 shrink-0 accent-accent" name={name} value={c.value} checked={chosen === c.value} onChange={() => onChange({ ...value, [r.key]: c.value })} />
-                    <span className="sm:sr-only">
-                      <Inline text={c.label} />
+            <div className="flex min-w-0 flex-col gap-2 sm:grid sm:items-center sm:gap-x-1 sm:gap-y-0" style={columns}>
+              <div aria-hidden className="min-w-0 text-[15px] leading-snug text-fg sm:pr-3">
+                <Inline text={r.label} />
+              </div>
+              <div className="flex flex-wrap gap-2 sm:contents">
+                {grid.columns.map((c) =>
+                  r.allowed.includes(c.value) ? (
+                    <label
+                      key={c.value}
+                      className="flex cursor-pointer items-center gap-2 rounded-full border border-line px-3 py-1 text-sm text-fg hover:border-accent has-checked:border-accent has-focus-visible:ring-3 has-focus-visible:ring-[color-mix(in_oklab,var(--accent)_22%,transparent)] sm:h-9 sm:justify-center sm:rounded-lg sm:border-transparent sm:px-0 sm:has-checked:border-transparent sm:has-checked:bg-[color-mix(in_oklab,var(--accent)_10%,transparent)]"
+                    >
+                      <input type="radio" className="size-4 shrink-0 accent-accent" name={name} value={c.value} checked={chosen === c.value} onChange={() => onChange({ ...value, [r.key]: c.value })} />
+                      <span className="sm:sr-only">
+                        <Inline text={c.label} />
+                      </span>
+                    </label>
+                  ) : (
+                    <span key={c.value} aria-hidden className="hidden text-center text-muted/50 sm:block">
+                      –
                     </span>
-                  </label>
-                ) : (
-                  <span key={c.value} aria-hidden className="hidden text-center text-muted/50 sm:block">
-                    –
-                  </span>
-                ),
-              )}
+                  ),
+                )}
+              </div>
             </div>
           </fieldset>
         );
