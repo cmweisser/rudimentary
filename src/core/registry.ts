@@ -45,7 +45,7 @@ export class Registry {
   readonly spaces = new Map<string, SpaceDef>();
   readonly modules: string[] = [];
   readonly legacySpace: string | null;
-  defaultRunner = "ais";
+  defaultRunner = "local";
 
   constructor(config: Config, builtins: { runners?: AgentRunner[]; providers?: WaitProvider[] } = {}) {
     for (const t of builtinTopics) this.add(this.topics, t.name, t, "topic");

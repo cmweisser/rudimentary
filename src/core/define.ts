@@ -435,7 +435,7 @@ export interface Config {
    * moved into it once, on the first start with this set.
    */
   legacySpace?: string;
-  /** Runner used when a workflow does not name one. Default "ais". */
+  /** Runner used when a workflow does not name one. Default "local". */
   defaultRunner?: string;
   server?: { host?: string; port?: number };
   /**

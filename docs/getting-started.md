@@ -75,7 +75,6 @@ the session's worktrees, the paths the profile names, and the tokens it
 lists. Profiles live in the config, versioned with your workflows:
 
 ```ts
-defaultRunner: "local",
 local: {
   profiles: {
     claude: {
@@ -87,14 +86,16 @@ local: {
 },
 ```
 
-Batch turns only. Details: [api.md](api.md#the-local-runner),
+It is the default runner; without `local`, its profiles are `claude` and
+`pi`, sandboxed with nothing but the session's worktrees, so give them their
+tokens in `env` as above. Batch turns only. Details: [api.md](api.md#the-local-runner),
 [design-executors.md](design-executors.md).
 
 **`ais`**. An adapter for ais, a separate command-line tool that starts
 agent harnesses with named profiles, in tmux or headless, and can resume and
-take over their conversations. It is the default runner and the one for
-interactive sessions and take-overs; if you do not have ais, set
-`defaultRunner: "local"` as above. Notifications also go through `ais
+take over their conversations. Optional: a workflow uses it with
+`runner: "ais"` (or the config with `defaultRunner: "ais"`), and it is the
+one for interactive sessions and take-overs. Notifications go through `ais
 notify`; `RUDIMENTARY_NOTIFY=0` turns them off.
 
 Agents talk back with `rudimentary signal <routine> <name> --data JSON`;

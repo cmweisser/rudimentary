@@ -18,7 +18,7 @@ import {
 } from "../adapters/system/index.ts";
 import { Bus } from "../core/bus.ts";
 import { Changes } from "../core/changes.ts";
-import type { Config } from "../core/define.ts";
+import type { Config, LocalRunnerConfig } from "../core/define.ts";
 import { Engine } from "../core/engine.ts";
 import { Queries } from "../core/queries.ts";
 import { Registry } from "../core/registry.ts";
@@ -51,6 +51,9 @@ export interface RuntimeOptions {
 
 export type Runtime = ReturnType<typeof createRuntime>;
 
+/** The local runner's profiles when the config names none: each harness as it is, sandboxed. */
+const defaultLocal: LocalRunnerConfig = { profiles: { claude: { harness: "claude" }, pi: { harness: "pi" } } };
+
 /** The composition root: the only place that picks concrete adapters. */
 export function createRuntime(o: RuntimeOptions) {
   const a = o.adapters ?? {};
@@ -64,9 +67,7 @@ export function createRuntime(o: RuntimeOptions) {
   const store = a.store ?? new SqliteStore(memory ? ":memory:" : join(o.dataDir, "rudimentary.db"));
   const runners = a.runners ?? [
     new AisRunner({ exec, fs, clock, promptDir: join(memory ? "/tmp" : o.dataDir, "prompts"), ...o.config.ais }),
-    ...(o.config.local
-      ? [new LocalRunner({ exec, clock, config: o.config.local, dir: join(memory ? tmpdir() : o.dataDir, "agents"), worktrees: join(memory ? tmpdir() : o.dataDir, "worktrees"), ...(o.agentReads ? { agentReads: o.agentReads } : {}) })]
-      : []),
+    new LocalRunner({ exec, clock, config: o.config.local ?? defaultLocal, dir: join(memory ? tmpdir() : o.dataDir, "agents"), worktrees: join(memory ? tmpdir() : o.dataDir, "worktrees"), ...(o.agentReads ? { agentReads: o.agentReads } : {}) }),
   ];
   const registry = new Registry(o.config, {
     runners,

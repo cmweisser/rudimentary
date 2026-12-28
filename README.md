@@ -144,9 +144,9 @@ node src/app/cli.ts test --config examples/rudimentary.config.ts --workflow pr-g
 npx vitest run test/workflow-suite.test.ts
 ```
 
-To run agents, configure a runner: the built-in `local` runner (Linux:
-systemd and bubblewrap, sandboxed) or the `ais` runner. Your own workflows
-live in a repository of your own. Both are in
+Agents run on the built-in `local` runner by default (Linux: one systemd
+unit per turn, in a bubblewrap sandbox); give its profiles the tokens they
+need. Your own workflows live in a repository of your own. Both are in
 [docs/getting-started.md](docs/getting-started.md).
 
 ## Examples

@@ -81,7 +81,7 @@ export async function replayCheck(config: Config, dataDir: string, o: { settleMs
   const exec = new FakeExec();
   const workRoot = mkdtempSync(join(tmpdir(), "rudimentary-replay-work-"));
   // The runner names the config uses: each gets a fake one, so no session starts for real.
-  const names = new Set(["ais", "fake", config.defaultRunner ?? "ais"]);
+  const names = new Set(["local", "ais", "fake", config.defaultRunner ?? "local"]);
   const rt = createRuntime({
     config: quiet(config),
     dataDir,

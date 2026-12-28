@@ -1695,11 +1695,12 @@ agent call with `runner:` or for everything with the config's
 
 ### The local runner
 
-`runner: "local"`, built in when the config has `local`: rudimentary starts
+`runner: "local"`, the default runner: rudimentary starts
 claude or pi headless itself, one transient systemd user unit per turn, in a
 bubblewrap sandbox unless the profile says `sandbox: false`. Batch turns only
 (interactive sessions stay on ais). `profile` names one of `local.profiles`,
-a `LocalAgentProfile`:
+a `LocalAgentProfile`; without `local`, the profiles are `claude` and `pi`,
+each the harness as it is, sandboxed:
 
 ```ts
 local: {
@@ -1800,7 +1801,7 @@ export default defineConfig({
   pools: [pool("agents", { limit: 4 })],
   spaces: [/* space(…), see Spaces */],
   legacySpace: undefined,
-  defaultRunner: "ais",
+  defaultRunner: "local",                     // the default
   server: { host: "127.0.0.1", port: 7317 },
   // extra harness arguments for interactive ais sessions and take-overs, by profile
   ais: { interactiveArgs: { claude: ["--remote-control"] } },

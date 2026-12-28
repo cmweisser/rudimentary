@@ -6,6 +6,7 @@ import { harnessArgs, readEvents } from "../src/adapters/local/harness.ts";
 import { LocalRunner, sessionKey } from "../src/adapters/local/runner.ts";
 import { bwrapArgs, envFileText, runScript } from "../src/adapters/local/sandbox.ts";
 import { nodeExec, systemClock } from "../src/adapters/system/index.ts";
+import { createRuntime } from "../src/app/runtime.ts";
 import type { Json } from "../src/core/json.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -224,4 +225,19 @@ echo c > alpha/C.txt && git -C alpha add C.txt && git -C alpha -c user.name=a -c
     expect((await wait(reading)).exitCode).toBe(0);
     expect(execFileSync("git", ["-C", repos[0] ?? "", "log", "--oneline", key]).toString()).toContain("checker");
   }, 30_000);
+});
+
+describe("the default runner", () => {
+  it("is the local runner, with a claude and a pi profile when the config names none", () => {
+    const rt = createRuntime({ config: { modules: [] }, dataDir: ":memory:" });
+    try {
+      const r = rt.registry.runner(undefined);
+      expect(r.name).toBe("local");
+      expect(r.choices?.().profiles.map((p) => p.name)).toEqual(["claude", "pi"]);
+      // ais stays available for workflows that name it.
+      expect(rt.registry.runner("ais").name).toBe("ais");
+    } finally {
+      rt.store.close();
+    }
+  });
 });
