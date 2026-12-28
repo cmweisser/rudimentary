@@ -3,11 +3,11 @@ import type { Json, Routine, StateContract, Visit } from "./api.ts";
 import { OpenButton } from "./inspect.tsx";
 import { duration } from "./names.ts";
 import { to } from "./route.ts";
-import { agentRuns, asked, reasonText, startedChildren, visitChanges, type AgentRun, type Asked, type FieldStep } from "./story.ts";
+import { agentRuns, asked, edgeTaken, reasonText, startedBy, startedChildren, visitChanges, type AgentRun, type Asked, type FieldStep } from "./story.ts";
 import { Badge, StateBadge } from "./ui.tsx";
 import { Fields, Value } from "./value.tsx";
 
-/** One visit of the story: why it came, what agents and people did, which exit it took and what it changed. */
+/** One visit of the story: what agents and people did, which exit it took and what it changed. How it came and where it went are the cards around it. */
 
 export interface StoryCtx {
   title: (s: string | null) => string;
@@ -261,20 +261,29 @@ function short(v: Json | undefined): string {
   return s.length > 120 ? `${s.slice(0, 120)}…` : s;
 }
 
-function Left({ v, c }: { v: Visit; c: StoryCtx }) {
-  const contract = c.contract(v.state);
-  if (v.leftTo === null) {
-    if (v.endedAt !== null) return <span>The routine finished here.</span>;
-    return <span className="text-muted">Not left yet.</span>;
-  }
-  const why = reasonText(v.leftBecause, v.leftExit, contract);
+/**
+ * The edge the visit left by: its exit and label, and the reason in this
+ * visit's own words. Not where it went (the next card) and not how it came
+ * (the card above); who moved it, when that was not the workflow, is kept.
+ */
+function Took({ v, c }: { v: Visit; c: StoryCtx }) {
+  const e = edgeTaken(v, c.contract(v.state));
+  if (e === null) return null;
   return (
-    <span>
-      {v.leftExit ? <ExitName exit={v.leftExit} contract={contract} /> : <span className="text-muted">{v.leftBy === "workflow" ? "moved on" : "moved by hand"}</span>} → {" "}
-      <button className="linkish !text-sm" onClick={() => c.jump(v.visit + 1)}>{c.title(v.leftTo)}</button>
-      {why && <div className="story-quote">{why}</div>}
-      {v.leftBy !== null && v.leftBy !== "workflow" && <span className="text-warn"> · by {v.leftBy}</span>}
-    </span>
+    <Section label="took">
+      <span className="story-edge">
+        {e.exit !== null ? (
+          <>
+            <span className="value-chip font-mono">{e.exit}</span>
+            {e.label && <span className="text-muted"> {e.label}</span>}
+          </>
+        ) : (
+          <span className={e.by ? "text-warn" : "text-muted"}>{e.by ? `moved by ${e.by}` : "moved on"}</span>
+        )}
+        {e.why && <span> — {e.why}</span>}
+        {e.exit !== null && e.by && <span className="text-warn"> · by {e.by}</span>}
+      </span>
+    </Section>
   );
 }
 
@@ -285,6 +294,7 @@ export function VisitCard({ v, c, nth, flash }: { v: Visit; c: StoryCtx; nth: nu
   const kids = startedChildren(v);
   const errors = v.history.filter((h) => h.kind === "error" || h.kind === "retry");
   const end = v.leftAt ?? v.endedAt;
+  const started = startedBy(v);
   return (
     <article id={`visit-${String(v.visit)}`} className={`story-visit ${v.current && end === null ? "story-current" : ""} ${flash ? "story-flash" : ""}`}>
       <header className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -297,9 +307,11 @@ export function VisitCard({ v, c, nth, flash }: { v: Visit; c: StoryCtx; nth: nu
           {time(v.enteredAt)} · {end === null ? `${duration(Date.now() - v.enteredAt)} so far` : duration(end - v.enteredAt)}
         </span>
       </header>
-      <Section label="came">
-        <Came v={v} c={c} />
-      </Section>
+      {started !== null && (
+        <Section label="started">
+          <span className="text-muted">{started ? `by ${started}` : "here"}</span>
+        </Section>
+      )}
       {agents.length > 0 && (
         <Section label="agents">
           <ul className="story-list">
@@ -338,9 +350,7 @@ export function VisitCard({ v, c, nth, flash }: { v: Visit; c: StoryCtx; nth: nu
           </ul>
         </Section>
       )}
-      <Section label="left">
-        <Left v={v} c={c} />
-      </Section>
+      <Took v={v} c={c} />
       <Section label="data">
         <Changed v={v} c={c} />
       </Section>

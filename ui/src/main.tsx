@@ -129,7 +129,7 @@ function SessionsCard({ sessions }: { sessions: Session[] }) {
 type View = "overview" | "timeline" | "map" | "agents" | "data";
 const VIEWS: [View, string, IconName, string][] = [
   ["overview", "Overview", "inbox", "what needs you, and every time it asked you something"],
-  ["timeline", "Timeline", "clock", "where the time went, and each visit: why it came, what its agents did, what it decided, what it changed"],
+  ["timeline", "Timeline", "clock", "where the time went, and each visit: what its agents did, which exit it took and why, what it changed"],
   ["map", "Map", "activity", "the state machine with the path it took, and every move"],
   ["agents", "Agents", "bot", "each agent, what it runs on and ran on; another harness or model for the agents still to start"],
   ["data", "Data", "file", "agent sessions, input, data and where each field came from, the journal"],

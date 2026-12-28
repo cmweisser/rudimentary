@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Json, Session, Visit } from "../ui/src/shapes.ts";
-import { agentRuns, asked, fieldHistory, foldPath, heldBy, pathStops, reasonText, startedChildren, visitChanges } from "../ui/src/story.ts";
+import { agentRuns, asked, edgeTaken, fieldHistory, foldPath, heldBy, pathStops, reasonText, startedBy, startedChildren, visitChanges } from "../ui/src/story.ts";
 
 function visit(n: number, state: string, o: Partial<Visit> = {}): Visit {
   return {
@@ -24,6 +24,30 @@ describe("the story view's derivations", () => {
     expect(reasonText("approve", "approve", null)).toBe("");
     expect(reasonText("calibrate: approve", "approve", { kind: "loop", reads: [], writes: [], requires: null, exits: [], loop: { name: "calibrate", maxRounds: 2 } })).toBe("");
     expect(reasonText("by hand", null, null)).toBe("by hand");
+  });
+
+  it("says which edge a visit left by: the exit, its label and the reason, not where it went", () => {
+    const contract = { kind: "state" as const, reads: [], writes: [], requires: null, exits: [{ name: "fixesChecked", to: "verdict", label: "at the re-checked fixes", ensures: null }, { name: "same", to: "x", label: "same", ensures: null }] };
+    const left = (o: Partial<Visit>) => visit(3, "conflicts", { leftTo: "verdict", leftAt: 5, leftBy: "workflow", ...o });
+    expect(edgeTaken(left({ leftExit: "fixesChecked", leftBecause: "fixesChecked: at cc3f737" }), contract)).toEqual({ exit: "fixesChecked", label: "at the re-checked fixes", why: "at cc3f737", by: null });
+    // A reason that only repeats the exit or its label says nothing more.
+    expect(edgeTaken(left({ leftExit: "fixesChecked", leftBecause: "fixesChecked" }), contract)?.why).toBe("");
+    expect(edgeTaken(left({ leftExit: "same", leftBecause: "same: same" }), contract)?.why).toBe("");
+    // An exit the contract no longer has: its name, no label.
+    expect(edgeTaken(left({ leftExit: "gone", leftBecause: "gone: why" }), contract)).toEqual({ exit: "gone", label: null, why: "why", by: null });
+    // Moved through the API without an exit: who did it and why are kept.
+    expect(edgeTaken(left({ leftExit: null, leftBecause: "re-check again", leftBy: "api:10.0.0.1" }), contract)).toEqual({ exit: null, label: null, why: "re-check again", by: "api:10.0.0.1" });
+    // The workflow moving on without an exit (a wait it gave up on).
+    expect(edgeTaken(left({ leftExit: null, leftBecause: "PR no longer open" }), contract)).toEqual({ exit: null, label: null, why: "PR no longer open", by: null });
+    // Not left yet, or the routine ended here: no edge.
+    expect(edgeTaken(visit(4, "verdict", { current: true }), contract)).toBeNull();
+    expect(edgeTaken(visit(4, "done", { endedAt: 9 }), contract)).toBeNull();
+  });
+
+  it("says who started the routine only on the visit it started in", () => {
+    expect(startedBy(visit(1, "fetch", { enteredBy: "trigger:open PR" }))).toBe("trigger:open PR");
+    expect(startedBy(visit(1, "fetch", { enteredBy: "" }))).toBe("");
+    expect(startedBy(visit(2, "pipeline", { enteredFrom: "fetch", enteredBy: "api:10.0.0.1" }))).toBeNull();
   });
 
   it("diffs a visit's data, against the data now for the current visit", () => {

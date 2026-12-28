@@ -36,6 +36,34 @@ export function reasonText(reason: string | null, exit: string | null, contract:
   return r === exit ? "" : r;
 }
 
+/**
+ * The edge a visit left by, for its card: the exit with its label from the
+ * contract, and the reason without the exit's name. Where it went and why the
+ * next visit came are the next card, so this is all a card says of the move.
+ * `by`: who moved it when that was not the workflow (a person through the API,
+ * a take-over); `exit` is null for a move that took no exit (by hand, or the
+ * engine ending a wait). Null while the visit has not left.
+ */
+export interface Edge {
+  exit: string | null;
+  label: string | null;
+  why: string;
+  by: string | null;
+}
+
+export function edgeTaken(v: Visit, contract: StateContract | null): Edge | null {
+  if (v.leftTo === null) return null;
+  const exit = v.leftExit;
+  const label = exit === null ? null : (contract?.exits.find((x) => x.name === exit)?.label ?? null);
+  const why = reasonText(v.leftBecause, exit, contract);
+  return { exit, label, why: why === label ? "" : why, by: v.leftBy !== null && v.leftBy !== "workflow" ? v.leftBy : null };
+}
+
+/** Who started the routine, on the visit it started in; null on a visit another one led to (the card above says how). */
+export function startedBy(v: Visit): string | null {
+  return v.enteredFrom === null ? v.enteredBy || "" : null;
+}
+
 /** One step of a field's history: the visit that set, changed or removed it. `visit` 0: what the routine started with. */
 export interface FieldStep {
   visit: number;
