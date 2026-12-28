@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { Fragment, useState, type ReactNode } from "react";
 import type { AgentsSeen, Json, JsonSchema, SeenAgent, StateInfo, StateManifest, Workflow } from "./api.ts";
 import { agentRows, isEarlier, modelText, type AgentRowData } from "./agents.ts";

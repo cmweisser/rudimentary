@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { JsonCode, Md } from "./rich.tsx";

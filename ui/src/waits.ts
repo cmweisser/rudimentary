@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { Json, Routine } from "./api.ts";
 import { ago } from "./ui.tsx";
 

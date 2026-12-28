@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { evidenceTarget, type EvidenceItem, type EvidenceTarget } from "./decisions.ts";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import github, { githubIssues, issueTopic } from "../src/modules/github/index.ts";
 import { defineConfig, eventTrigger, job, pool } from "../src/sdk/index.ts";
 import examples from "./workflows.ts";

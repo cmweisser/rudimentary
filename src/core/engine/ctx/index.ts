@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { emitNames, refName, type AnyWorkflow, type Artifacts, type Sessions, type StateContext, type TopicDef, type Transition, type Waits } from "../../define.ts";
 import { isRecord, toJson, type Json } from "../../json.ts";
 import type { RoutineRecord } from "../../model.ts";

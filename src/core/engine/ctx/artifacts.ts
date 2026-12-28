@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { Artifact, ArtifactRef, Artifacts } from "../../define.ts";
 import type { Json } from "../../json.ts";
 import type { DocumentRecord } from "../../model.ts";

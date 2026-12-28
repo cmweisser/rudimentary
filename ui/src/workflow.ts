@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * A workflow as `GET /api/workflows` describes it (`describeWorkflow` in
  * src/core/queries.ts): its states with their contracts, and its schemas.

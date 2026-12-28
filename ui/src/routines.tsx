@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useState } from "react";
 import type { Routine } from "./api.ts";
 import { Age, Glyph, Icon, WaitChips } from "./glyph.tsx";

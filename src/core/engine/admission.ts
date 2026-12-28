@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { isRecord } from "../json.ts";
 import type { Pools } from "../pools.ts";
 import { FINISHED, errorText, type EngineDeps } from "./kit.ts";

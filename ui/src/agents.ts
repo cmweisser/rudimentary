@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { AgentChoices, AgentOverride, AgentOverrides, AgentSlot } from "./shapes.ts";
 import type { AgentManifest, SeenAgent, StateInfo } from "./workflow.ts";
 

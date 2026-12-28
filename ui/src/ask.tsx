@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useState } from "react";
 import { api, type Json, type Routine, type RoutineDetail, type Workflow } from "./api.ts";
 import { ASK, askHref, CHAT, type AskContext } from "./asklink.tsx";

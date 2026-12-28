@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { StateManifest } from "../core/define.ts";
 import type { HistoryEntry } from "../core/model.ts";
 

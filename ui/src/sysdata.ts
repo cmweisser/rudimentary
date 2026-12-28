@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 // No imports: the tests read this file without the DOM types the rest of the dashboard needs.
 
 /**

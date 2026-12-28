@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /** Driven ports for the host system. Kept small so they are easy to fake. */
 
 export interface Clock {

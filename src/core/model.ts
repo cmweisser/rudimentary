@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { SessionUsage } from "../ports/runner.ts";
 import type { Json } from "./json.ts";
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { execFile } from "node:child_process";
 import { defineJob, defineTopic, z, type ExecResult, type JobContext, type WaitProvider } from "../../sdk/index.ts";
 

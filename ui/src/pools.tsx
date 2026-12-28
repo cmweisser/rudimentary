@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useState } from "react";
 import { api, type Limits, type Pool } from "./api.ts";
 import { to } from "./route.ts";

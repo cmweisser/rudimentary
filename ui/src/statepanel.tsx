@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useState, type ReactNode } from "react";
 import type { Json, Visit, Workflow } from "./api.ts";
 import { DataChange, JsonValue, OpenButton, Pager } from "./inspect.tsx";

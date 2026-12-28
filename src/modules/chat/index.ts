@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { blocks, defineModule, defineSignal, defineWorkflow, renderParts, z, type Duration } from "../../sdk/index.ts";
 
 /**

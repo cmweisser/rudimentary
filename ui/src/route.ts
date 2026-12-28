@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * Where the dashboard is: `#/s/<space>/<page>/<arg>` inside a space,
  * `#/<page>/<arg>` across all of them. The URL is the only place the current

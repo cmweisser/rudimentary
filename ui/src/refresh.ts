@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /** Serialize reads, coalescing any triggers during a read into one follow-up. */
 export function refreshLoop<T>(read: (signal: AbortSignal) => Promise<T>, update: (result: { data: T } | { error: string }) => void) {
   const controller = new AbortController();

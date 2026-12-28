@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { z } from "zod";
 import type { AgentStart, StateView } from "./define.ts";
 import { parseDuration, type Duration } from "./duration.ts";

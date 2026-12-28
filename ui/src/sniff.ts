@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /** What a piece of text is, for showing it: JSON, markdown, or plain text. */
 
 export type Kind = "json" | "markdown" | "text";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * Structured decisions: the card a person decides on. Shared by
  * `ctx.wait.decision` and the `decision` block, so both put up the same card:

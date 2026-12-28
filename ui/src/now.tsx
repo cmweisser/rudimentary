@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useState } from "react";
 import type { Attention, JobsView, Overview, Pool, SpacesView } from "./api.ts";
 import { AttentionRow, SessionRow } from "./attention.tsx";

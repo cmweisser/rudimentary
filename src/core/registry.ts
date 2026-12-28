@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { z } from "zod";
 import { emitNames, refName, type AnyWorkflow, type Config, type EventTrigger, type JobInstance, type ModuleDef, type PoolDef, type ScheduleTrigger, type SpaceDef, type TopicDef, type TriggerDef, type WaitProvider } from "./define.ts";
 import { builtinTopics } from "./topics.ts";

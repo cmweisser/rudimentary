@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";

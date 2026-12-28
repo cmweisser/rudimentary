@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { AnyWorkflow, EventHandler, StateDef, Transition } from "../define.ts";
 import { parseDuration } from "../duration.ts";
 import { isRecord, toJson, type Json } from "../json.ts";

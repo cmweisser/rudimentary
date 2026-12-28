@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ageLevel, groupWaits, shortAge, type AskKind, type Tone } from "./vocab.ts";
 import { copyText } from "./ui.tsx";

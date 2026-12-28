@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * Shapes the dashboard reads. They mirror the server's read models
  * (src/core/queries.ts). Types only, so code that runs outside the browser

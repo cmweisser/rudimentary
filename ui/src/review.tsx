@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Md } from "./rich.tsx";
 import { api, type Attention, type DocumentVersion, type ReviewAnchor, type ReviewSpec, type ReviewThread, type ThreadReply } from "./api.ts";

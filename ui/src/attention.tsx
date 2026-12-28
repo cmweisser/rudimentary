@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type Attention, type Json, type JsonSchema, type Overview, type ReviewSpec, type Routine, type Session } from "./api.ts";
 import { decisionCard } from "./decisions.ts";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { join } from "node:path";
 import { z } from "zod";
 import type { Json } from "../../core/json.ts";

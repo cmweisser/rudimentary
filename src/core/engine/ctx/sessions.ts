@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { SessionInfo, Sessions } from "../../define.ts";
 import type { SessionRecord } from "../../model.ts";
 import type { SessionManager } from "../sessions.ts";

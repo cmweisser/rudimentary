@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { z } from "zod";
 import type { RoutineResult } from "../define.ts";
 import { field, isRecord, toJson, type Json } from "../json.ts";

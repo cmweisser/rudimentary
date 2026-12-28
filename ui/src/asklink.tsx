@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { Workflow } from "./api.ts";
 import { to } from "./route.ts";
 import { useLive } from "./ui.tsx";

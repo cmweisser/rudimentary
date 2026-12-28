@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { progressText, type Routine } from "./api.ts";
 import { Age, Glyph, WaitChips } from "./glyph.tsx";
 import { to } from "./route.ts";

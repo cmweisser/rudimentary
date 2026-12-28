@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useState, type ReactNode } from "react";
 import { api, type About, type AgentOverrides, type EventRow, type Handler, type JobInfo, type JobsView, type Json, type JsonSchema, type Routine, type Topic, type TriggerInfo, type Workflow } from "./api.ts";
 import { Icon } from "./glyph.tsx";

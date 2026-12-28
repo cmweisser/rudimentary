@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useState } from "react";
 import { api, type Change, type ContractDiffResponse, type DiffSide, type DiffStatus, type RoutingItem, type Workflow } from "./api.ts";
 import { changeText, pathText } from "./changes.ts";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { api, type AgentChoices, type AgentOverride, type AgentOverrides, type AgentSlot, type RoutineDetail } from "./api.ts";
 import { effective, harnessesFor, overrideValue, parseOverride, ranBySlot, visitStates, withOverride, type Ran } from "./agents.ts";

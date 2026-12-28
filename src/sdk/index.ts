@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * The public API for module authors. Modules import from here and nothing
  * else (enforced by dependency-cruiser), so the engine's internals can change

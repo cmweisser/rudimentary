@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { z } from "zod";
 import type { AgentDecl, AgentStart, ArtifactRef, StateContext, StateDef, Uses, RetryPolicy } from "./define.ts";
 import type { Json } from "./json.ts";

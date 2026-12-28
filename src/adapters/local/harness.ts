@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { parseConversation } from "../../core/conversation.ts";
 import type { Conversation, SessionUsage } from "../../ports/runner.ts";
 

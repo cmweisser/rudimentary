@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useState, type ReactNode } from "react";
 import type { Json, JsonSchema } from "./api.ts";
 import { JsonCode } from "./rich.tsx";

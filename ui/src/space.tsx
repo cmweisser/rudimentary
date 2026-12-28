@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { SpaceCounts, SpacesView, SpaceSummary } from "./api.ts";
 import { currentSpace, routeParts, toSpace } from "./route.ts";

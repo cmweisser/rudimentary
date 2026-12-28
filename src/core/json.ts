@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /** JSON values: everything that is journaled or persisted must be one of these. */
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 

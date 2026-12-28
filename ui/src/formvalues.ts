@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { Json, JsonSchema } from "./shapes.ts";
 import type { FormDraft } from "./drafts.ts";
 

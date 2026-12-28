@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { defineModule, defineSignal, defineWorkflow, renderReview, threadRepliesSchema, z } from "../src/sdk/index.ts";
 import { codeCritique } from "./critique.ts";
 

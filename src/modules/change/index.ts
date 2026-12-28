@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blocks, defineModule, defineWorkflow, parseDuration, renderParts, z, type Duration, type Evidence, type ModelChoice } from "../../sdk/index.ts";

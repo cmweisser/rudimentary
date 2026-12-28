@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, subscribe, type Json, type Party } from "./api.ts";
 import { stateColor } from "./names.ts";

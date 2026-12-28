@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type DocumentVersion, type Json, type Session } from "./api.ts";
 import { dataDiff, parseTranscript, promptLegend, type PromptPart } from "./names.ts";

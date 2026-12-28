@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { AgentRunner, AgentSpec, ModelChoice } from "../../../ports/runner.ts";
 import type { AgentOverrides } from "../../model.ts";
 import { applyOverride, overrideFor, overrideText } from "../../overrides.ts";

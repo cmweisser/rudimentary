@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { z } from "zod";
 import { refName, type ApprovalResponse, type ReviewResponse, type RoutineResult, type SessionResult, type SignalDef, type TopicDef, type WaitResult, type Waits } from "../../define.ts";
 import { decisionMarkdown, decisionProblem, decisionSpec, type DecisionResponse } from "../../decision.ts";

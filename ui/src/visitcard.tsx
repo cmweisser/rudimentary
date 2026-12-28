@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useState, type MouseEvent, type ReactNode } from "react";
 import type { Json, Routine, StateContract, Visit } from "./api.ts";
 import { OpenButton } from "./inspect.tsx";

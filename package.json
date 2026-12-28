@@ -4,7 +4,7 @@
   "description": "A simple, durable workflow state machine for AI agent routines",
   "type": "module",
   "private": true,
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=24"
   },

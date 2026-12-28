@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { defineJob, defineModule, defineTopic, z, type JobContext } from "../../sdk/index.ts";
 import { githubProject, ticketTopic } from "./project.ts";
 import { githubPulls, prActivity, prTopic } from "./pulls.ts";

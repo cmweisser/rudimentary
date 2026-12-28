@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { refName, type StartRequest, type StateContext, type WorkflowRef } from "../../define.ts";
 import type { RoutineRecord } from "../../model.ts";
 import type { VisitEnv } from "./env.ts";

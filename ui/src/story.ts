@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { Attention, Json, Session, StateContract, Visit, Workflow } from "./shapes.ts";
 import { dataDiff } from "./names.ts";
 

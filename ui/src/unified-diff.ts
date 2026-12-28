@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * Reads a unified diff (`git diff`, `gh pr diff`) line by line, so the review
  * page can show it file by file and anchor comments to code. Every line of

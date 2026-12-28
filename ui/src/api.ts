@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /** Talking to the server: requests, the change stream, and the shapes it answers with (from `shapes.ts`). */
 
 import type { Json } from "./shapes.ts";

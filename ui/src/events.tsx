@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { EventHistogram } from "./system.tsx";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { EventRow, Json, Topic } from "./api.ts";

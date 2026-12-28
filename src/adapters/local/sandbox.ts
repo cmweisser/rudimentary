@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * The sandbox: bubblewrap, no root. What the agent sees is listed here and
  * nowhere else, at the same paths as on the host, so git's absolute

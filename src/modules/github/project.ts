@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { defineJob, defineTopic, z, type ExecResult, type JobContext } from "../../sdk/index.ts";
 
 /**

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /** A value a prompt template can take. Absent (`undefined`) is an error where it is used, `null` is empty. */
 export type PromptValue = string | number | boolean | null | undefined;
 

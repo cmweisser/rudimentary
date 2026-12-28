@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /**
  * Half-filled answers kept in the browser, so a refresh or a closed tab does
  * not lose them. One key per attention item; cleared once the answers are

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { silentNotifier } from "../adapters/system/index.ts";
 import type { Config, StartRequest } from "../core/define.ts";
 import type { SignalDef, TopicDef, WorkflowRef } from "../core/handles.ts";

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { useEffect, useRef, type ReactNode } from "react";
 import { progressText, type Attention, type RoutineDetail, type Session, type Visit } from "./api.ts";
 import { AskLink } from "./asklink.tsx";

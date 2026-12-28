@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 /* Pure helpers for names the dashboard shows; no JSX, so tests can import them. */
 
 const STATE_COLORS = ["sky", "violet", "emerald", "amber", "rose", "cyan", "lime", "fuchsia", "orange", "indigo", "teal", "pink"];

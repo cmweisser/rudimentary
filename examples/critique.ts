@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import { agentTurn, agentTurns, critiqueLoop, defineWorkflow, loopRecord, renderPrompt, z, type LoopRecord, type StateContext } from "../src/sdk/index.ts";
 
 /**

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { RoutineRecord } from "../model.ts";
 import { VERSION_KEY, versionOf } from "../replay.ts";
 import type { Admission } from "./admission.ts";

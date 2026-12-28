@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Constantin Michael Weisser
 import type { AgentChoices, ModelChoice } from "../ports/runner.ts";
 import { agentManifest, type AgentManifest, type AnyWorkflow } from "./define.ts";
 import type { AgentOverride, AgentOverrides } from "./model.ts";
